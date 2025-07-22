@@ -28,6 +28,7 @@ func init() {
 	rootCmd.AddCommand(applyCmd)
 
 	applyCmd.Flags().BoolVar(&planOnly, "plan", false, "show execution plan without applying changes")
+	applyCmd.Flags().StringVar(&inventoriesFile, "inventory", "", "specify inventory file to use")
 }
 
 func runApply(ctx context.Context, playbookPath string) error {
@@ -50,8 +51,8 @@ func runApply(ctx context.Context, playbookPath string) error {
 	}
 	log.Info("----------------------------")
 
-	// Create executor
-	exec := executor.New(log)
+	// Create executor with inventory manager
+	exec := executor.New(log, multiInventoryMgr)
 
 	if planOnly {
 		// Generate and display plan

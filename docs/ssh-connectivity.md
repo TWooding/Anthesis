@@ -70,16 +70,34 @@ hosts:
       use_agent: true             # Use SSH agent for authentication
 ```
 
-### 3. Password Authentication (Not Recommended)
+### 3. Password Authentication
+
+Anthesis supports two ways of handling password authentication:
 
 ```yaml
+# Option 1: Explicitly providing a password (not recommended for production)
 hosts:
   legacy-server:
     address: "legacy.example.com"
     user: "admin"
-    ssh:
-      password: "secure_password"  # Use vault integration in production
+    password: "secure_password"  # Not recommended - use vault integration in production
 ```
+
+```yaml
+# Option 2: Interactive password prompt (recommended)
+hosts:
+  secure-server:
+    address: "secure.example.com"
+    user: "admin"
+    auth_method: "password"  # Will prompt for password at runtime
+```
+
+When using the interactive password prompt approach, Anthesis will:
+1. Securely prompt for the password at runtime
+2. Not store the password in any files
+3. Use terminal masking to hide password input
+
+This is the recommended approach for password authentication when SSH keys are not available.
 
 ## Connection Features
 

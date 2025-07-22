@@ -7,11 +7,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/term"
 
 	"github.com/twooding/anthesis/internal/logger"
 )
@@ -60,17 +63,24 @@ type CommandResult struct {
 
 // NewConnectionManager creates a new SSH connection manager
 func NewConnectionManager(logger logger.Logger) *ConnectionManager {
-	return &ConnectionManager{
+	manager := &ConnectionManager{
 		connections: make(map[string]*Connection),
 		logger:      logger,
 		timeout:     30 * time.Second,
 		keepAlive:   300 * time.Second, // 5 minutes
 	}
+
+	// Initialize and start the signal handler
+	signalHandler := GetGlobalSignalHandler(manager)
+	signalHandler.Start()
+
+	return manager
 }
 
 // Connect establishes an SSH connection to a host
 func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfig) (*Connection, error) {
 	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
+	cm.logger.Info("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
 
 	cm.mutex.Lock()
 	defer cm.mutex.Unlock()
@@ -81,6 +91,7 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfi
 		if conn.client != nil {
 			conn.lastUsed = time.Now()
 			conn.mutex.RUnlock()
+			cm.logger.Info("Reusing existing SSH connection", "key", key)
 			return conn, nil
 		}
 		conn.mutex.RUnlock()
@@ -93,7 +104,60 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfi
 	}
 
 	cm.connections[key] = conn
+	cm.logger.Info("SSH connection stored", "key", key, "total_connections", len(cm.connections))
 	return conn, nil
+}
+
+// GetConnection retrieves an existing connection by host ID
+func (cm *ConnectionManager) GetConnection(hostID string) (*Connection, error) {
+	cm.mutex.RLock()
+	defer cm.mutex.RUnlock()
+
+	// Log all available connections for debugging
+	cm.logger.Debug("Looking for connection", "hostID", hostID)
+	for key, _ := range cm.connections {
+		cm.logger.Debug("Available connection", "key", key)
+	}
+
+	// First try exact match on key
+	if conn, exists := cm.connections[hostID]; exists {
+		cm.logger.Debug("Found connection by exact key match", "key", hostID)
+		return conn, nil
+	}
+
+	// Check if we have any connections at all
+	if len(cm.connections) == 0 {
+		return nil, fmt.Errorf("no connections available in connection manager")
+	}
+
+	// If we only have one connection and it's likely the one we need, just return it
+	if len(cm.connections) == 1 {
+		for _, conn := range cm.connections {
+			cm.logger.Debug("Only one connection exists, returning it", "host", conn.host)
+			return conn, nil
+		}
+	}
+
+	// Try looking up by host instead of full key
+	for key, conn := range cm.connections {
+		if conn.host == hostID {
+			cm.logger.Debug("Found connection by host match", "key", key, "host", hostID)
+			return conn, nil
+		}
+
+		// Try as substring of key (user@hostID:port)
+		if strings.Contains(key, "@"+hostID+":") {
+			cm.logger.Debug("Found connection by substring match", "key", key, "hostID", hostID)
+			return conn, nil
+		}
+	}
+
+	// Log all available connections for debugging errors
+	keys := make([]string, 0, len(cm.connections))
+	for key := range cm.connections {
+		keys = append(keys, key)
+	}
+	return nil, fmt.Errorf("no connection found for host: %s (available connections: %v)", hostID, keys)
 }
 
 // createConnection creates a new SSH connection
@@ -143,6 +207,52 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	// Password authentication
 	if config.Password != "" {
 		authMethods = append(authMethods, ssh.Password(config.Password))
+	} else {
+		// Add password auth that prompts user when no password is provided
+		authMethods = append(authMethods, ssh.PasswordCallback(func() (string, error) {
+			fmt.Printf("SSH Password for %s@%s: ", config.User, config.Host)
+
+			// Attempt to disable echo for password input
+			password, err := readPasswordFromTerminal()
+			if err != nil {
+				// Fallback to regular input if terminal control fails
+				var simplePassword string
+				fmt.Scanln(&simplePassword)
+				return simplePassword, nil
+			}
+
+			return password, nil
+		}))
+
+		// Also add keyboard-interactive auth for servers that require it
+		authMethods = append(authMethods, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
+			// Handle interactive authentication
+			if len(questions) == 0 {
+				return []string{}, nil
+			}
+
+			answers := make([]string, 0, len(questions))
+			for i, question := range questions {
+				fmt.Printf("%s: ", question)
+
+				if !echos[i] { // Don't echo (for passwords)
+					password, err := readPasswordFromTerminal()
+					if err != nil {
+						var answer string
+						fmt.Scanln(&answer)
+						answers = append(answers, answer)
+					} else {
+						answers = append(answers, password)
+					}
+				} else {
+					var answer string
+					fmt.Scanln(&answer)
+					answers = append(answers, answer)
+				}
+			}
+
+			return answers, nil
+		}))
 	}
 
 	sshConfig.Auth = authMethods
@@ -181,7 +291,25 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*Comma
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session: %w", err)
 	}
-	defer session.Close()
+
+	// Use a channel to handle command completion
+	done := make(chan struct{})
+	var result *CommandResult
+	var execErr error
+
+	// Create a context with timeout if none was provided
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		// Default timeout of 5 minutes for commands
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+	}
+
+	// Set up a cleanup function to make sure we close the session
+	cleanup := func() {
+		session.Close()
+	}
+	defer cleanup()
 
 	c.lastUsed = time.Now()
 	startTime := time.Now()
@@ -199,46 +327,74 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*Comma
 		return nil, fmt.Errorf("failed to create stderr pipe: %w", err)
 	}
 
-	// Start the command
-	if err := session.Start(command); err != nil {
-		return nil, fmt.Errorf("failed to start command: %w", err)
-	}
+	// Start the command in a goroutine to be able to handle context cancellation
+	go func() {
+		defer close(done)
 
-	// Read output
-	stdoutData, err := io.ReadAll(stdout)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read stdout: %w", err)
-	}
-
-	stderrData, err := io.ReadAll(stderr)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read stderr: %w", err)
-	}
-
-	// Wait for command to complete
-	err = session.Wait()
-	exitCode := 0
-	if err != nil {
-		if exitError, ok := err.(*ssh.ExitError); ok {
-			exitCode = exitError.ExitStatus()
-		} else {
-			return nil, fmt.Errorf("command execution failed: %w", err)
+		// Start the command
+		if err := session.Start(command); err != nil {
+			execErr = fmt.Errorf("failed to start command: %w", err)
+			return
 		}
+
+		// Read output
+		stdoutData, err := io.ReadAll(stdout)
+		if err != nil {
+			execErr = fmt.Errorf("failed to read stdout: %w", err)
+			return
+		}
+
+		stderrData, err := io.ReadAll(stderr)
+		if err != nil {
+			execErr = fmt.Errorf("failed to read stderr: %w", err)
+			return
+		}
+
+		// Wait for command to complete
+		err = session.Wait()
+		exitCode := 0
+		if err != nil {
+			if exitError, ok := err.(*ssh.ExitError); ok {
+				exitCode = exitError.ExitStatus()
+			} else {
+				execErr = fmt.Errorf("command execution failed: %w", err)
+				return
+			}
+		}
+
+		result = &CommandResult{
+			ExitCode: exitCode,
+			Stdout:   string(stdoutData),
+			Stderr:   string(stderrData),
+			Duration: time.Since(startTime),
+		}
+	}()
+
+	// Wait for command completion or context cancellation
+	select {
+	case <-done:
+		if execErr != nil {
+			return nil, execErr
+		}
+
+		c.logger.Debug("Command completed",
+			"host", c.host,
+			"exitCode", result.ExitCode,
+			"duration", result.Duration)
+
+		return result, nil
+
+	case <-ctx.Done():
+		// Force session to close on timeout/cancellation
+		session.Signal(ssh.SIGINT)
+		time.Sleep(100 * time.Millisecond)
+		session.Close()
+
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("command timed out after %s: %s", time.Since(startTime), command)
+		}
+		return nil, fmt.Errorf("command execution interrupted: %s", command)
 	}
-
-	result := &CommandResult{
-		ExitCode: exitCode,
-		Stdout:   string(stdoutData),
-		Stderr:   string(stderrData),
-		Duration: time.Since(startTime),
-	}
-
-	c.logger.Debug("Command completed",
-		"host", c.host,
-		"exitCode", exitCode,
-		"duration", result.Duration)
-
-	return result, nil
 }
 
 // CopyFile copies a file to the remote host using SCP
@@ -355,4 +511,21 @@ func (cm *ConnectionManager) CloseAll() {
 		conn.Close()
 		delete(cm.connections, key)
 	}
+}
+
+// readPasswordFromTerminal reads a password from the terminal without echoing
+func readPasswordFromTerminal() (string, error) {
+	// Get the file descriptor for stdin
+	fd := int(syscall.Stdin)
+
+	// Read the password without echoing to the screen
+	password, err := term.ReadPassword(fd)
+	if err != nil {
+		return "", err
+	}
+
+	// Print a newline after the password input (since ReadPassword doesn't add one)
+	fmt.Println()
+
+	return string(password), nil
 }

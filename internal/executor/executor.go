@@ -3,11 +3,14 @@ package executor
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
 	"github.com/twooding/anthesis/internal/playbook"
+	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // Executor manages the execution of playbooks
@@ -15,6 +18,8 @@ type Executor struct {
 	logger      logger.Logger
 	registry    *module.Registry
 	maxParallel int
+	invMgr      *inventory.MultiInventoryManager
+	sshManager  *ssh.ConnectionManager
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -52,12 +57,50 @@ type PlannedModule struct {
 }
 
 // New creates a new executor
-func New(logger logger.Logger) *Executor {
+func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executor {
+	sshManager := ssh.NewConnectionManager(logger)
+	registry := module.NewRegistry()
+
+	// Register modules with SSH manager
+	registry.Register("anthesis/debug", &module.DebugModule{})
+	registry.Register("anthesis/file", module.NewFileModule(sshManager))
+	registry.Register("anthesis/package", module.NewPackageModule(sshManager))
+	registry.Register("anthesis/service", module.NewServiceModule(sshManager))
+
 	return &Executor{
 		logger:      logger,
-		registry:    module.NewRegistry(),
+		registry:    registry,
 		maxParallel: 10, // Default parallelism
+		invMgr:      invMgr,
+		sshManager:  sshManager,
 	}
+}
+
+// ResolveTargets resolves a target string to a list of hosts using the inventory manager.
+func ResolveTargets(target string, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
+	// Try to find a host with this ID in any inventory
+	for _, invName := range invMgr.ListInventories() {
+		inv, _ := invMgr.GetInventory(invName)
+		if host, ok := inv.GetHost(target); ok {
+			return []*inventory.Host{host}, nil
+		}
+		// Try as group
+		if group, ok := inv.GetGroup(target); ok {
+			hosts, err := inv.GetHostsByGroup(group.Name)
+			if err == nil && len(hosts) > 0 {
+				return hosts, nil
+			}
+		}
+	}
+	// Special case: localhost
+	if target == "localhost" {
+		return []*inventory.Host{{
+			ID:      "localhost",
+			Address: "127.0.0.1",
+			User:    "",
+		}}, nil
+	}
+	return nil, fmt.Errorf("target '%s' not found in any inventory", target)
 }
 
 // Plan generates an execution plan for the playbook
@@ -149,7 +192,13 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 func (e *Executor) executeModules(ctx context.Context, modules []playbook.Module, result *ExecutionResult) error {
 	// Simple sequential execution for now (TODO: implement dependency graph)
 	for _, moduleConfig := range modules {
-		moduleResult := e.executeModule(ctx, moduleConfig)
+		// Resolve targets before executing the module
+		hosts, err := ResolveTargets(moduleConfig.Targets, e.invMgr)
+		if err != nil {
+			e.logger.Error(fmt.Sprintf("Failed to resolve targets for module %s: %v", moduleConfig.Name, err))
+			return err
+		}
+		moduleResult := e.executeModule(ctx, moduleConfig, hosts)
 		result.Results = append(result.Results, moduleResult)
 
 		if !moduleResult.Success {
@@ -162,7 +211,8 @@ func (e *Executor) executeModules(ctx context.Context, modules []playbook.Module
 }
 
 // executeModule executes a single module
-func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Module) ModuleResult {
+// Now takes hosts as argument
+func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Module, hosts []*inventory.Host) ModuleResult {
 	startTime := time.Now()
 
 	e.logger.Info("")
@@ -190,13 +240,102 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 		}
 	}
 
-	// Execute module
-	execResult, err := mod.Apply(ctx, moduleConfig.Config)
+	// Execute module for each host
+	var lastErr error
+	var execResult *module.ApplyResult
+	for _, host := range hosts {
+		// Connect to host via SSH
+		e.logger.Info(fmt.Sprintf("Connecting to host: %s (%s)", host.ID, host.Address))
+
+		config := ssh.ConnectionConfig{
+			Host:    host.Address,
+			Port:    host.Port,
+			User:    host.User,
+			Timeout: 30 * time.Second,
+		}
+
+		// Set password if provided (though this is not recommended for security)
+		if host.Password != "" {
+			config.Password = host.Password
+		}
+
+		// Set auth method based on host configuration
+		if host.AuthMethod == "ssh_key" {
+			// Use SSH key authentication
+			config.UseAgent = true
+			e.logger.Info("Using SSH key authentication")
+		} else if host.AuthMethod == "password" {
+			// Password will be prompted at runtime if not provided
+			e.logger.Info("Using password authentication")
+			// Password field intentionally left empty to trigger prompt
+		}
+
+		// Connect to the host
+		_, err := e.sshManager.Connect(ctx, config)
+		if err != nil {
+			e.logger.Error(fmt.Sprintf("Failed to connect to host %s: %v", host.ID, err))
+			return ModuleResult{
+				ModuleName: moduleConfig.Name,
+				Success:    false,
+				Error:      fmt.Errorf("failed to connect to host %s: %w", host.ID, err),
+				Duration:   time.Since(startTime),
+			}
+		}
+
+		// Create a copy of the config map with host information
+		configMapCopy := make(map[string]interface{})
+		// Copy the original config
+		for k, v := range moduleConfig.Config {
+			configMapCopy[k] = v
+		}
+
+		// Add host info to config
+		configMapCopy["_host"] = host.ID
+		configMapCopy["_host_address"] = host.Address
+		configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", host.User, host.Address, host.Port)
+
+		// Apply the module with the updated config
+		e.logger.Info(fmt.Sprintf("Applying module %s on host %s", moduleConfig.Name, host.ID))
+		execResult, err = mod.Apply(ctx, configMapCopy)
+		if err != nil {
+			e.logger.Error(fmt.Sprintf("Module execution failed: %v", err))
+			lastErr = err
+			break
+		}
+		e.logger.Info(fmt.Sprintf("Module %s successfully applied on host %s", moduleConfig.Name, host.ID))
+	}
 	if err != nil {
+		// Create a more detailed error message with context
+		errorDetails := ""
+		if lastErr != nil {
+			errorDetails = lastErr.Error()
+			// Add additional context if available from the error
+			if execErrWithContext, ok := lastErr.(interface{ Context() map[string]interface{} }); ok {
+				ctx := execErrWithContext.Context()
+				if len(ctx) > 0 {
+					errorDetails += " [Context: "
+					for k, v := range ctx {
+						errorDetails += fmt.Sprintf("%s=%v, ", k, v)
+					}
+					errorDetails = strings.TrimSuffix(errorDetails, ", ") + "]"
+				}
+			}
+		}
+
 		return ModuleResult{
 			ModuleName: moduleConfig.Name,
 			Success:    false,
-			Error:      err,
+			Error:      fmt.Errorf("module execution failed: %s", errorDetails),
+			Duration:   time.Since(startTime),
+		}
+	}
+
+	// Check if execResult is nil (this could happen if no hosts were processed)
+	if execResult == nil {
+		return ModuleResult{
+			ModuleName: moduleConfig.Name,
+			Success:    false,
+			Error:      fmt.Errorf("no result from module execution"),
 			Duration:   time.Since(startTime),
 		}
 	}

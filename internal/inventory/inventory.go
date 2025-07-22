@@ -40,6 +40,7 @@ type Host struct {
 	Address    string            `json:"address" yaml:"address"`
 	Port       int               `json:"port,omitempty" yaml:"port,omitempty"`
 	User       string            `json:"user,omitempty" yaml:"user,omitempty"`
+	Password   string            `json:"password,omitempty" yaml:"password,omitempty"`
 	AuthMethod string            `json:"auth_method,omitempty" yaml:"auth_method,omitempty"` // ssh_key, password, agent
 	Groups     []string          `json:"groups" yaml:"groups"`
 	Metadata   map[string]string `json:"metadata" yaml:"metadata"`

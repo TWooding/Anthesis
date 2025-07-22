@@ -28,6 +28,7 @@ type Module interface {
 type ApplyResult struct {
 	Changed bool
 	Message string
+	Changes []string // Add Changes field to match PlanResult
 	Details map[string]interface{}
 }
 
@@ -50,8 +51,8 @@ func NewRegistry() *Registry {
 		modules: make(map[string]Module),
 	}
 
-	// Register built-in modules
-	registry.registerBuiltinModules()
+	// Don't automatically register built-in modules
+	// The executor should register modules with proper dependencies
 
 	return registry
 }
@@ -97,6 +98,10 @@ func (r *Registry) List() []string {
 
 // registerBuiltinModules registers the built-in modules
 func (r *Registry) registerBuiltinModules() {
+	// This function should NOT be called when the registry is initialized from executor.go
+	// It's only here for testing or standalone use
+	fmt.Println("WARNING: registerBuiltinModules called - this should not happen in normal operation")
+
 	// Register a simple debug module for testing
 	r.Register("anthesis/debug", &DebugModule{})
 	// Additional modules would be registered here in real implementation

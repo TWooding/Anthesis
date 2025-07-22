@@ -3,18 +3,13 @@ kind: Playbook
 metadata:
   name: install-putty
   version: "1.0.0"
-  description: "Installs PuTTY on localhost"
+  description: "Installs PuTTY on dietpi-home-server"
 
 modules:
   - name: install-putty
-    type: anthesis.io/package
-    targets: "localhost"
+    type: anthesis/package
+    targets: "dietpi-home-server"
     config:
-      name: PuTTY.PuTTY
-      state: present
-  - name: install-putty
-    type: anthesis.io/package
-    targets: "localhost"
-    config:
-      name: PuTTY.PuTTY
-      state: absent
+      packages:
+        - name: putty
+          state: present
