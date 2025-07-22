@@ -1,0 +1,83 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/twooding/anthesis/internal/executor"
+	"github.com/twooding/anthesis/internal/playbook"
+)
+
+var applyCmd = &cobra.Command{
+	Use:   "apply [playbook]",
+	Short: "Apply a playbook to target infrastructure",
+	Long: `Apply executes the specified playbook against the target infrastructure.
+It will show a plan of what changes will be made before applying them.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runApply(cmd.Context(), args[0])
+	},
+}
+
+var planOnly bool
+
+func init() {
+	rootCmd.AddCommand(applyCmd)
+
+	applyCmd.Flags().BoolVar(&planOnly, "plan", false, "show execution plan without applying changes")
+}
+
+func runApply(ctx context.Context, playbookPath string) error {
+	log.Info(fmt.Sprintf("Loading playbook: %s", playbookPath))
+
+	// Load playbook
+	pb, err := playbook.LoadFromFile(playbookPath)
+	if err != nil {
+		log.Error(fmt.Sprintf("Failed to load playbook. %v", err))
+		return nil
+	}
+
+	log.Info("Playbook loaded successfully")
+	log.Info("----------------------------")
+	log.Info(fmt.Sprintf("Name:    %s", pb.Metadata.Name))
+	log.Info(fmt.Sprintf("Version: %s", pb.Metadata.Version))
+	log.Info(fmt.Sprintf("Modules: %d", len(pb.Modules)))
+	if pb.Metadata.Description != "" {
+		log.Info(fmt.Sprintf("Desc:    %s", pb.Metadata.Description))
+	}
+	log.Info("----------------------------")
+
+	// Create executor
+	exec := executor.New(log)
+
+	if planOnly {
+		// Generate and display plan
+		plan, err := exec.Plan(ctx, pb)
+		if err != nil {
+			log.Error(fmt.Sprintf("Failed to generate plan: %v", err))
+		}
+		// Log each line of the plan
+		for _, line := range strings.Split(plan.String(), "\n") {
+			if line == "" {
+				continue
+			}
+			log.Info(line)
+		}
+		return nil
+	}
+
+	// Execute playbook
+	result, err := exec.Apply(ctx, pb)
+	if err != nil {
+		log.Error(fmt.Sprintf("Playbook finished with errors - Changed: %d, Failed: %d", result.Changed, result.Failed))
+	} else {
+		log.Info(fmt.Sprintf("Playbook applied successfully - Changed: %d, Failed: %d", result.Changed, result.Failed))
+		log.Info(fmt.Sprintf("Duration: %s", result.Duration))
+	}
+
+	return nil
+
+}

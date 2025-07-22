@@ -1,0 +1,36 @@
+# Anthesis Configuration
+log_level: info
+max_parallel: 10
+timeout: 300
+
+# Default connection settings
+connection:
+  ssh:
+    timeout: 30
+    retries: 3
+    keep_alive: true
+  
+# Module registry settings
+registry:
+  default_source: "registry.anthesis.io"
+  cache_dir: "~/.anthesis/cache"
+  
+# Security settings
+security:
+  vault:
+    provider: "hashicorp"
+    address: "https://vault.example.com"
+  
+  secrets:
+    auto_decrypt: true
+    require_approval: true
+
+# Observability
+monitoring:
+  metrics:
+    enabled: true
+    endpoint: "https://metrics.example.com"
+  
+  tracing:
+    enabled: true
+    endpoint: "https://tracing.example.com"

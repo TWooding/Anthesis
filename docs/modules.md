@@ -1,0 +1,398 @@
+# Anthesis Modules Documentation
+
+This document describes the built-in modules available in Anthesis for cross-platform infrastructure automation.
+
+## Core Modules
+
+### File Module (`anthesis.io/file`)
+
+The File module handles file and directory operations across different operating systems.
+
+#### Configuration
+
+```yaml
+- name: create-config-file
+  type: anthesis.io/file
+  targets: "webservers"
+  config:
+    path: "/etc/myapp/config.yml"        # Required: File/directory path
+    state: "file"                        # Required: present, absent, directory, file
+    mode: "644"                          # Optional: File permissions (octal)
+    owner: "root"                        # Optional: File owner (Unix only)
+    group: "root"                        # Optional: File group (Unix only)
+    content: "# Configuration content"   # Optional: File content
+    source: "/local/path/to/file"        # Optional: Copy from local file
+    backup: true                         # Optional: Backup existing file
+    recursive: true                      # Optional: Create parent directories
+    force: false                         # Optional: Force overwrite
+```
+
+#### States
+
+- `present` / `file`: Ensure file exists
+- `directory`: Ensure directory exists
+- `absent`: Remove file or directory
+
+#### Examples
+
+```yaml
+# Create a directory
+- name: create-app-directory
+  type: anthesis.io/file
+  config:
+    path: "/opt/myapp"
+    state: directory
+    mode: "755"
+
+# Create a configuration file
+- name: deploy-config
+  type: anthesis.io/file
+  config:
+    path: "/etc/myapp/app.conf"
+    state: file
+    mode: "644"
+    content: |
+      server_port=8080
+      debug=false
+
+# Remove temporary files
+- name: cleanup-temp
+  type: anthesis.io/file
+  config:
+    path: "/tmp/installation"
+    state: absent
+    recursive: true
+```
+
+### Package Module (`anthesis.io/package`)
+
+The Package module manages software packages across different package managers and operating systems.
+
+#### Supported Package Managers
+
+- **Linux**: apt (Debian/Ubuntu), yum/dnf (RedHat/CentOS/Fedora), pacman (Arch), zypper (openSUSE)
+- **macOS**: Homebrew (brew)
+- **Windows**: Chocolatey (choco), Windows Package Manager (winget)
+
+#### Configuration
+
+```yaml
+- name: install-packages
+  type: anthesis.io/package
+  targets: "all"
+  config:
+    packages:                           # List of packages
+      - name: "nginx"                   # Required: Package name
+        state: "present"                # Required: present, absent, latest
+        version: "1.18.0"               # Optional: Specific version
+    update_cache: true                  # Optional: Update package cache
+```
+
+#### Single Package Configuration
+
+```yaml
+- name: install-single-package
+  type: anthesis.io/package
+  config:
+    name: "docker"                      # Required: Package name
+    state: "present"                    # Required: present, absent, latest
+    version: "20.10.0"                  # Optional: Specific version
+```
+
+#### States
+
+- `present`: Install package if not already installed
+- `absent`: Remove package if installed
+- `latest`: Install or upgrade to latest version
+
+#### Examples
+
+```yaml
+# Install multiple packages
+- name: install-dev-tools
+  type: anthesis.io/package
+  config:
+    packages:
+      - name: git
+        state: present
+      - name: curl
+        state: present
+      - name: wget
+        state: present
+    update_cache: true
+
+# Remove unwanted packages
+- name: remove-unnecessary-packages
+  type: anthesis.io/package
+  config:
+    packages:
+      - name: telnet
+        state: absent
+      - name: ftp
+        state: absent
+
+# Install specific version
+- name: install-nodejs
+  type: anthesis.io/package
+  config:
+    name: nodejs
+    state: present
+    version: "16.14.0"
+```
+
+### Service Module (`anthesis.io/service`)
+
+The Service module manages system services across different init systems and operating systems.
+
+#### Supported Service Managers
+
+- **Linux**: systemd, SysV init, OpenRC
+- **macOS**: launchctl
+- **Windows**: Windows Service Control Manager (sc)
+
+#### Configuration
+
+```yaml
+- name: manage-service
+  type: anthesis.io/service
+  targets: "webservers"
+  config:
+    name: "nginx"                       # Required: Service name
+    state: "started"                    # Required: started, stopped, restarted, reloaded
+    enabled: true                       # Optional: Enable/disable service at boot
+```
+
+#### States
+
+- `started`: Start the service
+- `stopped`: Stop the service
+- `restarted`: Restart the service
+- `reloaded`: Reload service configuration (restart if not supported)
+
+#### Examples
+
+```yaml
+# Start and enable a service
+- name: start-web-server
+  type: anthesis.io/service
+  config:
+    name: nginx
+    state: started
+    enabled: true
+
+# Stop and disable a service
+- name: stop-unnecessary-service
+  type: anthesis.io/service
+  config:
+    name: telnet
+    state: stopped
+    enabled: false
+
+# Restart service to apply configuration
+- name: restart-after-config
+  type: anthesis.io/service
+  depends_on: [update-config]
+  config:
+    name: apache2
+    state: restarted
+```
+
+## Cross-Platform Considerations
+
+### File Paths
+
+Anthesis automatically handles path differences between operating systems:
+
+```yaml
+# Works on both Unix and Windows
+- name: create-app-directory
+  type: anthesis.io/file
+  config:
+    path: "/opt/myapp"              # Unix: /opt/myapp, Windows: C:\opt\myapp
+    state: directory
+```
+
+### Permissions
+
+File permissions are handled differently across platforms:
+
+- **Unix/Linux/macOS**: Full permission support (owner, group, mode)
+- **Windows**: Limited permission support (basic read/write/execute)
+
+```yaml
+# Unix-style permissions
+- name: set-unix-permissions
+  type: anthesis.io/file
+  targets: "{{ groups.unix }}"
+  config:
+    path: "/etc/myapp/secret.key"
+    mode: "600"                     # Owner read/write only
+    owner: "myapp"
+    group: "myapp"
+
+# Cross-platform approach
+- name: set-basic-permissions
+  type: anthesis.io/file
+  config:
+    path: "/etc/myapp/config.yml"
+    mode: "644"                     # Read/write for owner, read for others
+```
+
+### Package Names
+
+Package names may differ across distributions:
+
+```yaml
+# Distribution-specific packages
+- name: install-web-server-debian
+  type: anthesis.io/package
+  targets: "{{ groups.debian }}"
+  config:
+    name: apache2
+    state: present
+
+- name: install-web-server-redhat
+  type: anthesis.io/package
+  targets: "{{ groups.redhat }}"
+  config:
+    name: httpd
+    state: present
+```
+
+## Best Practices
+
+### 1. Use Conditional Targeting
+
+Target specific groups or platforms for platform-specific tasks:
+
+```yaml
+- name: install-linux-packages
+  type: anthesis.io/package
+  targets: "{{ groups.linux }}"
+  config:
+    packages:
+      - name: htop
+        state: present
+
+- name: install-windows-packages
+  type: anthesis.io/package
+  targets: "{{ groups.windows }}"
+  config:
+    packages:
+      - name: sysinternals
+        state: present
+```
+
+### 2. Handle Dependencies
+
+Use the `depends_on` field to manage module dependencies:
+
+```yaml
+- name: install-web-server
+  type: anthesis.io/package
+  config:
+    name: nginx
+    state: present
+
+- name: configure-web-server
+  type: anthesis.io/file
+  depends_on: [install-web-server]
+  config:
+    path: "/etc/nginx/nginx.conf"
+    state: file
+    content: "# Nginx configuration"
+
+- name: start-web-server
+  type: anthesis.io/service
+  depends_on: [configure-web-server]
+  config:
+    name: nginx
+    state: started
+    enabled: true
+```
+
+### 3. Use Backup for Critical Files
+
+Always backup important configuration files:
+
+```yaml
+- name: update-ssh-config
+  type: anthesis.io/file
+  config:
+    path: "/etc/ssh/sshd_config"
+    state: file
+    backup: true
+    content: "# Secure SSH configuration"
+```
+
+### 4. Validate Service States
+
+Check service states before making changes:
+
+```yaml
+- name: restart-if-config-changed
+  type: anthesis.io/service
+  config:
+    name: nginx
+    state: restarted
+  when: "config_changed|bool"
+```
+
+## Security Considerations
+
+### File Permissions
+
+Always set appropriate permissions for sensitive files:
+
+```yaml
+- name: secure-private-key
+  type: anthesis.io/file
+  config:
+    path: "/etc/ssl/private/server.key"
+    state: file
+    mode: "600"               # Owner read/write only
+    owner: "root"
+    group: "root"
+```
+
+### Service Management
+
+Be cautious when managing critical services:
+
+```yaml
+- name: secure-ssh-restart
+  type: anthesis.io/service
+  config:
+    name: ssh
+    state: restarted
+  # Only restart SSH if configuration is valid
+  when: "ssh_config_valid|bool"
+```
+
+### Package Installation
+
+Only install packages from trusted sources:
+
+```yaml
+- name: install-security-tools
+  type: anthesis.io/package
+  config:
+    packages:
+      - name: fail2ban
+        state: present
+    update_cache: true
+```
+
+## Error Handling
+
+Modules handle errors gracefully and provide detailed error messages:
+
+- **File Module**: Reports permission errors, missing directories, invalid paths
+- **Package Module**: Reports missing package managers, package not found, dependency conflicts
+- **Service Module**: Reports service not found, permission denied, service manager issues
+
+Use the `--verbose` flag to get detailed error information:
+
+```bash
+anthesis apply playbook.yaml --verbose
+```

@@ -1,0 +1,20 @@
+apiVersion: anthesis.io/v1
+kind: Playbook
+metadata:
+  name: install-putty
+  version: "1.0.0"
+  description: "Installs PuTTY on localhost"
+
+modules:
+  - name: install-putty
+    type: anthesis.io/package
+    targets: "localhost"
+    config:
+      name: PuTTY.PuTTY
+      state: present
+  - name: install-putty
+    type: anthesis.io/package
+    targets: "localhost"
+    config:
+      name: PuTTY.PuTTY
+      state: absent

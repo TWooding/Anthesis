@@ -1,0 +1,215 @@
+package cli
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+)
+
+var inventoriesCmd = &cobra.Command{
+	Use:   "inventories",
+	Short: "Manage multiple inventories and host discovery",
+	Long: `Inventories commands allow you to manage multiple inventories in a single file,
+discover infrastructure from cloud providers, and maintain dynamic inventory configurations.
+This is an improvement over Ansible's approach of separate inventory files.`,
+}
+
+var inventoriesListCmd = &cobra.Command{
+	Use:   "list [inventory-name]",
+	Short: "List hosts in a specific inventory or all inventories",
+	Long:  "List all discovered hosts and their groups from a specific inventory",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		var inventoryName string
+		if len(args) > 0 {
+			inventoryName = args[0]
+		}
+		return runInventoriesList(cmd, inventoryName)
+	},
+}
+
+var inventoriesDiscoverCmd = &cobra.Command{
+	Use:   "discover [inventory-name]",
+	Short: "Run inventory discovery on specific or all inventories",
+	Long:  "Discover hosts from configured providers for a specific inventory or all inventories",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		var inventoryName string
+		if len(args) > 0 {
+			inventoryName = args[0]
+		}
+		return runInventoriesDiscover(cmd, inventoryName)
+	},
+}
+
+var inventoriesGroupsCmd = &cobra.Command{
+	Use:   "groups [inventory-name]",
+	Short: "List groups in a specific inventory",
+	Long:  "List all groups and their associated hosts for a specific inventory",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		var inventoryName string
+		if len(args) > 0 {
+			inventoryName = args[0]
+		}
+		return runInventoriesGroups(cmd, inventoryName)
+	},
+}
+
+var inventoriesListAllCmd = &cobra.Command{
+	Use:   "list-all",
+	Short: "List all loaded inventories",
+	Long:  "List all inventories loaded from the configuration file with their metadata",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runInventoriesListAll(cmd)
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(inventoriesCmd)
+	inventoriesCmd.AddCommand(inventoriesListCmd)
+	inventoriesCmd.AddCommand(inventoriesDiscoverCmd)
+	inventoriesCmd.AddCommand(inventoriesGroupsCmd)
+
+	// Add multi-inventory commands
+	inventoriesCmd.AddCommand(inventoriesListAllCmd)
+}
+
+func runInventoriesListAll(cmd *cobra.Command) error {
+	inventoryNames := multiInventoryMgr.ListInventories()
+
+	if len(inventoryNames) == 0 {
+		fmt.Println("No inventories loaded. Use --inventories <file> flag to load the inventories.")
+		return nil
+	}
+
+	fmt.Println("Loaded Inventories:")
+	fmt.Println("==================")
+
+	for _, name := range inventoryNames {
+		config, exists := multiInventoryMgr.GetInventoryConfig(name)
+		if !exists {
+			continue
+		}
+
+		fmt.Printf("Name: %s\n", config.Metadata.Name)
+		if config.Metadata.Description != "" {
+			fmt.Printf("  Description: %s\n", config.Metadata.Description)
+		}
+		fmt.Printf("  Version: %s\n", config.Metadata.Version)
+
+		if len(config.Metadata.Labels) > 0 {
+			fmt.Printf("  Labels:\n")
+			for k, v := range config.Metadata.Labels {
+				fmt.Printf("    %s: %s\n", k, v)
+			}
+		}
+
+		// Count hosts and groups
+		inventory, _ := multiInventoryMgr.GetInventory(name)
+		hosts := inventory.GetHosts()
+		fmt.Printf("  Hosts: %d\n", len(hosts))
+		fmt.Printf("  Groups: %d\n", len(config.Groups))
+		fmt.Println()
+	}
+
+	return nil
+}
+
+func runInventoriesList(cmd *cobra.Command, inventoryName string) error {
+	if inventoryName == "" {
+		// List all inventories briefly
+		return runInventoriesListAll(cmd)
+	}
+
+	inventory, exists := multiInventoryMgr.GetInventory(inventoryName)
+	if !exists {
+		return fmt.Errorf("inventory '%s' not found. Use --inventories <file> flag", inventoryName)
+	}
+
+	config, _ := multiInventoryMgr.GetInventoryConfig(inventoryName)
+
+	fmt.Printf("Hosts in inventory: %s\n", inventoryName)
+	if config.Metadata.Description != "" {
+		fmt.Printf("Description: %s\n", config.Metadata.Description)
+	}
+	fmt.Println("=" + fmt.Sprintf("%*s", len(inventoryName)+20, ""))
+
+	hosts := inventory.GetHosts()
+	if len(hosts) == 0 {
+		fmt.Println("No hosts found in this inventory.")
+		return nil
+	}
+
+	for _, host := range hosts {
+		fmt.Printf("  - %s (%s:%d) [%s]\n",
+			host.ID,
+			host.Address,
+			host.Port,
+			fmt.Sprintf("%v", host.Groups))
+	}
+
+	return nil
+}
+
+func runInventoriesDiscover(cmd *cobra.Command, inventoryName string) error {
+	if inventoryName == "" {
+		// Run discovery on all inventories
+		log.Info("Running discovery on all inventories")
+		return multiInventoryMgr.DiscoverAll(cmd.Context())
+	}
+
+	inventory, exists := multiInventoryMgr.GetInventory(inventoryName)
+	if !exists {
+		return fmt.Errorf("inventory '%s' not found", inventoryName)
+	}
+
+	log.Info("Running discovery", "inventory", inventoryName)
+	return inventory.Discover(cmd.Context())
+}
+
+func runInventoriesGroups(cmd *cobra.Command, inventoryName string) error {
+	if inventoryName == "" {
+		return fmt.Errorf("inventory name is required. Use: anthesis inventories groups <inventory-name>")
+	}
+
+	inventory, exists := multiInventoryMgr.GetInventory(inventoryName)
+	if !exists {
+		return fmt.Errorf("inventory '%s' not found", inventoryName)
+	}
+
+	config, _ := multiInventoryMgr.GetInventoryConfig(inventoryName)
+
+	fmt.Printf("Groups in inventory: %s\n", inventoryName)
+	fmt.Println("=" + fmt.Sprintf("%*s", len(inventoryName)+20, ""))
+
+	if len(config.Groups) == 0 {
+		fmt.Println("No groups defined in this inventory.")
+		return nil
+	}
+
+	for groupName, groupConfig := range config.Groups {
+		fmt.Printf("\nGroup: %s\n", groupName)
+		fmt.Printf("  Selector: %s\n", groupConfig.Selector)
+
+		if groupConfig.Scaling != nil {
+			fmt.Printf("  Scaling: min=%d, max=%d, auto=%t\n",
+				groupConfig.Scaling.Min,
+				groupConfig.Scaling.Max,
+				groupConfig.Scaling.Auto)
+		}
+
+		if len(groupConfig.Constraints) > 0 {
+			fmt.Printf("  Constraints: %v\n", groupConfig.Constraints)
+		}
+
+		if groupHosts, err := inventory.GetHostsByGroup(groupName); err == nil && len(groupHosts) > 0 {
+			fmt.Printf("  Hosts:\n")
+			for _, host := range groupHosts {
+				fmt.Printf("    - %s (%s)\n", host.ID, host.Address)
+			}
+		}
+	}
+
+	return nil
+}

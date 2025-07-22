@@ -1,0 +1,137 @@
+apiVersion: anthesis.io/v1
+kind: Playbook
+metadata:
+  name: cross-platform-setup
+  version: "1.0.0"
+  description: "Cross-platform system setup with package management and service configuration"
+  labels:
+    environment: production
+    team: infrastructure
+
+modules:
+  # Install essential packages cross-platform
+  - name: install-base-packages
+    type: anthesis.io/package
+    targets: "all"
+    config:
+      packages:
+        - name: curl
+          state: present
+        - name: wget
+          state: present
+        - name: git
+          state: present
+        - name: htop
+          state: present
+      update_cache: true
+
+  # Create application directories
+  - name: create-app-directories
+    type: anthesis.io/file
+    targets: "all"
+    config:
+      path: "/opt/myapp"
+      state: directory
+      mode: "755"
+      owner: "root"
+      group: "root"
+
+  # Create configuration file
+  - name: create-config-file
+    type: anthesis.io/file
+    targets: "all"
+    config:
+      path: "/opt/myapp/config.yml"
+      state: file
+      mode: "644"
+      content: |
+        # Application Configuration
+        app:
+          name: myapp
+          version: 1.0.0
+          debug: false
+        
+        server:
+          host: 0.0.0.0
+          port: 8080
+        
+        database:
+          host: localhost
+          port: 5432
+          name: myapp_db
+
+  # Install web server (platform specific)
+  - name: install-webserver-linux
+    type: anthesis.io/package
+    targets: "{{ groups.linux }}"
+    config:
+      packages:
+        - name: nginx
+          state: present
+        - name: nginx-extras
+          state: present
+      update_cache: true
+
+  # Start and enable nginx service
+  - name: start-nginx-service
+    type: anthesis.io/service
+    targets: "{{ groups.linux }}"
+    depends_on: [install-webserver-linux]
+    config:
+      name: nginx
+      state: started
+      enabled: true
+
+  # Create web content directory
+  - name: create-web-directory
+    type: anthesis.io/file
+    targets: "{{ groups.webservers }}"
+    config:
+      path: "/var/www/html/app"
+      state: directory
+      mode: "755"
+      recursive: true
+
+  # Deploy application files
+  - name: deploy-index-html
+    type: anthesis.io/file
+    targets: "{{ groups.webservers }}"
+    depends_on: [create-web-directory]
+    config:
+      path: "~/index.html"
+      state: file
+      mode: "644"
+      content: |
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Anthesis Demo Application</title>
+            <style>
+                body { font-family: Arial, sans-serif; margin: 40px; }
+                .header { color: #333; border-bottom: 1px solid #ddd; padding-bottom: 20px; }
+                .status { background: #f0f8ff; padding: 20px; border-radius: 5px; margin: 20px 0; }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <h1>🚀 Anthesis Demo Application</h1>
+                <p>Successfully deployed with cross-platform infrastructure automation</p>
+            </div>
+            <div class="status">
+                <h3>System Status</h3>
+                <p>✅ Web server running</p>
+                <p>✅ Application deployed</p>
+                <p>✅ Configuration applied</p>
+            </div>
+        </body>
+        </html>
+
+  # Set up log directory with proper permissions
+  - name: create-log-directory
+    type: anthesis.io/file
+    targets: "all"
+    config:
+      path: "/var/log/myapp"
+      state: directory
+      mode: "755"
+      recursive: true

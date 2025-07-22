@@ -1,0 +1,39 @@
+apiVersion: anthesis.io/v1
+kind: Playbook
+metadata:
+  name: webserver-setup
+  version: "1.0.0"
+  description: "Setup web servers with NGINX and basic configuration"
+  labels:
+    environment: production
+    team: infrastructure
+
+modules:
+  - name: debug-test
+    type: anthesis.io/debug
+    targets: "localhost"
+    config:
+      message: "Starting webserver setup playbook"
+      
+  - name: system-packages
+    type: anthesis.io/system/packages
+    targets: "{{ groups.webservers }}"
+    config:
+      packages:
+        - name: nginx
+          version: latest
+          state: present
+        - name: curl
+          state: present
+        - name: htop
+          state: present
+    
+  - name: nginx-config
+    type: anthesis.io/web/nginx
+    depends_on: [system-packages]
+    targets: "{{ groups.webservers }}"
+    config:
+      port: 80
+      ssl_enabled: true
+      document_root: /var/www/html
+      server_name: "{{ ansible_hostname }}"

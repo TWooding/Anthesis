@@ -1,0 +1,185 @@
+apiVersion: anthesis.io/v1
+kind: Playbook
+metadata:
+  name: security-hardening
+  version: "1.0.0"
+  description: "Security hardening playbook with file permissions and service management"
+  labels:
+    security: high
+    compliance: required
+
+modules:
+  # Secure SSH configuration
+  - name: secure-ssh-config
+    type: anthesis.io/file
+    targets: "{{ groups.linux }}"
+    config:
+      path: "/etc/ssh/sshd_config"
+      state: file
+      mode: "600"
+      backup: true
+      content: |
+        # Secure SSH Configuration
+        Port 22
+        Protocol 2
+        
+        # Authentication
+        PermitRootLogin no
+        PasswordAuthentication no
+        PubkeyAuthentication yes
+        AuthorizedKeysFile .ssh/authorized_keys
+        
+        # Security settings
+        PermitEmptyPasswords no
+        MaxAuthTries 3
+        MaxSessions 2
+        ClientAliveInterval 300
+        ClientAliveCountMax 2
+        
+        # Disable unused features
+        X11Forwarding no
+        AllowTcpForwarding no
+        AllowAgentForwarding no
+        GatewayPorts no
+        PermitTunnel no
+
+  # Restart SSH service to apply config
+  - name: restart-ssh-service
+    type: anthesis.io/service
+    targets: "{{ groups.linux }}"
+    depends_on: [secure-ssh-config]
+    config:
+      name: ssh
+      state: restarted
+
+  # Create security audit directory
+  - name: create-audit-directory
+    type: anthesis.io/file
+    targets: "all"
+    config:
+      path: "/var/log/security-audit"
+      state: directory
+      mode: "750"
+      owner: "root"
+      group: "root"
+
+  # Remove unnecessary packages
+  - name: remove-unnecessary-packages
+    type: anthesis.io/package
+    targets: "{{ groups.linux }}"
+    config:
+      packages:
+        - name: telnet
+          state: absent
+        - name: ftp
+          state: absent
+        - name: rsh-server
+          state: absent
+        - name: talk
+          state: absent
+
+  # Set secure permissions on critical files
+  - name: secure-passwd-file
+    type: anthesis.io/file
+    targets: "{{ groups.linux }}"
+    config:
+      path: "/etc/passwd"
+      state: file
+      mode: "644"
+      owner: "root"
+      group: "root"
+
+  - name: secure-shadow-file
+    type: anthesis.io/file
+    targets: "{{ groups.linux }}"
+    config:
+      path: "/etc/shadow"
+      state: file
+      mode: "640"
+      owner: "root"
+      group: "shadow"
+
+  - name: secure-group-file
+    type: anthesis.io/file
+    targets: "{{ groups.linux }}"
+    config:
+      path: "/etc/group"
+      state: file
+      mode: "644"
+      owner: "root"
+      group: "root"
+
+  # Create system security banner
+  - name: create-security-banner
+    type: anthesis.io/file
+    targets: "all"
+    config:
+      path: "/etc/issue"
+      state: file
+      mode: "644"
+      content: |
+        ******************************************************************************
+        *                              SECURITY NOTICE                              *
+        ******************************************************************************
+        * This system is for authorized users only. All activity is monitored and  *
+        * recorded. Unauthorized access is prohibited and will be prosecuted to the *
+        * full extent of the law.                                                   *
+        ******************************************************************************
+
+  # Disable unnecessary services
+  - name: disable-unnecessary-services
+    type: anthesis.io/service
+    targets: "{{ groups.linux }}"
+    config:
+      name: "{{ item }}"
+      state: stopped
+      enabled: false
+    # Note: In real implementation, this would loop over a list
+    # For now, we'll handle one service as an example
+
+  # Create firewall rules directory
+  - name: create-firewall-directory
+    type: anthesis.io/file
+    targets: "{{ groups.linux }}"
+    config:
+      path: "/etc/firewall"
+      state: directory
+      mode: "750"
+      owner: "root"
+      group: "root"
+
+  # Install security monitoring tools
+  - name: install-security-tools
+    type: anthesis.io/package
+    targets: "{{ groups.linux }}"
+    config:
+      packages:
+        - name: fail2ban
+          state: present
+        - name: rkhunter
+          state: present
+        - name: chkrootkit
+          state: present
+      update_cache: true
+
+  # Start fail2ban service
+  - name: start-fail2ban
+    type: anthesis.io/service
+    targets: "{{ groups.linux }}"
+    depends_on: [install-security-tools]
+    config:
+      name: fail2ban
+      state: started
+      enabled: true
+
+  # Create system backup directory with restricted access
+  - name: create-backup-directory
+    type: anthesis.io/file
+    targets: "all"
+    config:
+      path: "/var/backups/system"
+      state: directory
+      mode: "700"
+      owner: "root"
+      group: "root"
+      recursive: true

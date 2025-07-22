@@ -1,0 +1,208 @@
+# Multi-Inventory Configuration File
+# This file contains multiple inventory configurations in a single file
+# Use YAML document separators (---) to define multiple inventories
+
+---
+apiVersion: anthesis.io/v1
+kind: Inventory
+metadata:
+  name: production
+  description: "Production environment inventory"
+  version: "1.0.0"
+  labels:
+    environment: production
+    team: platform
+
+environments:
+  production:
+    discovery:
+      - type: aws-ec2
+        regions: [us-east-1, eu-west-1]
+        filters:
+          tag:Environment: production
+          instance-state-name: running
+      - type: kubernetes
+        clusters: [prod-cluster-1, prod-cluster-2]
+        namespaces: [default, production]
+
+groups:
+  webservers:
+    selector: "role=web"
+    scaling:
+      min: 2
+      max: 10
+      auto: true
+    vars:
+      nginx_port: 80
+      ssl_enabled: true
+  
+  databases:
+    selector: "role=db"
+    constraints:
+      - "not_with: webservers"  # Anti-affinity
+    vars:
+      mysql_port: 3306
+      backup_enabled: true
+      
+  loadbalancers:
+    selector: "role=lb"
+    vars:
+      health_check_path: "/health"
+      
+static_hosts:
+  - id: prod-jump-server-1
+    address: 10.0.1.100
+    port: 22
+    user: admin
+    groups: [jumpservers]
+    metadata:
+      region: us-east-1
+      zone: us-east-1a
+  
+  - id: linux-test-server-1
+    address: 172.20.243.46
+    port: 22
+    user: je
+    auth_method: ssh_key
+    groups: [webservers, linux]
+    metadata:
+      os: linux
+      purpose: testing
+      region: on-premises
+
+---
+apiVersion: anthesis.io/v1
+kind: Inventory
+metadata:
+  name: staging
+  description: "Staging environment inventory"
+  version: "1.0.0"
+  labels:
+    environment: staging
+    team: platform
+
+environments:
+  staging:
+    discovery:
+      - type: aws-ec2
+        regions: [us-east-1]
+        filters:
+          tag:Environment: staging
+          instance-state-name: running
+      - type: kubernetes
+        clusters: [staging-cluster-1]
+        namespaces: [default, staging]
+
+groups:
+  webservers:
+    selector: "role=web"
+    scaling:
+      min: 1
+      max: 3
+      auto: false
+    vars:
+      nginx_port: 80
+      ssl_enabled: false
+  
+  databases:
+    selector: "role=db"
+    vars:
+      mysql_port: 3306
+      backup_enabled: false
+      
+static_hosts:
+  - id: staging-jump-server-1
+    address: 10.1.1.100
+    port: 22
+    user: admin
+    groups: [jumpservers]
+    metadata:
+      region: us-east-1
+      zone: us-east-1b
+
+---
+apiVersion: anthesis.io/v1
+kind: Inventory
+metadata:
+  name: development
+  description: "Development environment inventory"
+  version: "1.0.0"
+  labels:
+    environment: development
+    team: dev
+
+environments:
+  development:
+    discovery:
+      - type: docker
+        containers:
+          filters:
+            label:env: development
+
+groups:
+  webservers:
+    selector: "role=web"
+    scaling:
+      min: 1
+      max: 1
+      auto: false
+    vars:
+      nginx_port: 8080
+      ssl_enabled: false
+  
+  databases:
+    selector: "role=db"
+    vars:
+      mysql_port: 3306
+      backup_enabled: false
+      
+static_hosts:
+  - id: dev-server-1
+    address: localhost
+    port: 2222
+    user: vagrant
+    groups: [webservers, development]
+    metadata:
+      provider: vagrant
+      box: ubuntu/jammy64
+
+---
+apiVersion: anthesis.io/v1
+kind: Inventory
+metadata:
+  name: testing-inventory
+  description: "CI/CD testing environment inventory"
+  version: "1.0.0"
+  labels:
+    environment: testing
+    team: qa
+    automation: ci-cd
+
+environments:
+  testing:
+    discovery:
+      - type: kubernetes
+        clusters: [test-cluster]
+        namespaces: [testing, e2e-tests]
+
+groups:
+  test-runners:
+    selector: "role=test-runner"
+    vars:
+      test_timeout: 3600
+      parallel_tests: 4
+  
+  mock-services:
+    selector: "role=mock"
+    vars:
+      mock_data_refresh: 300
+      
+static_hosts:
+  - id: ci-runner-1
+    address: 192.168.1.100
+    port: 22
+    user: ci
+    groups: [test-runners]
+    metadata:
+      provider: jenkins
+      executor: docker

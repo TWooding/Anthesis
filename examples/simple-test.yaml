@@ -1,0 +1,19 @@
+apiVersion: anthesis.io/v1
+kind: Playbook
+metadata:
+  name: simple-test
+  version: "1.0.0"
+  description: "Simple test playbook using debug module"
+
+modules:
+  - name: test-debug
+    type: anthesis.io/debug
+    targets: "localhost"
+    config:
+      message: "Testing Anthesis infrastructure automation"
+      
+  - name: another-debug-test
+    type: anthesis.io/debug
+    targets: "localhost"
+    config:
+      message: "This is a second debug message to test multiple modules"

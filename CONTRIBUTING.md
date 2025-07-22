@@ -1,0 +1,255 @@
+# Contributing to Anthesis
+
+Thank you for your interest in contributing to Anthesis! This document provides guidelines and information for contributors.
+
+## Code of Conduct
+
+By participating in this project, you agree to maintain a respectful and inclusive environment for all contributors.
+
+## Getting Started
+
+### Prerequisites
+
+- Go 1.21 or later
+- Git
+- Make (optional, but recommended)
+
+### Setting up the Development Environment
+
+1. Fork the repository on GitHub
+2. Clone your fork locally:
+   ```bash
+   git clone https://github.com/your-username/anthesis.git
+   cd anthesis
+   ```
+3. Set up the development environment:
+   ```bash
+   make setup
+   ```
+
+## Development Workflow
+
+### Making Changes
+
+1. Create a new branch for your changes:
+   ```bash
+   git checkout -b feature/your-feature-name
+   ```
+
+2. Make your changes following the coding standards
+
+3. Write or update tests for your changes
+
+4. Run tests and ensure they pass:
+   ```bash
+   make test
+   ```
+
+5. Run the linter:
+   ```bash
+   make lint
+   ```
+
+6. Format your code:
+   ```bash
+   make fmt
+   ```
+
+### Commit Guidelines
+
+- Use clear and meaningful commit messages
+- Follow the conventional commit format:
+  ```
+  type(scope): description
+  
+  [optional body]
+  
+  [optional footer]
+  ```
+
+Examples:
+- `feat(cli): add new apply command`
+- `fix(executor): resolve module dependency issue`
+- `docs(readme): update installation instructions`
+
+### Pull Request Process
+
+1. Push your changes to your fork:
+   ```bash
+   git push origin feature/your-feature-name
+   ```
+
+2. Create a pull request on GitHub
+
+3. Ensure your PR description clearly describes the changes and motivation
+
+4. Link any relevant issues
+
+5. Wait for review and address any feedback
+
+## Coding Standards
+
+### Go Code Style
+
+- Follow standard Go conventions and idioms
+- Use `gofmt` to format your code
+- Run `golint` and address any warnings
+- Write meaningful variable and function names
+- Add comments for exported functions and types
+
+### Testing
+
+- Write unit tests for new functionality
+- Maintain or improve test coverage
+- Use table-driven tests where appropriate
+- Use the `testify` library for assertions
+
+Example test structure:
+```go
+func TestFunctionName(t *testing.T) {
+    tests := []struct {
+        name     string
+        input    string
+        expected string
+        wantErr  bool
+    }{
+        {
+            name:     "valid input",
+            input:    "test",
+            expected: "expected",
+            wantErr:  false,
+        },
+    }
+
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            result, err := FunctionName(tt.input)
+            
+            if tt.wantErr {
+                assert.Error(t, err)
+            } else {
+                assert.NoError(t, err)
+                assert.Equal(t, tt.expected, result)
+            }
+        })
+    }
+}
+```
+
+### Documentation
+
+- Update documentation for user-facing changes
+- Add or update code comments for complex logic
+- Include examples where helpful
+- Update the README if adding new features
+
+## Project Structure
+
+```
+anthesis/
+├── cmd/anthesis/           # Main application entry point
+├── internal/
+│   ├── cli/               # CLI commands and interface
+│   ├── executor/          # Playbook execution engine
+│   ├── inventory/         # Inventory management
+│   ├── logger/            # Logging utilities
+│   ├── module/            # Module system
+│   └── playbook/          # Playbook parsing and validation
+├── examples/              # Example configurations
+├── docs/                  # Documentation
+└── tests/                 # Integration tests
+```
+
+## Types of Contributions
+
+### Bug Reports
+
+When reporting bugs, please include:
+- Go version
+- Operating system
+- Steps to reproduce
+- Expected behavior
+- Actual behavior
+- Any relevant logs or error messages
+
+### Feature Requests
+
+When requesting features:
+- Clearly describe the use case
+- Explain how it fits with the project goals
+- Consider providing a design proposal for larger features
+
+### Code Contributions
+
+We welcome contributions in these areas:
+- Bug fixes
+- New modules
+- Performance improvements
+- Documentation improvements
+- Test coverage improvements
+
+## Module Development
+
+
+## Anthesis Module Development Guidelines
+
+When creating new modules for Anthesis, please follow these guidelines to ensure quality, maintainability, and cross-platform compatibility:
+
+### 1. Implement the `Module` Interface
+All modules must implement the following interface:
+```go
+type Module interface {
+    Name() string
+    Version() string
+    Apply(ctx context.Context, config interface{}) (*ApplyResult, error)
+    Plan(ctx context.Context, config interface{}) (*PlanResult, error)
+    Validate(config interface{}) error
+}
+```
+
+### 2. Cross-Platform Requirements
+- **Platform Independence:** Modules must work on all supported operating systems (Linux, Windows, macOS) unless explicitly documented otherwise.
+- **No Hardcoded Paths:** Avoid hardcoded file paths or OS-specific commands. Use Go's `os` and `filepath` packages for path manipulation and environment detection.
+- **Shell Commands:** If you must invoke shell commands, ensure they are available on all platforms or provide platform-specific implementations using Go's build tags or runtime checks.
+- **File Permissions:** Be mindful of file permission differences between platforms. Use Go's abstractions where possible.
+- **Testing:** Test modules on all supported platforms. Use CI or request help from maintainers if you lack access to a platform.
+- **Dependencies:** Minimize external dependencies. If required, ensure they are available and installable on all platforms.
+
+### 3. Testing and Documentation
+- Add comprehensive unit and integration tests for your module.
+- Document the module configuration, expected behavior, and any platform-specific notes.
+- Provide usage examples in the documentation.
+
+### 4. Error Handling
+- Return clear, actionable error messages.
+- Handle partial failures gracefully and document any limitations.
+
+### 5. Code Review Checklist
+- [ ] Implements the `Module` interface
+- [ ] Works on all supported platforms
+- [ ] No hardcoded OS-specific logic
+- [ ] Comprehensive tests and documentation
+
+For questions or help with cross-platform development, open an issue or ask in GitHub Discussions.
+
+## Release Process
+
+Maintainers handle releases, but contributors should:
+- Update version numbers where appropriate
+- Update CHANGELOG.md for significant changes
+- Ensure all tests pass on supported platforms
+
+## Getting Help
+
+- Open an issue for questions
+- Join discussions in GitHub Discussions
+- Check existing documentation
+
+## Recognition
+
+Contributors will be recognized in:
+- CONTRIBUTORS.md file
+- Release notes for significant contributions
+- GitHub contributor statistics
+
+Thank you for contributing to Anthesis!
