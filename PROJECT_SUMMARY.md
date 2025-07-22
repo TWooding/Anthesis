@@ -151,7 +151,7 @@ func (p *PackageModule) detectPackageManager() (string, error) {
 
 ### 2. **Cross-Platform Playbook**
 ```yaml
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: cross-platform-demo
@@ -159,7 +159,7 @@ metadata:
 
 modules:
   - name: install-packages
-    type: anthesis.io/package
+    type: anthesis/package
     targets: "all"
     config:
       packages:
@@ -169,7 +169,7 @@ modules:
           state: present
 
   - name: create-app-directory
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "all"
     config:
       path: "/opt/myapp"
@@ -177,7 +177,7 @@ modules:
       mode: "755"
 
   - name: start-service
-    type: anthesis.io/service
+    type: anthesis/service
     targets: "{{ groups.linux }}"
     config:
       name: nginx

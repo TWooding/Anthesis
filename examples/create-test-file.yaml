@@ -1,4 +1,4 @@
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: create-test-file
@@ -7,7 +7,7 @@ metadata:
 
 modules:
   - name: create-test-directory
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "linux-test-server-1"
     config:
       path: "/tmp/anthesis-test"
@@ -17,7 +17,7 @@ modules:
     description: "Create directory for test files"
 
   - name: create-test-file
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "linux-test-server-1"
     depends_on: [create-test-directory]
     config:
@@ -48,7 +48,7 @@ modules:
     description: "Create test file with system information"
 
   - name: verify-file-creation
-    type: anthesis.io/debug
+    type: anthesis/debug
     targets: "linux-test-server-1"
     depends_on: [create-test-file]
     config:
@@ -56,7 +56,7 @@ modules:
     description: "Verify the file was created"
 
   - name: set-file-ownership
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "linux-test-server-1"
     depends_on: [create-test-file]
     config:
@@ -67,7 +67,7 @@ modules:
     description: "Set proper ownership for the test file"
 
   - name: create-backup-file
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "linux-test-server-1"
     depends_on: [set-file-ownership]
     config:

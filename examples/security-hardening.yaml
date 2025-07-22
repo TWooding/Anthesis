@@ -1,4 +1,4 @@
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: security-hardening
@@ -11,7 +11,7 @@ metadata:
 modules:
   # Secure SSH configuration
   - name: secure-ssh-config
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "{{ groups.linux }}"
     config:
       path: "/etc/ssh/sshd_config"
@@ -45,7 +45,7 @@ modules:
 
   # Restart SSH service to apply config
   - name: restart-ssh-service
-    type: anthesis.io/service
+    type: anthesis/service
     targets: "{{ groups.linux }}"
     depends_on: [secure-ssh-config]
     config:
@@ -54,7 +54,7 @@ modules:
 
   # Create security audit directory
   - name: create-audit-directory
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "all"
     config:
       path: "/var/log/security-audit"
@@ -65,7 +65,7 @@ modules:
 
   # Remove unnecessary packages
   - name: remove-unnecessary-packages
-    type: anthesis.io/package
+    type: anthesis/package
     targets: "{{ groups.linux }}"
     config:
       packages:
@@ -80,7 +80,7 @@ modules:
 
   # Set secure permissions on critical files
   - name: secure-passwd-file
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "{{ groups.linux }}"
     config:
       path: "/etc/passwd"
@@ -90,7 +90,7 @@ modules:
       group: "root"
 
   - name: secure-shadow-file
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "{{ groups.linux }}"
     config:
       path: "/etc/shadow"
@@ -100,7 +100,7 @@ modules:
       group: "shadow"
 
   - name: secure-group-file
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "{{ groups.linux }}"
     config:
       path: "/etc/group"
@@ -111,7 +111,7 @@ modules:
 
   # Create system security banner
   - name: create-security-banner
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "all"
     config:
       path: "/etc/issue"
@@ -128,7 +128,7 @@ modules:
 
   # Disable unnecessary services
   - name: disable-unnecessary-services
-    type: anthesis.io/service
+    type: anthesis/service
     targets: "{{ groups.linux }}"
     config:
       name: "{{ item }}"
@@ -139,7 +139,7 @@ modules:
 
   # Create firewall rules directory
   - name: create-firewall-directory
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "{{ groups.linux }}"
     config:
       path: "/etc/firewall"
@@ -150,7 +150,7 @@ modules:
 
   # Install security monitoring tools
   - name: install-security-tools
-    type: anthesis.io/package
+    type: anthesis/package
     targets: "{{ groups.linux }}"
     config:
       packages:
@@ -164,7 +164,7 @@ modules:
 
   # Start fail2ban service
   - name: start-fail2ban
-    type: anthesis.io/service
+    type: anthesis/service
     targets: "{{ groups.linux }}"
     depends_on: [install-security-tools]
     config:
@@ -174,7 +174,7 @@ modules:
 
   # Create system backup directory with restricted access
   - name: create-backup-directory
-    type: anthesis.io/file
+    type: anthesis/file
     targets: "all"
     config:
       path: "/var/backups/system"

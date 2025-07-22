@@ -39,7 +39,7 @@ func TestRegistry(t *testing.T) {
 
 	t.Run("list modules", func(t *testing.T) {
 		types := registry.List()
-		assert.Contains(t, types, "anthesis.io/debug") // Built-in module
+		assert.Contains(t, types, "anthesis/debug") // Built-in module
 	})
 }
 

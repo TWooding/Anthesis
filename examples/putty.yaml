@@ -1,4 +1,4 @@
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: install-putty

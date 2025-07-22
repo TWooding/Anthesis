@@ -1,4 +1,4 @@
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: webserver-setup
@@ -10,13 +10,13 @@ metadata:
 
 modules:
   - name: debug-test
-    type: anthesis.io/debug
+    type: anthesis/debug
     targets: "localhost"
     config:
       message: "Starting webserver setup playbook"
       
   - name: system-packages
-    type: anthesis.io/system/packages
+    type: anthesis/system/packages
     targets: "{{ groups.webservers }}"
     config:
       packages:
@@ -29,7 +29,7 @@ modules:
           state: present
     
   - name: nginx-config
-    type: anthesis.io/web/nginx
+    type: anthesis/web/nginx
     depends_on: [system-packages]
     targets: "{{ groups.webservers }}"
     config:

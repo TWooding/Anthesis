@@ -17,17 +17,17 @@ func TestLoadFromBytes(t *testing.T) {
 		{
 			name: "valid playbook",
 			yaml: `
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: test-playbook
   version: "1.0.0"
 modules:
   - name: test-module
-    type: anthesis.io/debug
-    targets: localhost
-    config:
-      message: "test"
+	type: anthesis/debug
+	targets: localhost
+	config:
+	  message: "test"
 `,
 			wantErr: false,
 		},
@@ -40,10 +40,10 @@ metadata:
   version: "1.0.0"
 modules:
   - name: test-module
-    type: anthesis.io/debug
-    targets: localhost
-    config:
-      message: "test"
+	type: anthesis/debug
+	targets: localhost
+	config:
+	  message: "test"
 `,
 			wantErr: true,
 			errMsg:  "apiVersion is required",
@@ -51,17 +51,17 @@ modules:
 		{
 			name: "invalid kind",
 			yaml: `
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: InvalidKind
 metadata:
   name: test-playbook
   version: "1.0.0"
 modules:
   - name: test-module
-    type: anthesis.io/debug
-    targets: localhost
-    config:
-      message: "test"
+	type: anthesis/debug
+	targets: localhost
+	config:
+	  message: "test"
 `,
 			wantErr: true,
 			errMsg:  "kind must be 'Playbook'",
@@ -69,7 +69,7 @@ modules:
 		{
 			name: "missing modules",
 			yaml: `
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: test-playbook
@@ -92,7 +92,7 @@ modules: []
 			} else {
 				require.NoError(t, err)
 				assert.NotNil(t, pb)
-				assert.Equal(t, "anthesis.io/v1", pb.APIVersion)
+				assert.Equal(t, "anthesis/v1", pb.APIVersion)
 				assert.Equal(t, "Playbook", pb.Kind)
 			}
 		})
@@ -110,7 +110,7 @@ func TestModuleValidation(t *testing.T) {
 			name: "valid module",
 			module: Module{
 				Name:    "test-module",
-				Type:    "anthesis.io/debug",
+				Type:    "anthesis/debug",
 				Targets: "localhost",
 				Config:  map[string]interface{}{"message": "test"},
 			},
@@ -119,7 +119,7 @@ func TestModuleValidation(t *testing.T) {
 		{
 			name: "missing name",
 			module: Module{
-				Type:    "anthesis.io/debug",
+				Type:    "anthesis/debug",
 				Targets: "localhost",
 				Config:  map[string]interface{}{"message": "test"},
 			},
@@ -140,7 +140,7 @@ func TestModuleValidation(t *testing.T) {
 			name: "missing targets",
 			module: Module{
 				Name:   "test-module",
-				Type:   "anthesis.io/debug",
+				Type:   "anthesis/debug",
 				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: true,
@@ -150,7 +150,7 @@ func TestModuleValidation(t *testing.T) {
 			name: "missing config",
 			module: Module{
 				Name:    "test-module",
-				Type:    "anthesis.io/debug",
+				Type:    "anthesis/debug",
 				Targets: "localhost",
 			},
 			wantErr: true,

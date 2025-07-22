@@ -37,7 +37,7 @@ go build -o anthesis cmd/anthesis/main.go
 
 ```yaml
 # webserver.yaml
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: webserver-setup
@@ -45,7 +45,7 @@ metadata:
 
 modules:
   - name: install-nginx
-    type: anthesis.io/system/packages
+    type: anthesis/system/packages
     targets: "webservers"
     config:
       packages:
@@ -94,7 +94,7 @@ Anthesis follows a modular architecture with clear separation of concerns:
 Playbooks define the desired state of your infrastructure using a declarative YAML syntax:
 
 ```yaml
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: web-application
@@ -102,7 +102,7 @@ metadata:
 
 modules:
   - name: webserver-setup
-    type: registry.anthesis.io/web/nginx@v1.5.0
+    type: registry.anthesis/web/nginx@v1.5.0
     targets: "{{ groups.webservers }}"
     config:
       port: 80
@@ -153,7 +153,7 @@ max_parallel: 10
 timeout: 300
 
 registry:
-  default_source: "registry.anthesis.io"
+  default_source: "registry.anthesis"
   cache_dir: "~/.anthesis/cache"
 
 security:
@@ -226,6 +226,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Support
 
-- Documentation: [docs.anthesis.io](https://docs.anthesis.io)
+- Documentation: [docs.anthesis](https://docs.anthesis)
 - Issues: [GitHub Issues](https://github.com/anthesis/anthesis/issues)
 - Discussions: [GitHub Discussions](https://github.com/anthesis/anthesis/discussions)

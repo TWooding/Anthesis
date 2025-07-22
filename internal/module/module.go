@@ -98,11 +98,11 @@ func (r *Registry) List() []string {
 // registerBuiltinModules registers the built-in modules
 func (r *Registry) registerBuiltinModules() {
 	// Register a simple debug module for testing
-	r.Register("anthesis.io/debug", &DebugModule{})
+	r.Register("anthesis/debug", &DebugModule{})
 	// Additional modules would be registered here in real implementation
-	r.Register("anthesis.io/file", NewFileModule(nil))
-	r.Register("anthesis.io/package", NewPackageModule(nil))
-	r.Register("anthesis.io/service", NewServiceModule(nil))
+	r.Register("anthesis/file", NewFileModule(nil))
+	r.Register("anthesis/package", NewPackageModule(nil))
+	r.Register("anthesis/service", NewServiceModule(nil))
 }
 
 // DebugModule is a simple module for testing and debugging
