@@ -56,12 +56,12 @@ type PlannedModule struct {
 	WillChange bool
 }
 
-// New creates a new executor
+// New creates a new Executor
 func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executor {
 	sshManager := ssh.NewConnectionManager(logger)
 	registry := module.NewRegistry()
 
-	// Register modules
+	// INFO: Register Modules
 	registry.Register("debug", &module.DebugModule{})
 	registry.Register("file", module.NewFileModule(sshManager))
 	registry.Register("package", module.NewPackageModule(sshManager))
@@ -82,13 +82,20 @@ func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManag
 
 	// Resolve each target in the playbook
 	for _, target := range pb.Targets {
-		// Try to find a host with this ID in any inventory
+		// target is very dynamic, it can be an inventory group, a host ID, or a specific host
+
+		// If target is an inventory name, get all hosts in that inventory (First Priority)
+		if inv, ok := invMgr.GetInventory(target); ok {
+			// Get all hosts in this inventory
+			hosts := inv.GetAllHosts()
+			allHosts = append(allHosts, hosts...)
+			continue
+		}
+
+		// If target is a group, get all hosts in that group (Second Priority)
 		for _, invName := range invMgr.ListInventories() {
 			inv, _ := invMgr.GetInventory(invName)
-			if host, ok := inv.GetHost(target); ok {
-				allHosts = append(allHosts, host)
-				continue
-			}
+
 			// Try as group
 			if group, ok := inv.GetGroup(target); ok {
 				hosts, err := inv.GetHostsByGroup(group.Name)
@@ -97,6 +104,16 @@ func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManag
 					continue
 				}
 			}
+		}
+		// If target is a specific host ID, get that host (Third Priority)
+		for _, invName := range invMgr.ListInventories() {
+			inv, _ := invMgr.GetInventory(invName)
+
+			if host, ok := inv.GetHost(target); ok {
+				allHosts = append(allHosts, host)
+				continue
+			}
+
 		}
 
 		// Special case: localhost

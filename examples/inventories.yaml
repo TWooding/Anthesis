@@ -25,7 +25,7 @@ static_hosts:
     port: 22
     user: je
     auth_method: ssh_key
-    groups: [webservers, linux]
+    
     metadata:
       os: linux
       purpose: testing
@@ -51,16 +51,11 @@ environments:
           tag:Environment: staging
           instance-state-name: running
       - type: kubernetes
-        clusters: [staging-cluster-1]
         namespaces: [default, staging]
 
 groups:
   webservers:
     selector: "role=web"
-    scaling:
-      min: 1
-      max: 3
-      auto: false
     vars:
       nginx_port: 80
       ssl_enabled: false

@@ -112,6 +112,17 @@ type Inventory struct {
 	mutex     sync.RWMutex
 }
 
+func (i *Inventory) GetAllHosts() []*Host {
+	i.mutex.RLock()
+	defer i.mutex.RUnlock()
+
+	hosts := make([]*Host, 0, len(i.hosts))
+	for _, host := range i.hosts {
+		hosts = append(hosts, host)
+	}
+	return hosts
+}
+
 // Provider defines the interface for inventory providers
 type Provider interface {
 	Name() string
