@@ -17,20 +17,7 @@ static_hosts:
     address: 192.168.178.2
     port: 22
     user: dietpi
-    password: boemerang123
     auth_method: password  # Will prompt for password at runtime
-  
-  - id: linux-test-server-1
-    address: 172.20.243.46
-    port: 22
-    user: je
-    auth_method: ssh_key
-    
-    metadata:
-      os: linux
-      purpose: testing
-      region: on-premises
-
 ---
 apiVersion: anthesis/v1
 kind: Inventory
