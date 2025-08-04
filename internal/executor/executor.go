@@ -260,11 +260,12 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 		}
 
 		// Set auth method based on host configuration
-		if host.AuthMethod == "ssh_key" {
+		switch host.AuthMethod {
+		case "ssh_key":
 			// Use SSH key authentication
 			config.UseAgent = true
 			e.logger.Info("Using SSH key authentication")
-		} else if host.AuthMethod == "password" {
+		case "password":
 			// Password will be prompted at runtime if not provided
 			e.logger.Info("Using password authentication")
 			// Password field intentionally left empty to trigger prompt

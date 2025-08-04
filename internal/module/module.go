@@ -96,20 +96,6 @@ func (r *Registry) List() []string {
 	return types
 }
 
-// registerBuiltinModules registers the built-in modules
-func (r *Registry) registerBuiltinModules() {
-	// This function should NOT be called when the registry is initialized from executor.go
-	// It's only here for testing or standalone use
-	fmt.Println("WARNING: registerBuiltinModules called - this should not happen in normal operation")
-
-	// Register a simple debug module for testing
-	r.Register("anthesis/debug", &DebugModule{})
-	// Additional modules would be registered here in real implementation
-	r.Register("anthesis/file", NewFileModule(nil))
-	r.Register("anthesis/package", NewPackageModule(nil))
-	r.Register("anthesis/service", NewServiceModule(nil))
-}
-
 // DebugModule is a simple module for testing and debugging
 type DebugModule struct{}
 
