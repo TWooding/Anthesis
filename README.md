@@ -33,20 +33,24 @@ go build -o anthesis cmd/anthesis/main.go
 
 ### Basic Usage
 
+
 1. Create a playbook:
 
 ```yaml
 # webserver.yaml
 apiVersion: anthesis/v1
 kind: Playbook
-metadata:
-  name: webserver-setup
-  version: "1.0.0"
+name: webserver-setup
+version: "1.0.0"
+description: Setup web servers with NGINX
 
-modules:
+targets:
+  - home
+
+steps:
   - name: install-nginx
-    type: anthesis/system/packages
-    targets: "webservers"
+    module: system/packages
+    target: webservers
     config:
       packages:
         - name: nginx

@@ -3,17 +3,18 @@ kind: Playbook
 metadata:
   name: simple-test
   version: "1.0.0"
-  description: "Simple test playbook using debug module"
+  description: Simple test playbook using debug module
 
-modules:
+targets:
+  - home
+
+steps:
   - name: test-debug
-    type: anthesis/debug
-    targets: "localhost"
+    module: debug
     config:
-      message: "Testing Anthesis infrastructure automation"
-      
+      message: Testing Anthesis infrastructure automation
+
   - name: another-debug-test
-    type: anthesis/debug
-    targets: "localhost"
+    module: debug
     config:
-      message: "This is a second debug message to test multiple modules"
+      message: This is a second debug message to test multiple modules

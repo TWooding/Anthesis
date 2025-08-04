@@ -40,138 +40,65 @@ This document outlines key areas where Anthesis, a modern infrastructure automat
 - **Go-based Modules**: Native Go modules for better performance and type safety
 - **Composable Architecture**: Modules can be composed and extended rather than just included
 
-### Advanced Inventory Management
+### Inventory Management
 
-**Current Ansible Limitations:**
-- Static inventory files
-- Limited dynamic inventory options
-- Manual environment management
+**Current Capabilities:**
+- Static inventory files with support for hosts, groups, and metadata
+- No dynamic cloud or Kubernetes discovery implemented yet
 
-**Anthesis Inventory Features:**
+**Example Inventory:**
 ```yaml
 # anthesis-inventory.yaml
 environments:
-  production:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1, eu-west-1]
-        filters:
-          tag:Environment: production
-      - type: kubernetes
-        clusters: [prod-cluster-1, prod-cluster-2]
-    
-  staging:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1]
-        filters:
-          tag:Environment: staging
-
+  production: {}
+  staging: {}
 groups:
   webservers:
     selector: "role=web"
-    scaling:
-      min: 2
-      max: 10
-      auto: true
-  
   databases:
     selector: "role=db"
-    constraints:
-      - "not_with: webservers"  # Anti-affinity
 ```
 
 ### State Management
 
-**Current Ansible Approach:**
+**Current Capabilities:**
 - Imperative task-based execution
-- Limited state tracking
-- No built-in rollback capabilities
+- No built-in state tracking, rollback, or drift detection yet
 
-**Improved Anthesis Approach:**
-- **Declarative State**: Move from imperative tasks to more declarative resource definitions
-- **State Tracking**: Better tracking of what was actually changed vs. what was intended
-- **Rollback Capability**: Easy rollback to previous states
-- **Drift Detection**: Continuous monitoring and alerting when infrastructure drifts from desired state
+### User-Friendly Configuration
 
-### User-Friendly Configuration Languages
-
-**Philosophy: Go Backend, Human-Friendly Frontend**
-While Anthesis is built in Go for performance, the user interface should remain as accessible as Ansible. Multiple configuration formats should be supported:
-
-#### Option 1: Enhanced YAML (Recommended)
-**Pros:** Familiar to Ansible users, readable, widely supported
-**Cons:** Can become verbose, limited validation
-
-```yaml
-# anthesis.yaml - Enhanced with better validation and IntelliSense
-apiVersion: anthesis.io/v1
-kind: Playbook
-metadata:
-  name: webserver-setup
-  version: "1.0.0"
-
-modules:
-  - name: packages
-    type: registry.anthesis.io/system/packages@v2.1.0
-    targets: "{{ groups.webservers }}"
-    config:
-      packages:
-        - name: nginx
-          version: latest
-          state: present
-        - name: mysql-server
-          version: "8.0"
-          state: present
-    
-  - name: webserver
-    type: registry.anthesis.io/web/nginx@v1.5.0
-    depends_on: [packages]
-    targets: "{{ groups.webservers }}"
-    config:
-      port: 80
-      ssl_enabled: true
-      document_root: /var/www/html
-```
+**Current Capabilities:**
+- YAML-based configuration for inventory and playbooks
+- No advanced validation or IntelliSense yet
 
 ### Error Handling
 
-**Improvements:**
-- **Graceful Degradation**: Continue execution where possible when non-critical tasks fail
-- **Intelligent Retry Logic**: Built-in retry mechanisms with exponential backoff
-- **Contextual Error Messages**: Better error messages with suggestions for fixes
-- **Partial Success Handling**: Manage scenarios where some hosts succeed and others fail
+**Current Capabilities:**
+- Standard Go error handling in modules and execution
+- No built-in retry or partial success management yet
 
-### Security Enhancements
+### Security
 
-**Security-First Design:**
-- **Zero-Trust Architecture**: Assume breach mentality with minimal privileges
-- **Native Secrets Management**: Built-in integration with vault systems (HashiCorp Vault, cloud KMS)
-- **Comprehensive Audit Trail**: Complete logging of who changed what when
+**Current Capabilities:**
+- SSH-based authentication for remote execution
+- No built-in secrets management or audit trail yet
 
 ### Observability & Monitoring
 
-**Enhanced Visibility:**
-- **Real-time Monitoring**: Live view of execution progress and system state
-- **Metrics Collection**: Built-in collection of performance and success metrics
-- **Distributed Tracing**: Track execution flow across complex deployments
-- **Historical Analytics**: Time-series data of infrastructure changes and their impacts
+**Current Capabilities:**
+- Logging via Go standard library and custom logger
+- No real-time monitoring, metrics, or tracing yet
 
-###  Multi-Cloud & Hybrid Support
+### Multi-Cloud & Hybrid Support
 
-**Cloud Abstraction:**
-- **Unified Interface**: Single interface across AWS, Azure, GCP, and on-premises
-- **Dependency Mapping**: Automatically understand dependencies between resources
-- **Cost Optimization**: Built-in cost analysis and optimization recommendations
-- **Provider Agnostic**: Easy migration between cloud providers
+**Current Capabilities:**
+- Architecture allows for future provider plugins
+- No cloud provider integrations implemented yet
 
 ### Collaboration Features
 
-**Team-Oriented Features:**
-- **Native Git Integration**: Built-in Git workflows for infrastructure changes
-- **Code Review Process**: Integrated review process for infrastructure changes
-- **Role-Based Access Control**: Team management with appropriate permissions
-- **Change Planning**: Show what will change before applying (like Terraform plan)
+**Current Capabilities:**
+- No built-in collaboration or Git integration yet
 
 ## Proposed Architecture
 
@@ -183,9 +110,9 @@ modules:
          │                       │                       │
          └───────────────────────┼───────────────────────┘
                                  │
-┌─────────────────────────────────┼─────────────────────────────────┐
+┌────────────────────────────────┼──────────────────────────────────┐
 │                    API Gateway & Event Bus                        │
-└─────────────────────────────────┼─────────────────────────────────┘
+└────────────────────────────────┼──────────────────────────────────┘
                                  │
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │   Observability │    │     Security    │    │   Integration   │
@@ -258,39 +185,11 @@ func (w *WebServerModule) Apply(ctx *Context, config interface{}) error {
 
 ### Inventory Management in Go
 ```go
-// Dynamic inventory discovery
-type InventoryProvider interface {
-    Discover(ctx context.Context, config ProviderConfig) ([]*Host, error)
-    Watch(ctx context.Context, config ProviderConfig) (<-chan InventoryEvent, error)
-}
-
-// AWS EC2 provider example
-type EC2Provider struct {
-    client *ec2.Client
-}
-
-func (p *EC2Provider) Discover(ctx context.Context, config ProviderConfig) ([]*Host, error) {
-    instances, err := p.client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{
-        Filters: buildFilters(config.Filters),
-    })
-    
-    if err != nil {
-        return nil, err
-    }
-    
-    var hosts []*Host
-    for _, reservation := range instances.Reservations {
-        for _, instance := range reservation.Instances {
-            hosts = append(hosts, &Host{
-                ID:       *instance.InstanceId,
-                Address:  *instance.PrivateIpAddress,
-                Metadata: extractMetadata(instance),
-                Groups:   determineGroups(instance.Tags),
-            })
-        }
-    }
-    
-    return hosts, nil
+// Static inventory provider interface (cloud providers can be added in the future)
+type Provider interface {
+    Name() string
+    Discover(ctx context.Context, config map[string]interface{}) ([]*Host, error)
+    Watch(ctx context.Context, config map[string]interface{}) (<-chan InventoryEvent, error)
 }
 ```
 

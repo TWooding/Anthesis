@@ -5,11 +5,13 @@ metadata:
   version: "1.0.0"
   description: "Installs PuTTY on dietpi-home-server"
 
-modules:
+targets: 
+  - dietpi-home-server
+
+steps:
   - name: install-putty
-    type: anthesis/package
-    targets: "dietpi-home-server"
+    module: package
     config:
       packages:
         - name: putty
-          state: present
+          state: absent

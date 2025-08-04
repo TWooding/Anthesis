@@ -45,7 +45,7 @@ func runApply(ctx context.Context, playbookPath string) error {
 	log.Info("----------------------------")
 	log.Info(fmt.Sprintf("Name:    %s", pb.Metadata.Name))
 	log.Info(fmt.Sprintf("Version: %s", pb.Metadata.Version))
-	log.Info(fmt.Sprintf("Modules: %d", len(pb.Modules)))
+	log.Info(fmt.Sprintf("Modules: %d", len(pb.Steps)))
 	if pb.Metadata.Description != "" {
 		log.Info(fmt.Sprintf("Desc:    %s", pb.Metadata.Description))
 	}

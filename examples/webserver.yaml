@@ -3,21 +3,21 @@ kind: Playbook
 metadata:
   name: webserver-setup
   version: "1.0.0"
-  description: "Setup web servers with NGINX and basic configuration"
-  labels:
-    environment: production
-    team: infrastructure
+  description: Setup web servers with NGINX and basic configuration
 
-modules:
+targets:
+  - home
+
+steps:
   - name: debug-test
-    type: anthesis/debug
-    targets: "localhost"
+    module: debug
+    target: localhost
     config:
-      message: "Starting webserver setup playbook"
-      
+      message: Starting webserver setup playbook
+
   - name: system-packages
-    type: anthesis/system/packages
-    targets: "{{ groups.webservers }}"
+    module: system/packages
+    target: webservers
     config:
       packages:
         - name: nginx
@@ -27,13 +27,13 @@ modules:
           state: present
         - name: htop
           state: present
-    
+
   - name: nginx-config
-    type: anthesis/web/nginx
+    module: web/nginx
     depends_on: [system-packages]
-    targets: "{{ groups.webservers }}"
+    target: webservers
     config:
       port: 80
       ssl_enabled: true
       document_root: /var/www/html
-      server_name: "{{ ansible_hostname }}"
+      server_name: "{{ anthesis_hostname }}"

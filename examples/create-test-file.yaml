@@ -3,84 +3,75 @@ kind: Playbook
 metadata:
   name: create-test-file
   version: "1.0.0"
-  description: "Create a test file on remote Linux host with SSH key authentication"
+  description: Create a test file on remote Linux host with SSH key authentication
 
-modules:
+targets:
+  - home
+
+steps:
   - name: create-test-directory
-    type: anthesis/file
-    targets: "linux-test-server-1"
-    config:
-      path: "/tmp/anthesis-test"
-      state: directory
-      mode: "755"
-      recursive: true
-    description: "Create directory for test files"
+    module: file
+    state: directory
+    path: /tmp/anthesis-test
+    mode: "755"
+    recursive: true
 
   - name: create-test-file
-    type: anthesis/file
-    targets: "linux-test-server-1"
+    module: file
     depends_on: [create-test-directory]
-    config:
-      path: "/tmp/anthesis-test/test-file.txt"
-      state: file
-      mode: "644"
-      content: |
-        # Anthesis Test File
-        This file was created by Anthesis infrastructure automation.
-        
-        Host Information:
-        - Hostname: {{ anthesis_hostname }}
-        - IP Address: {{ anthesis_default_ipv4.address }}
-        - OS: {{ anthesis_distribution }} {{anthesis_distribution_version }}
-        - Architecture: {{ anthesis_architecture }}
-        
-        Test Details:
-        - Created on: {{ anthesis_date_time.iso8601 }}
-        - User: {{ anthesis_user_id }}
-        - Working Directory: {{ anthesis_env.PWD }}
-        
-        Anthesis Configuration:
-        - Playbook: create-test-file
-        - Version: 1.0.0
-        - Target: linux-test-server-1
-        - Authentication: SSH Key
-      backup: true
-    description: "Create test file with system information"
+    state: file
+    path: /tmp/anthesis-test/test-file.txt
+    mode: "644"
+    backup: true
+    content: |
+      # Anthesis Test File
+      This file was created by Anthesis infrastructure automation.
+      
+      Host Information:
+      - Hostname: {{ anthesis_hostname }}
+      - IP Address: {{ anthesis_default_ipv4.address }}
+      - OS: {{ anthesis_distribution }} {{anthesis_distribution_version }}
+      - Architecture: {{ anthesis_architecture }}
+      
+      Test Details:
+      - Created on: {{ anthesis_date_time.iso8601 }}
+      - User: {{ anthesis_user_id }}
+      - Working Directory: {{ anthesis_env.PWD }}
+      
+      Anthesis Configuration:
+      - Playbook: create-test-file
+      - Version: 1.0.0
+      - Target: linux-test-server-1
+      - Authentication: SSH Key
 
   - name: verify-file-creation
-    type: anthesis/debug
-    targets: "linux-test-server-1"
+    module: debug
     depends_on: [create-test-file]
-    config:
-      message: "Test file created successfully at /tmp/anthesis-test/test-file.txt"
-    description: "Verify the file was created"
+    message: Test file created successfully at /tmp/anthesis-test/test-file.txt
 
   - name: set-file-ownership
-    type: anthesis/file
-    targets: "linux-test-server-1"
+    module: file
     depends_on: [create-test-file]
-    config:
-      path: "/tmp/anthesis-test/test-file.txt"
-      state: file
-      owner: "tw"
-      group: "tw"
-    description: "Set proper ownership for the test file"
+    state: file
+    path: /tmp/anthesis-test/test-file.txt
+    owner: tw
+    group: tw
 
   - name: create-backup-file
-    type: anthesis/file
-    targets: "linux-test-server-1"
+    module: file
     depends_on: [set-file-ownership]
+    state: file
     config:
-      path: "/tmp/anthesis-test/backup-test.txt"
-      state: file
+      path: /tmp/anthesis-test/backup-test.txt
       mode: "600"
+      owner: tw
+      group: tw
       content: |
-        # Backup Test File
-        This is a secondary test file to demonstrate multiple file operations.
-        Created by: Anthesis
-        Purpose: Testing file module capabilities
+      # Backup Test File
+      This is a secondary test file to demonstrate multiple file operations.
+      Created by: Anthesis
+      Purpose: Testing file module capabilities
         
         Security Note: This file has restricted permissions (600)
       owner: "tw"
       group: "tw"
-    description: "Create a backup test file with restricted permissions"

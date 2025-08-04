@@ -22,12 +22,11 @@ kind: Playbook
 metadata:
   name: test-playbook
   version: "1.0.0"
-modules:
-  - name: test-module
-	type: anthesis/debug
-	targets: localhost
-	config:
-	  message: "test"
+steps:
+  - module: test-module
+    target: localhost
+    config:
+      message: "test"
 `,
 			wantErr: false,
 		},
@@ -38,12 +37,11 @@ kind: Playbook
 metadata:
   name: test-playbook
   version: "1.0.0"
-modules:
-  - name: test-module
-	type: anthesis/debug
-	targets: localhost
-	config:
-	  message: "test"
+steps:
+  - module: test-module
+    target: localhost
+    config:
+      message: "test"
 `,
 			wantErr: true,
 			errMsg:  "apiVersion is required",
@@ -56,28 +54,27 @@ kind: InvalidKind
 metadata:
   name: test-playbook
   version: "1.0.0"
-modules:
-  - name: test-module
-	type: anthesis/debug
-	targets: localhost
-	config:
-	  message: "test"
+steps:
+  - module: test-module
+    target: localhost
+    config:
+      message: "test"
 `,
 			wantErr: true,
 			errMsg:  "kind must be 'Playbook'",
 		},
 		{
-			name: "missing modules",
+			name: "missing steps",
 			yaml: `
 apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: test-playbook
   version: "1.0.0"
-modules: []
+steps: []
 `,
 			wantErr: true,
-			errMsg:  "at least one module is required",
+			errMsg:  "at least one step is required",
 		},
 	}
 
@@ -99,68 +96,54 @@ modules: []
 	}
 }
 
-func TestModuleValidation(t *testing.T) {
+func TestStepValidation(t *testing.T) {
 	tests := []struct {
 		name    string
-		module  Module
+		step    Step
 		wantErr bool
 		errMsg  string
 	}{
 		{
-			name: "valid module",
-			module: Module{
-				Name:    "test-module",
-				Type:    "anthesis/debug",
-				Targets: "localhost",
-				Config:  map[string]interface{}{"message": "test"},
+			name: "valid step",
+			step: Step{
+				Module: "test-module",
+				Target: "localhost",
+				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: false,
 		},
 		{
-			name: "missing name",
-			module: Module{
-				Type:    "anthesis/debug",
-				Targets: "localhost",
-				Config:  map[string]interface{}{"message": "test"},
-			},
-			wantErr: true,
-			errMsg:  "module name is required",
-		},
-		{
-			name: "missing type",
-			module: Module{
-				Name:    "test-module",
-				Targets: "localhost",
-				Config:  map[string]interface{}{"message": "test"},
-			},
-			wantErr: true,
-			errMsg:  "module type is required",
-		},
-		{
-			name: "missing targets",
-			module: Module{
-				Name:   "test-module",
-				Type:   "anthesis/debug",
+			name: "missing module",
+			step: Step{
+				Target: "localhost",
 				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: true,
-			errMsg:  "module targets is required",
+			errMsg:  "step module is required",
+		},
+		{
+			name: "missing target",
+			step: Step{
+				Module: "test-module",
+				Config: map[string]interface{}{"message": "test"},
+			},
+			wantErr: true,
+			errMsg:  "step target is required",
 		},
 		{
 			name: "missing config",
-			module: Module{
-				Name:    "test-module",
-				Type:    "anthesis/debug",
-				Targets: "localhost",
+			step: Step{
+				Module: "test-module",
+				Target: "localhost",
 			},
 			wantErr: true,
-			errMsg:  "module config is required",
+			errMsg:  "step config is required",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.module.Validate()
+			err := tt.step.Validate()
 
 			if tt.wantErr {
 				require.Error(t, err)

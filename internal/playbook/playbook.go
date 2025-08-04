@@ -9,10 +9,12 @@ import (
 
 // Playbook represents the main configuration structure
 type Playbook struct {
+	Name       string   `yaml:"name" validate:"required"`
 	APIVersion string   `yaml:"apiVersion" validate:"required"`
 	Kind       string   `yaml:"kind" validate:"required,eq=Playbook"`
 	Metadata   Metadata `yaml:"metadata" validate:"required"`
-	Modules    []Module `yaml:"modules" validate:"required,dive"`
+	Targets    []string `yaml:"targets" validate:"required,dive,required"`
+	Steps      []Step   `yaml:"steps" validate:"required,dive"`
 }
 
 // Metadata contains playbook metadata
@@ -23,14 +25,13 @@ type Metadata struct {
 	Labels      map[string]string `yaml:"labels,omitempty"`
 }
 
-// Module represents a module configuration within a playbook
-type Module struct {
-	Name      string                 `yaml:"name" validate:"required"`
-	Type      string                 `yaml:"type" validate:"required"`
-	Targets   string                 `yaml:"targets" validate:"required"`
+// Step represents a single step in the playbook
+type Step struct {
+	Module    string                 `yaml:"module" validate:"required"`
+	Target    string                 `yaml:"target,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
-	Config    map[string]interface{} `yaml:"config" validate:"required"`
+	Config    map[string]interface{} `yaml:"config,omitempty"`
 }
 
 // LoadFromFile loads a playbook from a YAML file
@@ -62,50 +63,28 @@ func (p *Playbook) Validate() error {
 	if p.APIVersion == "" {
 		return fmt.Errorf("apiVersion is required")
 	}
-
 	if p.Kind != "Playbook" {
 		return fmt.Errorf("kind must be 'Playbook', got '%s'", p.Kind)
 	}
-
 	if p.Metadata.Name == "" {
 		return fmt.Errorf("metadata.name is required")
 	}
-
 	if p.Metadata.Version == "" {
 		return fmt.Errorf("metadata.version is required")
 	}
-
-	if len(p.Modules) == 0 {
-		return fmt.Errorf("at least one module is required")
+	if len(p.Steps) == 0 {
+		return fmt.Errorf("at least one step is required")
 	}
-
-	// Validate each module
-	for _, module := range p.Modules {
-		if err := module.Validate(); err != nil {
-			return fmt.Errorf("module %s validation failed: %w", module.Name, err)
-		}
-	}
-
 	return nil
 }
 
-// Validate validates a module configuration
-func (m *Module) Validate() error {
-	if m.Name == "" {
-		return fmt.Errorf("module name is required")
+// Validate validates a step configuration
+func (s *Step) Validate() error {
+	if s.Module == "" {
+		return fmt.Errorf(" module is required")
 	}
-
-	if m.Type == "" {
-		return fmt.Errorf("module type is required")
+	if s.Config == nil {
+		return fmt.Errorf("step config is required")
 	}
-
-	if m.Targets == "" {
-		return fmt.Errorf("module targets is required")
-	}
-
-	if m.Config == nil {
-		return fmt.Errorf("module config is required")
-	}
-
 	return nil
 }

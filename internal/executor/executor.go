@@ -61,11 +61,11 @@ func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executo
 	sshManager := ssh.NewConnectionManager(logger)
 	registry := module.NewRegistry()
 
-	// Register modules with SSH manager
-	registry.Register("anthesis/debug", &module.DebugModule{})
-	registry.Register("anthesis/file", module.NewFileModule(sshManager))
-	registry.Register("anthesis/package", module.NewPackageModule(sshManager))
-	registry.Register("anthesis/service", module.NewServiceModule(sshManager))
+	// Register modules
+	registry.Register("debug", &module.DebugModule{})
+	registry.Register("file", module.NewFileModule(sshManager))
+	registry.Register("package", module.NewPackageModule(sshManager))
+	registry.Register("service", module.NewServiceModule(sshManager))
 
 	return &Executor{
 		logger:      logger,
@@ -77,30 +77,43 @@ func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executo
 }
 
 // ResolveTargets resolves a target string to a list of hosts using the inventory manager.
-func ResolveTargets(target string, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
-	// Try to find a host with this ID in any inventory
-	for _, invName := range invMgr.ListInventories() {
-		inv, _ := invMgr.GetInventory(invName)
-		if host, ok := inv.GetHost(target); ok {
-			return []*inventory.Host{host}, nil
-		}
-		// Try as group
-		if group, ok := inv.GetGroup(target); ok {
-			hosts, err := inv.GetHostsByGroup(group.Name)
-			if err == nil && len(hosts) > 0 {
-				return hosts, nil
+func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
+	var allHosts []*inventory.Host
+
+	// Resolve each target in the playbook
+	for _, target := range pb.Targets {
+		// Try to find a host with this ID in any inventory
+		for _, invName := range invMgr.ListInventories() {
+			inv, _ := invMgr.GetInventory(invName)
+			if host, ok := inv.GetHost(target); ok {
+				allHosts = append(allHosts, host)
+				continue
+			}
+			// Try as group
+			if group, ok := inv.GetGroup(target); ok {
+				hosts, err := inv.GetHostsByGroup(group.Name)
+				if err == nil && len(hosts) > 0 {
+					allHosts = append(allHosts, hosts...)
+					continue
+				}
 			}
 		}
+
+		// Special case: localhost
+		if target == "localhost" {
+			allHosts = append(allHosts, &inventory.Host{
+				ID:      "localhost",
+				Address: "127.0.0.1",
+				User:    "",
+			})
+		}
 	}
-	// Special case: localhost
-	if target == "localhost" {
-		return []*inventory.Host{{
-			ID:      "localhost",
-			Address: "127.0.0.1",
-			User:    "",
-		}}, nil
+
+	if len(allHosts) == 0 {
+		return nil, fmt.Errorf("no valid targets found in playbook")
 	}
-	return nil, fmt.Errorf("target '%s' not found in any inventory", target)
+
+	return allHosts, nil
 }
 
 // Plan generates an execution plan for the playbook
@@ -108,27 +121,27 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	e.logger.Info(fmt.Sprintf("Generating execution plan for playbook: %s", pb.Metadata.Name))
 	e.logger.Info("")
 	plan := &Plan{
-		Modules: make([]PlannedModule, 0, len(pb.Modules)),
+		Modules: make([]PlannedModule, 0, len(pb.Steps)),
 	}
 
-	for _, moduleConfig := range pb.Modules {
-		mod, err := e.registry.Get(moduleConfig.Type)
+	for _, moduleConfig := range pb.Steps {
+		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
-			e.logger.Error(fmt.Sprintf("Module %s not found: %v", moduleConfig.Type, err))
-			return nil, fmt.Errorf("module %s not found: %w", moduleConfig.Type, err)
+			e.logger.Error(fmt.Sprintf("Module %s not found: %v", moduleConfig.Module, err))
+			return nil, fmt.Errorf("module %s not found: %w", moduleConfig.Module, err)
 		}
 
 		// Generate plan for this module
 		modulePlan, err := mod.Plan(ctx, moduleConfig.Config)
 		if err != nil {
-			e.logger.Error(fmt.Sprintf("Failed to plan module %s: %v", moduleConfig.Name, err))
-			return nil, fmt.Errorf("failed to plan module %s: %w", moduleConfig.Name, err)
+			e.logger.Error(fmt.Sprintf("Failed to plan module %s: %v", moduleConfig.Module, err))
+			return nil, fmt.Errorf("failed to plan module %s: %w", moduleConfig.Module, err)
 		}
 
 		planned := PlannedModule{
-			Name:       moduleConfig.Name,
-			Type:       moduleConfig.Type,
-			Targets:    []string{moduleConfig.Targets}, // Simplified for now
+			Name:       moduleConfig.Module,
+			Type:       moduleConfig.Module,
+			Targets:    []string{moduleConfig.Target}, // Simplified for now
 			Changes:    modulePlan.Changes,
 			WillChange: modulePlan.WillChange,
 		}
@@ -147,11 +160,11 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	e.logger.Info("Starting playbook execution")
 
 	result := &ExecutionResult{
-		Results: make([]ModuleResult, 0, len(pb.Modules)),
+		Results: make([]ModuleResult, 0, len(pb.Steps)),
 	}
 
 	// Execute modules with dependency resolution
-	err := e.executeModules(ctx, pb.Modules, result)
+	err := e.executeModules(ctx, pb, result)
 
 	// Calculate totals (always calculate, even if there was an error)
 	for _, moduleResult := range result.Results {
@@ -189,21 +202,22 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 }
 
 // executeModules executes modules respecting dependencies
-func (e *Executor) executeModules(ctx context.Context, modules []playbook.Module, result *ExecutionResult) error {
-	// Simple sequential execution for now (TODO: implement dependency graph)
-	for _, moduleConfig := range modules {
-		// Resolve targets before executing the module
-		hosts, err := ResolveTargets(moduleConfig.Targets, e.invMgr)
-		if err != nil {
-			e.logger.Error(fmt.Sprintf("Failed to resolve targets for module %s: %v", moduleConfig.Name, err))
-			return err
-		}
-		moduleResult := e.executeModule(ctx, moduleConfig, hosts)
+func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult) error {
+	// Resolve targets from the playbook
+	hosts, err := ResolveTargets(pb, e.invMgr)
+	if err != nil {
+		e.logger.Error(fmt.Sprintf("Failed to resolve targets for playbook %s: %v", pb.Metadata.Name, err))
+		return err
+	}
+
+	// Execute each step using the resolved targets
+	for _, step := range pb.Steps {
+		moduleResult := e.executeModule(ctx, step, hosts)
 		result.Results = append(result.Results, moduleResult)
 
 		if !moduleResult.Success {
-			e.logger.Error(fmt.Sprintf("Module %s failed: %v", moduleConfig.Name, moduleResult.Error))
-			return fmt.Errorf("module %s failed: %w", moduleConfig.Name, moduleResult.Error)
+			e.logger.Error(fmt.Sprintf("Module %s failed: %v", step.Module, moduleResult.Error))
+			return fmt.Errorf("module %s failed: %w", step.Module, moduleResult.Error)
 		}
 	}
 
@@ -212,17 +226,17 @@ func (e *Executor) executeModules(ctx context.Context, modules []playbook.Module
 
 // executeModule executes a single module
 // Now takes hosts as argument
-func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Module, hosts []*inventory.Host) ModuleResult {
+func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step, hosts []*inventory.Host) ModuleResult {
 	startTime := time.Now()
 
 	e.logger.Info("")
-	e.logger.Info(fmt.Sprintf("Executing module: %s", moduleConfig.Name))
+	e.logger.Info(fmt.Sprintf("Executing module: %s", moduleConfig.Module))
 
-	mod, err := e.registry.Get(moduleConfig.Type)
+	mod, err := e.registry.Get(moduleConfig.Module)
 	if err != nil {
 		e.logger.Error(fmt.Sprintf("Module not found: %v", err))
 		return ModuleResult{
-			ModuleName: moduleConfig.Name,
+			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      fmt.Errorf("module not found: %w", err),
 			Duration:   time.Since(startTime),
@@ -233,7 +247,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 	if err := mod.Validate(moduleConfig.Config); err != nil {
 		e.logger.Error(fmt.Sprintf("Configuration validation failed: %v", err))
 		return ModuleResult{
-			ModuleName: moduleConfig.Name,
+			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      fmt.Errorf("configuration validation failed: %w", err),
 			Duration:   time.Since(startTime),
@@ -276,7 +290,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 		if err != nil {
 			e.logger.Error(fmt.Sprintf("Failed to connect to host %s: %v", host.ID, err))
 			return ModuleResult{
-				ModuleName: moduleConfig.Name,
+				ModuleName: moduleConfig.Module,
 				Success:    false,
 				Error:      fmt.Errorf("failed to connect to host %s: %w", host.ID, err),
 				Duration:   time.Since(startTime),
@@ -296,14 +310,14 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 		configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", host.User, host.Address, host.Port)
 
 		// Apply the module with the updated config
-		e.logger.Info(fmt.Sprintf("Applying module %s on host %s", moduleConfig.Name, host.ID))
+		e.logger.Info(fmt.Sprintf("Applying module %s on host %s", moduleConfig.Module, host.ID))
 		execResult, err = mod.Apply(ctx, configMapCopy)
 		if err != nil {
 			e.logger.Error(fmt.Sprintf("Module execution failed: %v", err))
 			lastErr = err
 			break
 		}
-		e.logger.Info(fmt.Sprintf("Module %s successfully applied on host %s", moduleConfig.Name, host.ID))
+		e.logger.Info(fmt.Sprintf("Module %s successfully applied on host %s", moduleConfig.Module, host.ID))
 	}
 	if err != nil {
 		// Create a more detailed error message with context
@@ -324,7 +338,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 		}
 
 		return ModuleResult{
-			ModuleName: moduleConfig.Name,
+			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      fmt.Errorf("module execution failed: %s", errorDetails),
 			Duration:   time.Since(startTime),
@@ -334,7 +348,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 	// Check if execResult is nil (this could happen if no hosts were processed)
 	if execResult == nil {
 		return ModuleResult{
-			ModuleName: moduleConfig.Name,
+			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      fmt.Errorf("no result from module execution"),
 			Duration:   time.Since(startTime),
@@ -344,7 +358,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Modu
 	e.logger.Info(fmt.Sprintf("Module completed successfully: %s", execResult.Message))
 
 	return ModuleResult{
-		ModuleName: moduleConfig.Name,
+		ModuleName: moduleConfig.Module,
 		Success:    true,
 		Changed:    execResult.Changed,
 		Message:    execResult.Message,

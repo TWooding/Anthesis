@@ -3,18 +3,16 @@ kind: Playbook
 metadata:
   name: security-hardening
   version: "1.0.0"
-  description: "Security hardening playbook with file permissions and service management"
-  labels:
-    security: high
-    compliance: required
+  description: Security hardening playbook with file permissions and service management
 
-modules:
-  # Secure SSH configuration
+targets:
+  - home
+
+steps:
   - name: secure-ssh-config
-    type: anthesis/file
-    targets: "{{ groups.linux }}"
+    module: file
     config:
-      path: "/etc/ssh/sshd_config"
+      path: /etc/ssh/sshd_config
       state: file
       mode: "600"
       backup: true
@@ -43,30 +41,24 @@ modules:
         GatewayPorts no
         PermitTunnel no
 
-  # Restart SSH service to apply config
   - name: restart-ssh-service
-    type: anthesis/service
-    targets: "{{ groups.linux }}"
+    module: service
     depends_on: [secure-ssh-config]
     config:
       name: ssh
       state: restarted
 
-  # Create security audit directory
   - name: create-audit-directory
-    type: anthesis/file
-    targets: "all"
+    module: file
     config:
-      path: "/var/log/security-audit"
+      path: /var/log/security-audit
       state: directory
       mode: "750"
-      owner: "root"
-      group: "root"
+      owner: root
+      group: root
 
-  # Remove unnecessary packages
   - name: remove-unnecessary-packages
-    type: anthesis/package
-    targets: "{{ groups.linux }}"
+    module: package
     config:
       packages:
         - name: telnet
@@ -78,43 +70,37 @@ modules:
         - name: talk
           state: absent
 
-  # Set secure permissions on critical files
   - name: secure-passwd-file
-    type: anthesis/file
-    targets: "{{ groups.linux }}"
+    module: file
     config:
-      path: "/etc/passwd"
+      path: /etc/passwd
       state: file
       mode: "644"
-      owner: "root"
-      group: "root"
+      owner: root
+      group: root
 
   - name: secure-shadow-file
-    type: anthesis/file
-    targets: "{{ groups.linux }}"
+    module: file
     config:
-      path: "/etc/shadow"
+      path: /etc/shadow
       state: file
       mode: "640"
-      owner: "root"
-      group: "shadow"
+      owner: root
+      group: shadow
 
   - name: secure-group-file
-    type: anthesis/file
-    targets: "{{ groups.linux }}"
+    module: file
     config:
-      path: "/etc/group"
+      path: /etc/group
       state: file
       mode: "644"
-      owner: "root"
-      group: "root"
+      owner: root
+      group: root
 
-  # Create system security banner
   - name: create-security-banner
-    type: anthesis/file
-    targets: "all"
+    module: file
     config:
-      path: "/etc/issue"
+      path: /etc/issue
       state: file
       mode: "644"
       content: |
@@ -126,10 +112,8 @@ modules:
         * full extent of the law.                                                   *
         ******************************************************************************
 
-  # Disable unnecessary services
   - name: disable-unnecessary-services
-    type: anthesis/service
-    targets: "{{ groups.linux }}"
+    module: service
     config:
       name: "{{ item }}"
       state: stopped
@@ -137,21 +121,17 @@ modules:
     # Note: In real implementation, this would loop over a list
     # For now, we'll handle one service as an example
 
-  # Create firewall rules directory
   - name: create-firewall-directory
-    type: anthesis/file
-    targets: "{{ groups.linux }}"
+    module: file
     config:
-      path: "/etc/firewall"
+      path: /etc/firewall
       state: directory
       mode: "750"
-      owner: "root"
-      group: "root"
+      owner: root
+      group: root
 
-  # Install security monitoring tools
   - name: install-security-tools
-    type: anthesis/package
-    targets: "{{ groups.linux }}"
+    module: package
     config:
       packages:
         - name: fail2ban
@@ -162,24 +142,20 @@ modules:
           state: present
       update_cache: true
 
-  # Start fail2ban service
   - name: start-fail2ban
-    type: anthesis/service
-    targets: "{{ groups.linux }}"
+    module: service
     depends_on: [install-security-tools]
     config:
       name: fail2ban
       state: started
       enabled: true
 
-  # Create system backup directory with restricted access
   - name: create-backup-directory
-    type: anthesis/file
-    targets: "all"
+    module: file
     config:
-      path: "/var/backups/system"
+      path: /var/backups/system
       state: directory
       mode: "700"
-      owner: "root"
-      group: "root"
+      owner: root
+      group: root
       recursive: true

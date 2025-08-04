@@ -1,18 +1,16 @@
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: cross-platform-setup
   version: "1.0.0"
-  description: "Cross-platform system setup with package management and service configuration"
-  labels:
-    environment: production
-    team: infrastructure
+  description: Cross-platform system setup with package management and service configuration
 
-modules:
-  # Install essential packages cross-platform
+targets:
+  - home
+
+steps:
   - name: install-base-packages
-    type: anthesis.io/package
-    targets: "all"
+    module: package
     config:
       packages:
         - name: curl
@@ -25,23 +23,19 @@ modules:
           state: present
       update_cache: true
 
-  # Create application directories
   - name: create-app-directories
-    type: anthesis.io/file
-    targets: "all"
+    module: file
     config:
-      path: "/opt/myapp"
+      path: /opt/myapp
       state: directory
       mode: "755"
-      owner: "root"
-      group: "root"
+      owner: root
+      group: root
 
-  # Create configuration file
   - name: create-config-file
-    type: anthesis.io/file
-    targets: "all"
+    module: file
     config:
-      path: "/opt/myapp/config.yml"
+      path: /opt/myapp/config.yml
       state: file
       mode: "644"
       content: |
@@ -74,8 +68,7 @@ modules:
 
   # Start and enable nginx service
   - name: start-nginx-service
-    type: anthesis.io/service
-    targets: "{{ groups.linux }}"
+    type: service
     depends_on: [install-webserver-linux]
     config:
       name: nginx
@@ -84,8 +77,7 @@ modules:
 
   # Create web content directory
   - name: create-web-directory
-    type: anthesis.io/file
-    targets: "{{ groups.webservers }}"
+    type: file
     config:
       path: "/var/www/html/app"
       state: directory
@@ -94,8 +86,7 @@ modules:
 
   # Deploy application files
   - name: deploy-index-html
-    type: anthesis.io/file
-    targets: "{{ groups.webservers }}"
+    type: file
     depends_on: [create-web-directory]
     config:
       path: "~/index.html"
@@ -128,8 +119,7 @@ modules:
 
   # Set up log directory with proper permissions
   - name: create-log-directory
-    type: anthesis.io/file
-    targets: "all"
+    type: file
     config:
       path: "/var/log/myapp"
       state: directory

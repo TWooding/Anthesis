@@ -12,19 +12,18 @@ The File module handles file and directory operations across different operating
 
 ```yaml
 - name: create-config-file
-  type: anthesis.io/file
-  targets: "webservers"
-  config:
-    path: "/etc/myapp/config.yml"        # Required: File/directory path
-    state: "file"                        # Required: present, absent, directory, file
-    mode: "644"                          # Optional: File permissions (octal)
-    owner: "root"                        # Optional: File owner (Unix only)
-    group: "root"                        # Optional: File group (Unix only)
-    content: "# Configuration content"   # Optional: File content
-    source: "/local/path/to/file"        # Optional: Copy from local file
-    backup: true                         # Optional: Backup existing file
-    recursive: true                      # Optional: Create parent directories
-    force: false                         # Optional: Force overwrite
+  module: file
+  target: webservers
+  path: /etc/myapp/config.yml        # Required: File/directory path
+  state: file                       # Required: present, absent, directory, file
+  mode: "644"                      # Optional: File permissions (octal)
+  owner: root                       # Optional: File owner (Unix only)
+  group: root                       # Optional: File group (Unix only)
+  content: "# Configuration content"# Optional: File content
+  source: /local/path/to/file        # Optional: Copy from local file
+  backup: true                      # Optional: Backup existing file
+  recursive: true                   # Optional: Create parent directories
+  force: false                      # Optional: Force overwrite
 ```
 
 #### States
@@ -36,19 +35,23 @@ The File module handles file and directory operations across different operating
 #### Examples
 
 ```yaml
+
 # Create a directory
 - name: create-app-directory
-  type: anthesis.io/file
+  module: file
+  target: webservers
   config:
-    path: "/opt/myapp"
+    path: /opt/myapp
     state: directory
     mode: "755"
 
+
 # Create a configuration file
 - name: deploy-config
-  type: anthesis.io/file
+  module: file
+  target: webservers
   config:
-    path: "/etc/myapp/app.conf"
+    path: /etc/myapp/app.conf
     state: file
     mode: "644"
     content: |
@@ -57,9 +60,10 @@ The File module handles file and directory operations across different operating
 
 # Remove temporary files
 - name: cleanup-temp
-  type: anthesis.io/file
+  module: file
+  target: webservers
   config:
-    path: "/tmp/installation"
+    path: /tmp/installation
     state: absent
     recursive: true
 ```
