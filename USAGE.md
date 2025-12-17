@@ -1,0 +1,512 @@
+# Anthesis Usage Guide
+
+This guide provides comprehensive instructions for using Anthesis, a next-generation infrastructure automation tool built with Go.
+
+## Table of Contents
+
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Command Reference](#command-reference)
+- [Playbook Structure](#playbook-structure)
+- [Inventory Management](#inventory-management)
+- [Configuration](#configuration)
+- [Examples](#examples)
+- [Troubleshooting](#troubleshooting)
+
+## Installation
+
+### Option 1: Download Pre-built Binary
+
+```bash
+# Linux
+curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-linux-amd64 -o anthesis
+chmod +x anthesis
+sudo mv anthesis /usr/local/bin/
+
+# macOS
+curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-darwin-amd64 -o anthesis
+chmod +x anthesis
+sudo mv anthesis /usr/local/bin/
+
+# Windows
+curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-windows-amd64.exe -o anthesis.exe
+# Add to PATH manually
+```
+
+### Option 2: Build from Source
+
+```bash
+# Clone the repository
+git clone https://github.com/anthesis/anthesis.git
+cd anthesis
+
+# Build the binary
+go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
+
+# Optional: Install to system path
+sudo mv anthesis /usr/local/bin/
+```
+
+### Verify Installation
+
+```bash
+anthesis version
+# Output: Anthesis v1.0.0 -- next-generation infrastructure automation
+```
+
+## Quick Start
+
+1. **Create a simple playbook** (`hello-world.yaml`):
+
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: hello-world
+  version: "1.0.0"
+  description: A simple hello world playbook
+
+targets:
+  - home
+
+steps:
+  - name: hello-message
+    module: debug
+    config:
+      message: "Hello, Anthesis World!"
+```
+
+2. **Create an inventory file** (`inventory.yaml`):
+
+```yaml
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: home
+  description: "Local home environment"
+
+static_hosts:
+  - id: localhost
+    address: 127.0.0.1
+    port: 22
+    user: your-username
+    auth_method: password  # or key
+```
+
+3. **Run the playbook**:
+
+```bash
+# Show execution plan first
+anthesis apply hello-world.yaml --plan
+
+# Apply the playbook
+anthesis apply hello-world.yaml --inventories inventory.yaml
+```
+
+## Command Reference
+
+### Global Options
+
+All commands support these global flags:
+
+- `-v, --verbose`: Enable verbose output
+- `--config string`: Config file path (default: `$HOME/.anthesis.yaml`)
+- `--inventories string`: Path to inventories file
+
+### `anthesis apply [playbook]`
+
+Apply a playbook to target infrastructure.
+
+**Flags:**
+- `--plan`: Show execution plan without applying changes
+- `--inventory string`: Specify inventory file to use
+
+**Examples:**
+```bash
+# Apply a playbook
+anthesis apply webserver.yaml
+
+# Show plan only
+anthesis apply webserver.yaml --plan
+
+# Use specific inventory
+anthesis apply webserver.yaml --inventory production.yaml
+```
+
+### `anthesis inventories`
+
+Manage multiple inventories and host discovery.
+
+#### `anthesis inventories list [inventory-name]`
+
+List hosts in a specific inventory or all inventories.
+
+**Examples:**
+```bash
+# List all inventories
+anthesis inventories list
+
+# List hosts in specific inventory
+anthesis inventories list production
+```
+
+#### `anthesis inventories discover [inventory-name]`
+
+Run inventory discovery on specific or all inventories.
+
+**Examples:**
+```bash
+# Discover all inventories
+anthesis inventories discover
+
+# Discover specific inventory
+anthesis inventories discover production
+```
+
+#### `anthesis inventories groups [inventory-name]`
+
+List groups in a specific inventory.
+
+**Examples:**
+```bash
+anthesis inventories groups production
+```
+
+### `anthesis version`
+
+Display the version information.
+
+## Playbook Structure
+
+Anthesis playbooks are written in YAML and define the desired state of your infrastructure.
+
+### Basic Structure
+
+```yaml
+apiVersion: anthesis/v1          # Required: API version
+kind: Playbook                   # Required: Must be "Playbook"
+metadata:                        # Required: Playbook metadata
+  name: my-playbook             # Required: Unique playbook name
+  version: "1.0.0"              # Required: Semantic version
+  description: "Description"    # Optional: Human-readable description
+
+targets:                        # Required: List of target inventories
+  - production
+  - staging
+
+steps:                          # Required: List of execution steps
+  - name: step-name             # Required: Unique step name
+    module: module-type         # Required: Module to execute
+    target: target-group        # Optional: Override target (defaults to playbook targets)
+    depends_on:                 # Optional: List of step dependencies
+      - previous-step
+    config:                     # Module-specific configuration
+      key: value
+```
+
+### Step Dependencies
+
+Steps can depend on other steps using `depends_on`:
+
+```yaml
+steps:
+  - name: install-package
+    module: system/packages
+    config:
+      packages:
+        - name: nginx
+
+  - name: configure-service
+    module: service
+    depends_on:
+      - install-package
+    config:
+      name: nginx
+      state: started
+```
+
+### Variables
+
+Anthesis supports variable substitution in playbooks:
+
+```yaml
+steps:
+  - name: create-user
+    module: system/user
+    config:
+      name: "{{ app_user }}"
+      home: "/home/{{ app_user }}"
+```
+
+Variables can be defined in inventory files or passed via command line.
+
+## Inventory Management
+
+### Static Inventory
+
+Define hosts directly in the inventory file:
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: production
+
+static_hosts:
+  - id: web-01
+    address: 192.168.1.10
+    port: 22
+    user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
+  - id: web-02
+    address: 192.168.1.11
+    port: 22
+    user: admin
+    auth_method: password
+```
+
+### Dynamic Inventory
+
+Discover hosts from cloud providers:
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: aws-production
+
+environments:
+  production:
+    discovery:
+      - type: aws-ec2
+        regions: [us-east-1, us-west-2]
+        filters:
+          tag:Environment: production
+          instance-state-name: running
+      - type: kubernetes
+        namespaces: [production]
+```
+
+### Groups
+
+Organize hosts into groups:
+
+```yaml
+groups:
+  webservers:
+    selector: "role=web"
+    vars:
+      nginx_port: 80
+  databases:
+    selector: "role=db"
+    vars:
+      db_port: 5432
+```
+
+## Configuration
+
+Anthesis can be configured through multiple sources (in order of precedence):
+
+1. Command-line flags
+2. Environment variables (`ANTHESIS_*`)
+3. Configuration file (`.anthesis.yaml`)
+4. Default values
+
+### Configuration File
+
+Create `~/.anthesis.yaml`:
+
+```yaml
+log_level: info
+max_parallel: 10
+timeout: 300
+
+registry:
+  default_source: "registry.anthesis"
+  cache_dir: "~/.anthesis/cache"
+
+security:
+  vault:
+    provider: "hashicorp"
+    address: "https://vault.example.com"
+
+ssh:
+  default_user: "admin"
+  default_key_file: "~/.ssh/id_rsa"
+  connection_timeout: 30
+```
+
+### Environment Variables
+
+```bash
+export ANTHESIS_LOG_LEVEL=debug
+export ANTHESIS_MAX_PARALLEL=5
+export ANTHESIS_SSH_DEFAULT_USER=ubuntu
+```
+
+## Examples
+
+### Web Server Setup
+
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: webserver-setup
+  version: "1.0.0"
+  description: Complete web server setup
+
+targets:
+  - production
+
+steps:
+  - name: update-system
+    module: system/packages
+    config:
+      update_cache: true
+
+  - name: install-nginx
+    module: system/packages
+    config:
+      packages:
+        - name: nginx
+          state: present
+
+  - name: configure-nginx
+    module: file
+    config:
+      path: /etc/nginx/sites-available/default
+      state: file
+      content: |
+        server {
+            listen 80;
+            server_name _;
+            root /var/www/html;
+            index index.html;
+        }
+
+  - name: enable-site
+    module: file
+    config:
+      path: /etc/nginx/sites-enabled/default
+      state: link
+      source: /etc/nginx/sites-available/default
+
+  - name: start-nginx
+    module: service
+    config:
+      name: nginx
+      state: started
+      enabled: true
+```
+
+### Multi-Environment Deployment
+
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: app-deployment
+  version: "1.0.0"
+
+targets:
+  - "{{ target_env }}"
+
+steps:
+  - name: deploy-app
+    module: file
+    config:
+      path: /opt/myapp
+      state: directory
+
+  - name: copy-binary
+    module: file
+    config:
+      path: /opt/myapp/myapp
+      state: file
+      source: ./build/myapp
+      mode: "755"
+
+  - name: create-service
+    module: service
+    config:
+      name: myapp
+      state: started
+      exec: /opt/myapp/myapp
+```
+
+## Troubleshooting
+
+### Common Issues
+
+#### SSH Connection Failed
+
+**Symptoms:** `Failed to connect to host`
+
+**Solutions:**
+- Verify SSH key permissions: `chmod 600 ~/.ssh/id_rsa`
+- Check if SSH agent is running: `ssh-add -l`
+- Test manual connection: `ssh user@host`
+
+#### Module Not Found
+
+**Symptoms:** `module 'xyz' not found`
+
+**Solutions:**
+- Check module name spelling
+- Verify module is registered: `anthesis modules list`
+- Update to latest version
+
+#### Permission Denied
+
+**Symptoms:** `Permission denied` during file operations
+
+**Solutions:**
+- Use correct user in inventory
+- Check sudo requirements
+- Verify file permissions
+
+#### Playbook Validation Errors
+
+**Symptoms:** `Invalid playbook structure`
+
+**Solutions:**
+- Validate YAML syntax
+- Check required fields (apiVersion, kind, metadata.name, etc.)
+- Use `anthesis validate playbook.yaml`
+
+### Debug Mode
+
+Enable verbose logging for troubleshooting:
+
+```bash
+anthesis --verbose apply playbook.yaml
+```
+
+### Getting Help
+
+```bash
+# General help
+anthesis --help
+
+# Command-specific help
+anthesis apply --help
+anthesis inventories --help
+```
+
+### Logs and Debugging
+
+Anthesis logs to stdout by default. For persistent logging:
+
+```bash
+anthesis apply playbook.yaml > anthesis.log 2>&1
+```
+
+Check the logs for detailed error information and execution flow.
+
+---
+
+For more advanced usage and module documentation, see the [Modules Guide](modules.md) and [API Documentation](api.md).</content>
+<parameter name="filePath">USAGE.md

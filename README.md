@@ -17,32 +17,17 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 
 ## Quick Start
 
-### Installation
+1. **Install Anthesis**: Download from releases or build from source (see [Usage Guide](USAGE.md) for details)
 
-```bash
-# Download the latest release
-curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-linux-amd64 -o anthesis
-chmod +x anthesis
-sudo mv anthesis /usr/local/bin/
-
-# Or build from source
-git clone https://github.com/anthesis/anthesis.git
-cd anthesis
-go build -o anthesis cmd/anthesis/main.go
-```
-
-### Basic Usage
-
-
-1. Create a playbook:
+2. **Create a playbook** (e.g., `webserver.yaml`):
 
 ```yaml
-# webserver.yaml
 apiVersion: anthesis/v1
 kind: Playbook
-name: webserver-setup
-version: "1.0.0"
-description: Setup web servers with NGINX
+metadata:
+  name: webserver-setup
+  version: "1.0.0"
+  description: Setup web servers with NGINX
 
 targets:
   - home
@@ -50,24 +35,19 @@ targets:
 steps:
   - name: install-nginx
     module: system/packages
-    target: webservers
     config:
       packages:
         - name: nginx
           state: present
 ```
 
-2. Apply the playbook:
+3. **Apply the playbook**:
 
 ```bash
 anthesis apply webserver.yaml
 ```
 
-3. Check the execution plan:
-
-```bash
-anthesis apply webserver.yaml --plan
-```
+For comprehensive installation instructions, detailed usage, and examples, see the [Usage Guide](USAGE.md).
 
 ## Architecture
 
@@ -204,9 +184,12 @@ anthesis/
 └── README.md
 ```
 
-## Contributing
+## Documentation
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+- **[Usage Guide](USAGE.md)**: Comprehensive guide for using and running Anthesis
+- **[Modules Documentation](docs/modules.md)**: Detailed module reference
+- **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management
+- **[SSH Connectivity](docs/ssh-connectivity.md)**: SSH connection and authentication guide
 
 ### Development Guidelines
 
