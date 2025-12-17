@@ -11,7 +11,7 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 **Implemented Features:**
 - **CLI Application**: Full-featured command-line interface with `apply`, `inventories`, and `version` commands
 - **Module System**: Extensible module architecture with Apply/Plan/Validate lifecycle
-- **Inventory Management**: Multi-inventory support with static hosts and dynamic cloud discovery
+- **Inventory Management**: Multi-inventory support with static hosts (dynamic cloud discovery planned)
 - **SSH Connectivity**: Secure remote execution with connection pooling
 - **Parallel Execution**: Concurrent task execution across multiple targets
 - **Structured Logging**: Production-ready logging with Zap
@@ -51,7 +51,7 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 **Current Capabilities:**
 - **Multi-Inventory Support**: Multiple inventory files with YAML document separators
 - **Static Inventory**: Direct host definitions with SSH authentication
-- **Dynamic Discovery**: Cloud provider integration (AWS EC2, Kubernetes)
+- **Dynamic Discovery**: Planned cloud provider integration (AWS EC2, Kubernetes)
 - **Host Groups**: Logical grouping with selectors and variables
 - **Authentication Methods**: SSH key and password authentication
 
@@ -71,14 +71,6 @@ static_hosts:
     user: admin
     auth_method: key
     key_file: ~/.ssh/id_rsa
-
-environments:
-  production:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1]
-        filters:
-          tag:Environment: production
 
 groups:
   webservers:
@@ -135,14 +127,14 @@ groups:
 - **Debug Output**: Verbose mode for troubleshooting
 - **Progress Tracking**: Real-time execution feedback
 
-### Multi-Cloud & Hybrid Support 🚧 PARTIALLY IMPLEMENTED
+### Multi-Cloud & Hybrid Support 🚧 PLANNED
 
 **Current Capabilities:**
-- **Provider Architecture**: Extensible provider interface
-- **AWS EC2 Support**: Dynamic discovery for EC2 instances
-- **Kubernetes Support**: K8s cluster discovery
+- **Provider Architecture**: Extensible provider interface for future cloud integrations
 
 **Future Enhancements:**
+- AWS EC2 dynamic discovery
+- Kubernetes cluster discovery
 - Additional cloud providers (Azure, GCP)
 - Hybrid cloud scenarios
 - Cross-provider orchestration
@@ -208,7 +200,7 @@ groups:
 **Why Go for Anthesis:**
 - **Performance**: Compiled binaries with fast execution
 - **Concurrency**: Native goroutines for parallel task execution
-- **Cloud Ecosystem**: Native integration with Kubernetes and cloud APIs
+- **Cloud Ecosystem**: Well-suited for integration with Kubernetes and cloud APIs
 - **Cross-Platform**: Easy deployment across different operating systems
 - **Static Typing**: Compile-time error checking and better IDE support
 - **Small Footprint**: Single binary deployment without runtime dependencies

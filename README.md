@@ -9,11 +9,11 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 
 - **High Performance**: Built with Go for fast, concurrent execution
 - **Strong Typing**: Built-in type system for variables and return values
-- **Modern Architecture**: Cloud-native design with Kubernetes integration
+- **Modern Architecture**: Designed for cloud-native environments
 - **Developer Experience**: First-class IDE support with LSP
 - **Modular Design**: Composable modules for better reusability
 - **Declarative State**: Move from imperative tasks to declarative resource definitions
-- **Advanced Inventory**: Dynamic inventory with cloud provider integration
+- **Advanced Inventory**: Support for static inventory with dynamic discovery planned
 
 ## Quick Start
 
@@ -67,7 +67,7 @@ Anthesis follows a modular architecture with clear separation of concerns:
                                  │
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │   Observability │    │     Security    │    │   Integration   │
-│   & Monitoring  │    │    & Secrets    │    │    Hub          │
+│   & Monitoring  │    │                 │    │    Hub          │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
 ```
 
@@ -109,16 +109,16 @@ type Module interface {
 
 ### Inventory
 
-Dynamic inventory management with support for multiple providers:
+Inventory management with support for static hosts and planned dynamic discovery:
 
 ```yaml
-environments:
-  production:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1, eu-west-1]
-        filters:
-          tag:Environment: production
+static_hosts:
+  - id: web-01
+    address: 192.168.1.10
+    port: 22
+    user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
 ```
 
 ## Configuration
