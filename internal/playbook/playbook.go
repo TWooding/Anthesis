@@ -27,6 +27,7 @@ type Metadata struct {
 
 // Step represents a single step in the playbook
 type Step struct {
+	Name      string                 `yaml:"name,omitempty"`
 	Module    string                 `yaml:"module" validate:"required"`
 	Target    string                 `yaml:"target,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
@@ -72,6 +73,14 @@ func (p *Playbook) Validate() error {
 	if p.Metadata.Version == "" {
 		return fmt.Errorf("metadata.version is required")
 	}
+	if len(p.Targets) == 0 {
+		return fmt.Errorf("at least one target is required")
+	}
+	for i, target := range p.Targets {
+		if target == "" {
+			return fmt.Errorf("target[%d] cannot be empty", i)
+		}
+	}
 	if len(p.Steps) == 0 {
 		return fmt.Errorf("at least one step is required")
 	}
@@ -81,10 +90,8 @@ func (p *Playbook) Validate() error {
 // Validate validates a step configuration
 func (s *Step) Validate() error {
 	if s.Module == "" {
-		return fmt.Errorf(" module is required")
+		return fmt.Errorf("step module is required")
 	}
-	if s.Config == nil {
-		return fmt.Errorf("step config is required")
-	}
+	// Target and Config are optional - validation happens at module level
 	return nil
 }
