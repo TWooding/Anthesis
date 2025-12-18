@@ -43,7 +43,7 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 - **Go-based Modules**: Native performance with type safety
 - **Registry Pattern**: Dynamic module registration and discovery
 - **Standard Interface**: Consistent Apply/Plan/Validate contract
-- **Built-in Modules**: File, package, service, and debug modules
+- **Built-in Modules**: File, package, service, shell, and debug modules
 - **Extensible Architecture**: Easy to add new modules
 
 ### Inventory Management ✅ IMPLEMENTED
@@ -176,7 +176,7 @@ groups:
 
 **Module System (`internal/module/`):**
 - Module registry and lifecycle management
-- Built-in modules (file, package, service, debug)
+- Built-in modules (file, package, service, shell, debug)
 - Extensible plugin architecture
 
 **Inventory (`internal/inventory/`):**
@@ -396,6 +396,7 @@ anthesis version
 - **file**: Cross-platform file and directory operations
 - **system/packages**: Multi-platform package management
 - **service**: Service management across init systems
+- **shell**: Execute shell commands on remote hosts
 - **debug**: Testing and development module
 
 **Extending Modules:**
@@ -457,6 +458,7 @@ anthesis/
 │   │   ├── file.go           # File operations module
 │   │   ├── package.go        # Package management module
 │   │   ├── service.go        # Service management module
+│   │   ├── shell.go          # Shell command execution module
 │   │   └── debug.go          # Debug/testing module
 │   ├── playbook/             # Playbook parsing and validation
 │   │   ├── playbook.go       # YAML parsing and validation
