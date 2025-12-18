@@ -22,6 +22,7 @@ type ShellConfig struct {
 	Creates     string            `yaml:"creates,omitempty" json:"creates,omitempty"`
 	Removes     string            `yaml:"removes,omitempty" json:"removes,omitempty"`
 	Environment map[string]string `yaml:"environment,omitempty" json:"environment,omitempty"`
+	RunAs       string            `yaml:"run_as,omitempty" json:"run_as,omitempty"`
 }
 
 // NewShellModule creates a new shell module
@@ -66,6 +67,9 @@ func (s *ShellModule) Plan(ctx context.Context, config interface{}) (*PlanResult
 	if cfg.Chdir != "" {
 		changes = append(changes, fmt.Sprintf("Working directory: %s", cfg.Chdir))
 	}
+	if cfg.RunAs != "" {
+		changes = append(changes, fmt.Sprintf("Run as user: %s", cfg.RunAs))
+	}
 	if len(cfg.Environment) > 0 {
 		envStrs := make([]string, 0, len(cfg.Environment))
 		for k, v := range cfg.Environment {
@@ -80,6 +84,7 @@ func (s *ShellModule) Plan(ctx context.Context, config interface{}) (*PlanResult
 		Details: map[string]interface{}{
 			"command": cfg.Command,
 			"chdir":   cfg.Chdir,
+			"run_as":  cfg.RunAs,
 		},
 	}, nil
 }
@@ -121,6 +126,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 					"command": cfg.Command,
 					"skipped": true,
 					"reason":  "creates file exists",
+					"run_as":  cfg.RunAs,
 				},
 			}, nil
 		}
@@ -140,6 +146,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 					"command": cfg.Command,
 					"skipped": true,
 					"reason":  "removes file does not exist",
+					"run_as":  cfg.RunAs,
 				},
 			}, nil
 		}
@@ -158,6 +165,26 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 		}
 		envStr := strings.Join(envParts, " ")
 		cmd = fmt.Sprintf("%s %s", envStr, cmd)
+	}
+
+	// Handle run_as for user switching
+	if cfg.RunAs != "" {
+		// Detect OS to handle cross-platform user switching
+		osCheckCmd := "uname -s"
+		osResult, err := conn.ExecuteCommand(ctx, osCheckCmd)
+		if err != nil {
+			s.logger.WithError(err).Error("Failed to detect OS for user switching")
+			return nil, fmt.Errorf("failed to detect OS for run_as: %w", err)
+		}
+		osName := strings.TrimSpace(osResult.Stdout)
+
+		if strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS") {
+			// Windows - user switching without password is complex, return error for now
+			return nil, fmt.Errorf("run_as is not supported on Windows yet")
+		} else {
+			// Unix-like systems: use sudo -u
+			cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, cmd)
+		}
 	}
 
 	// Execute the command
@@ -187,6 +214,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 			"stdout":    result.Stdout,
 			"stderr":    result.Stderr,
 			"duration":  result.Duration.String(),
+			"run_as":    cfg.RunAs,
 		},
 	}, nil
 }
@@ -210,6 +238,10 @@ func (s *ShellModule) parseConfig(config interface{}) (*ShellConfig, error) {
 
 	if removes, ok := configMap["removes"].(string); ok {
 		cfg.Removes = removes
+	}
+
+	if runAs, ok := configMap["run_as"].(string); ok {
+		cfg.RunAs = runAs
 	}
 
 	if env, ok := configMap["environment"].(map[string]interface{}); ok {

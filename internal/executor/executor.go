@@ -3,6 +3,9 @@ package executor
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -301,14 +304,40 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 
 		// Set auth method based on host configuration
 		switch host.AuthMethod {
-		case "ssh_key":
+		case "ssh_key", "key":
 			// Use SSH key authentication
 			config.UseAgent = true
-			e.logger.Info("Using SSH key authentication")
+
+			// If a specific key file is provided, use it
+			if host.KeyFile != "" {
+				config.PrivateKeyPath = host.KeyFile
+				e.logger.Info("Using specified SSH key file", "key_file", host.KeyFile)
+			} else {
+				// Try to find default SSH keys
+				if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+					config.PrivateKeyPath = defaultKey
+					e.logger.Info("Using default SSH key", "key_file", defaultKey)
+				} else {
+					e.logger.Info("No SSH key found, will try SSH agent authentication")
+				}
+			}
 		case "password":
 			// Password will be prompted at runtime if not provided
 			e.logger.Info("Using password authentication")
 			// Password field intentionally left empty to trigger prompt
+		case "agent":
+			// Use SSH agent only
+			config.UseAgent = true
+			e.logger.Info("Using SSH agent authentication")
+		default:
+			// Default to SSH key authentication with agent
+			config.UseAgent = true
+			if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+				config.PrivateKeyPath = defaultKey
+				e.logger.Info("Using default SSH key (default auth method)", "key_file", defaultKey)
+			} else {
+				e.logger.Info("Using SSH agent authentication (default auth method)")
+			}
 		}
 
 		// Connect to the host
@@ -413,4 +442,37 @@ func (p *Plan) String() string {
 	}
 
 	return result
+}
+
+// findDefaultSSHKey attempts to find a default SSH private key in the user's home directory
+func findDefaultSSHKey() string {
+	var sshDir string
+
+	// Get user's home directory
+	if runtime.GOOS == "windows" {
+		sshDir = filepath.Join(os.Getenv("USERPROFILE"), ".ssh")
+	} else {
+		if home := os.Getenv("HOME"); home != "" {
+			sshDir = filepath.Join(home, ".ssh")
+		} else {
+			return ""
+		}
+	}
+
+	// Common SSH key filenames in order of preference
+	keyFiles := []string{
+		"id_rsa",
+		"id_ed25519",
+		"id_ecdsa",
+		"id_dsa",
+	}
+
+	for _, keyFile := range keyFiles {
+		keyPath := filepath.Join(sshDir, keyFile)
+		if _, err := os.Stat(keyPath); err == nil {
+			return keyPath
+		}
+	}
+
+	return ""
 }
