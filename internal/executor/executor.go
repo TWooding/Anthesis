@@ -543,19 +543,16 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	}
 	if lastErr != nil {
 		// Create a more detailed error message with context
-		errorDetails := ""
-		if lastErr != nil {
-			errorDetails = lastErr.Error()
-			// Add additional context if available from the error
-			if execErrWithContext, ok := lastErr.(interface{ Context() map[string]interface{} }); ok {
-				ctx := execErrWithContext.Context()
-				if len(ctx) > 0 {
-					errorDetails += " [Context: "
-					for k, v := range ctx {
-						errorDetails += fmt.Sprintf("%s=%v, ", k, v)
-					}
-					errorDetails = strings.TrimSuffix(errorDetails, ", ") + "]"
+		errorDetails := lastErr.Error()
+		// Add additional context if available from the error
+		if execErrWithContext, ok := lastErr.(interface{ Context() map[string]interface{} }); ok {
+			ctx := execErrWithContext.Context()
+			if len(ctx) > 0 {
+				errorDetails += " [Context: "
+				for k, v := range ctx {
+					errorDetails += fmt.Sprintf("%s=%v, ", k, v)
 				}
+				errorDetails = strings.TrimSuffix(errorDetails, ", ") + "]"
 			}
 		}
 
