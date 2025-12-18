@@ -275,6 +275,19 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		Modules: make([]PlannedModule, 0, len(pb.Steps)),
 	}
 
+	// Resolve targets to show which hosts will be affected
+	hosts, err := ResolveTargets(pb, e.invMgr)
+	if err != nil {
+		e.logger.Warn("Failed to resolve targets for plan", "error", err)
+		hosts = []*inventory.Host{} // Continue with empty list
+	}
+
+	// Build target list for display
+	targetNames := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		targetNames = append(targetNames, host.ID)
+	}
+
 	for _, moduleConfig := range pb.Steps {
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
@@ -292,7 +305,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		planned := PlannedModule{
 			Name:       moduleConfig.Module,
 			Type:       moduleConfig.Module,
-			Targets:    []string{moduleConfig.Target}, // Simplified for now
+			Targets:    targetNames,
 			Changes:    modulePlan.Changes,
 			WillChange: modulePlan.WillChange,
 		}
@@ -528,7 +541,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			break
 		}
 	}
-	if err != nil {
+	if lastErr != nil {
 		// Create a more detailed error message with context
 		errorDetails := ""
 		if lastErr != nil {

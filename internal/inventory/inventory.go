@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -81,7 +82,7 @@ type Environment struct {
 
 // GroupConfig represents group configuration with scaling and constraints
 type GroupConfig struct {
-	Selector    string                 `yaml:"selector" json:"selector"`
+	Selector    []string               `yaml:"selector" json:"selector"`
 	Scaling     *ScalingConfig         `yaml:"scaling,omitempty" json:"scaling,omitempty"`
 	Constraints []string               `yaml:"constraints,omitempty" json:"constraints,omitempty"`
 	Vars        map[string]interface{} `yaml:"vars,omitempty" json:"vars,omitempty"`
@@ -135,6 +136,92 @@ type Provider interface {
 type InventoryEvent struct {
 	Type string `json:"type"` // "add", "update", "remove"
 	Host *Host  `json:"host"`
+}
+
+// Selector represents a parsed selector expression
+type Selector struct {
+	Key      string
+	Operator string // "=", "!=", "in", "notin"
+	Value    string
+}
+
+// ParseSelector parses a selector string like "id=dietpi" or "role=web"
+func ParseSelector(selectorStr string) (*Selector, error) {
+	selectorStr = strings.TrimSpace(selectorStr)
+	if selectorStr == "" {
+		return nil, fmt.Errorf("selector cannot be empty")
+	}
+
+	// Support "=" and "!=" operators for now
+	if strings.Contains(selectorStr, "!=") {
+		parts := strings.SplitN(selectorStr, "!=", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid selector format: %s", selectorStr)
+		}
+		return &Selector{
+			Key:      strings.TrimSpace(parts[0]),
+			Operator: "!=",
+			Value:    strings.TrimSpace(parts[1]),
+		}, nil
+	}
+
+	if strings.Contains(selectorStr, "=") {
+		parts := strings.SplitN(selectorStr, "=", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid selector format: %s", selectorStr)
+		}
+		return &Selector{
+			Key:      strings.TrimSpace(parts[0]),
+			Operator: "=",
+			Value:    strings.TrimSpace(parts[1]),
+		}, nil
+	}
+
+	return nil, fmt.Errorf("invalid selector format: %s (expected 'key=value' or 'key!=value')", selectorStr)
+}
+
+// MatchesSelector checks if a host matches the given selector
+func (h *Host) MatchesSelector(selector *Selector) bool {
+	if selector == nil {
+		return true
+	}
+
+	var hostValue string
+
+	// Check standard host fields first
+	switch selector.Key {
+	case "id":
+		hostValue = h.ID
+	case "address":
+		hostValue = h.Address
+	case "user":
+		hostValue = h.User
+	case "auth_method":
+		hostValue = h.AuthMethod
+	default:
+		// Check in tags
+		if h.Tags != nil {
+			if val, exists := h.Tags[selector.Key]; exists {
+				hostValue = val
+			}
+		}
+		// Check in metadata
+		if hostValue == "" && h.Metadata != nil {
+			if val, exists := h.Metadata[selector.Key]; exists {
+				hostValue = val
+			}
+		}
+	}
+
+	// Apply operator
+	switch selector.Operator {
+	case "=":
+		return hostValue == selector.Value
+	case "!=":
+		return hostValue != selector.Value
+	default:
+		return false
+	}
 }
 
 // AddHost adds a host to the inventory
@@ -207,6 +294,56 @@ func (i *Inventory) GetHostsByGroup(groupName string) ([]*Host, error) {
 	}
 
 	return hosts, nil
+}
+
+// ApplySelectors applies selector-based matching to populate groups
+func (i *Inventory) ApplySelectors() error {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+
+	for groupName, group := range i.groups {
+		// Check if group has a selector
+		if group.Vars == nil {
+			continue
+		}
+
+		selectorStrs, ok := group.Vars["_selector"].([]string)
+		if !ok || len(selectorStrs) == 0 {
+			continue
+		}
+
+		// Parse all selectors
+		var selectors []*Selector
+		for _, selectorStr := range selectorStrs {
+			if selectorStr == "" {
+				continue
+			}
+			selector, err := ParseSelector(selectorStr)
+			if err != nil {
+				return fmt.Errorf("failed to parse selector %s for group %s: %w", selectorStr, groupName, err)
+			}
+			selectors = append(selectors, selector)
+		}
+
+		if len(selectors) == 0 {
+			continue
+		}
+
+		// Clear existing hosts (if any)
+		group.Hosts = []string{}
+
+		// Match hosts against any of the selectors
+		for hostID, host := range i.hosts {
+			for _, selector := range selectors {
+				if host.MatchesSelector(selector) {
+					group.Hosts = append(group.Hosts, hostID)
+					break // Add host once if it matches any selector
+				}
+			}
+		}
+	}
+
+	return nil
 }
 
 // AddProvider adds an inventory provider
@@ -351,6 +488,11 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 		}
 
 		inventory.groups[groupName] = group
+	}
+
+	// Apply selectors to populate groups with matching hosts
+	if err := inventory.ApplySelectors(); err != nil {
+		return fmt.Errorf("failed to apply selectors for inventory %s: %w", name, err)
 	}
 
 	m.inventories[name] = inventory
