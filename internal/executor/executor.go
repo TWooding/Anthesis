@@ -70,6 +70,7 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 	registry.Register("file", module.NewFileModule(sshManager, logger))
 	registry.Register("package", module.NewPackageModule(sshManager, logger))
 	registry.Register("service", module.NewServiceModule(sshManager, logger))
+	registry.Register("shell", module.NewShellModule(sshManager, logger))
 
 	exec := &Executor{
 		logger:      logger,
