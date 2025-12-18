@@ -334,7 +334,7 @@ targets:
 
 steps:
   - name: install-nginx
-    module: system/packages
+    module: package
     config:
       packages:
         - name: nginx
@@ -393,11 +393,11 @@ anthesis version
 ### Module Ecosystem ✅ IMPLEMENTED
 
 **Built-in Modules:**
+- **debug**: Testing and development module for outputting messages and variables
 - **file**: Cross-platform file and directory operations
-- **system/packages**: Multi-platform package management
-- **service**: Service management across init systems
+- **package**: Multi-platform package management (apt, yum, apk)
+- **service**: Service management across init systems (systemd, sysvinit)
 - **shell**: Execute shell commands on remote hosts
-- **debug**: Testing and development module
 
 **Extending Modules:**
 ```go

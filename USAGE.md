@@ -196,11 +196,13 @@ targets:                        # Required: List of target inventories
   - staging
 
 steps:                          # Required: List of execution steps
-  - name: step-name             # Required: Unique step name
-    module: module-type         # Required: Module to execute
+  - name: step-name             # Optional: Step name for logging
+    module: module-type         # Required: Module to execute (debug, file, package, service, shell)
     target: target-group        # Optional: Override target (defaults to playbook targets)
     depends_on:                 # Optional: List of step dependencies
       - previous-step
+    when: condition             # Optional: Conditional execution
+    register: variable_name     # Optional: Register result in a variable
     config:                     # Module-specific configuration
       key: value
 ```
@@ -212,7 +214,7 @@ Steps can depend on other steps using `depends_on`:
 ```yaml
 steps:
   - name: install-package
-    module: system/packages
+    module: package
     config:
       packages:
         - name: nginx
@@ -232,11 +234,16 @@ Anthesis supports variable substitution in playbooks:
 
 ```yaml
 steps:
-  - name: create-user
-    module: system/user
+  - name: show-user
+    module: debug
     config:
-      name: "{{ app_user }}"
-      home: "/home/{{ app_user }}"
+      message: "Creating user: {{ app_user }}"
+  
+  - name: create-directory
+    module: file
+    config:
+      path: "/home/{{ app_user }}"
+      state: directory
 ```
 
 Variables can be defined in inventory files or passed via command line.
@@ -363,12 +370,12 @@ targets:
 
 steps:
   - name: update-system
-    module: system/packages
+    module: package
     config:
       update_cache: true
 
   - name: install-nginx
-    module: system/packages
+    module: package
     config:
       packages:
         - name: nginx

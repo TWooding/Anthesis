@@ -34,7 +34,7 @@ targets:
 
 steps:
   - name: install-nginx
-    module: system/packages
+    module: package
     config:
       packages:
         - name: nginx
@@ -55,19 +55,15 @@ Anthesis follows a modular architecture with clear separation of concerns:
 
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Policy Engine │    │  State Manager  │    │  Execution      │
-│   (Compliance)  │    │  (Desired State)│    │  Engine         │
+│      CLI        │    │    Executor     │    │    Modules      │
+│   (Commands)    │    │  (Execution)    │    │   (Registry)    │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
          │                       │                       │
          └───────────────────────┼───────────────────────┘
                                  │
-┌────────────────────────────────┼──────────────────────────────────┐
-│                    API Gateway & Event Bus                        │
-└────────────────────────────────┼──────────────────────────────────┘
-                                 │
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Observability │    │     Security    │    │   Integration   │
-│   & Monitoring  │    │                 │    │    Hub          │
+│   Inventory     │    │      SSH        │    │    Logger       │
+│  Management     │    │  Connections    │    │   (Zap)         │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
 ```
 
@@ -83,14 +79,25 @@ kind: Playbook
 metadata:
   name: web-application
   version: "1.0.0"
+  description: Web application deployment
 
-modules:
-  - name: webserver-setup
-    type: registry.anthesis/web/nginx@v1.5.0
-    targets: "{{ groups.webservers }}"
+targets:
+  - production
+
+steps:
+  - name: install-nginx
+    module: package
     config:
-      port: 80
-      ssl_enabled: true
+      packages:
+        - name: nginx
+          state: present
+  
+  - name: configure-service
+    module: service
+    config:
+      name: nginx
+      state: started
+      enabled: true
 ```
 
 ### Modules
@@ -112,6 +119,12 @@ type Module interface {
 Inventory management with support for static hosts and planned dynamic discovery:
 
 ```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: production
+  description: "Production environment"
+
 static_hosts:
   - id: web-01
     address: 192.168.1.10
@@ -119,6 +132,12 @@ static_hosts:
     user: admin
     auth_method: key
     key_file: ~/.ssh/id_rsa
+
+groups:
+  webservers:
+    selector: "role=web"
+    vars:
+      nginx_port: 80
 ```
 
 ## Configuration
@@ -134,16 +153,13 @@ Example configuration:
 ```yaml
 log_level: info
 max_parallel: 10
-timeout: 300
 
-registry:
-  default_source: "registry.anthesis"
-  cache_dir: "~/.anthesis/cache"
-
-security:
-  vault:
-    provider: "hashicorp"
-    address: "https://vault.example.com"
+connection:
+  ssh:
+    timeout: 30
+    keep_alive: true
+    default_user: admin
+    default_key_file: ~/.ssh/id_rsa
 ```
 
 ## Development
