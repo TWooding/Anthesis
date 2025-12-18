@@ -61,7 +61,7 @@ func (s *ShellModule) Plan(ctx context.Context, config interface{}) (*PlanResult
 		return nil, err
 	}
 
-	s.logger.WithField("command", cfg.Command).Debug("Planning shell command execution")
+	s.logger.Debug("Planning shell command", "command", cfg.Command)
 
 	changes := []string{fmt.Sprintf("Execute command: %s", cfg.Command)}
 	if cfg.Chdir != "" {
@@ -100,7 +100,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 		return nil, fmt.Errorf("host information not available in config")
 	}
 
-	s.logger.WithField("command", cfg.Command).WithField("hostID", hostID).Debug("Applying shell command")
+	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostID)
 
 	if s.sshManager == nil {
 		return nil, fmt.Errorf("SSH manager not initialized for remote operation in ShellModule.Apply")
@@ -109,7 +109,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 	// Get SSH connection
 	conn, err := s.sshManager.GetConnection(hostID)
 	if err != nil {
-		s.logger.WithError(err).WithField("hostID", hostID).Error("Failed to get SSH connection")
+		s.logger.Error("Failed to get SSH connection", "host", hostID, "error", err)
 		return nil, fmt.Errorf("failed to get SSH connection: %w", err)
 	}
 
@@ -118,7 +118,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 		checkCmd := fmt.Sprintf("test -f %s", cfg.Creates)
 		result, err := conn.ExecuteCommand(ctx, checkCmd)
 		if err == nil && result.ExitCode == 0 {
-			s.logger.WithField("creates", cfg.Creates).Debug("Command skipped because creates file exists")
+			s.logger.Debug("Command skipped, creates file exists", "path", cfg.Creates)
 			return &ApplyResult{
 				Changed: false,
 				Message: fmt.Sprintf("Command skipped because %s exists", cfg.Creates),
@@ -138,7 +138,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 		if err == nil && result.ExitCode == 0 {
 			// File exists, so we should run the command to remove it
 		} else {
-			s.logger.WithField("removes", cfg.Removes).Debug("Command skipped because removes file does not exist")
+			s.logger.Debug("Command skipped, removes file does not exist", "path", cfg.Removes)
 			return &ApplyResult{
 				Changed: false,
 				Message: fmt.Sprintf("Command skipped because %s does not exist", cfg.Removes),
@@ -173,7 +173,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 		osCheckCmd := "uname -s"
 		osResult, err := conn.ExecuteCommand(ctx, osCheckCmd)
 		if err != nil {
-			s.logger.WithError(err).Error("Failed to detect OS for user switching")
+			s.logger.Error("Failed to detect OS for user switching", "error", err)
 			return nil, fmt.Errorf("failed to detect OS for run_as: %w", err)
 		}
 		osName := strings.TrimSpace(osResult.Stdout)
@@ -188,10 +188,10 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 	}
 
 	// Execute the command
-	s.logger.WithField("command", cmd).Debug("Executing shell command")
+	s.logger.Debug("Executing command", "command", cmd)
 	result, err := conn.ExecuteCommand(ctx, cmd)
 	if err != nil {
-		s.logger.WithError(err).WithField("command", cmd).Error("Failed to execute command")
+		s.logger.Error("Command execution failed", "command", cmd, "error", err)
 		return nil, fmt.Errorf("failed to execute command: %w", err)
 	}
 
@@ -199,11 +199,11 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 	changed := true
 
 	if result.ExitCode != 0 {
-		s.logger.WithField("exitCode", result.ExitCode).WithField("stderr", result.Stderr).Error("Command failed with non-zero exit code")
+		s.logger.Error("Command failed", "exitCode", result.ExitCode, "stderr", result.Stderr)
 		return nil, fmt.Errorf("command failed with exit code %d: %s", result.ExitCode, result.Stderr)
 	}
 
-	s.logger.WithField("exitCode", result.ExitCode).WithField("duration", result.Duration).Info("Command executed successfully")
+	s.logger.Debug("Command executed successfully", "exitCode", result.ExitCode, "duration", result.Duration)
 	return &ApplyResult{
 		Changed: changed,
 		Message: message,

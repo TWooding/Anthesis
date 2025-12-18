@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -39,12 +38,12 @@ func main() {
 	case <-execDone:
 		// Normal completion
 		if err != nil {
-			log.WithError(err).Error("Application failed")
+			log.Error("Application failed", "error", err)
 			os.Exit(1)
 		}
 	case sig := <-interruptChan:
 		// Handle interrupt
-		log.Info(fmt.Sprintf("Received %s signal, initiating graceful shutdown...", sig.String()))
+		log.Info("Received signal, initiating graceful shutdown", "signal", sig.String())
 
 		// Cancel context to signal shutdown
 		cancel()
@@ -54,7 +53,7 @@ func main() {
 		case <-execDone:
 			log.Info("Graceful shutdown completed")
 		case <-time.After(5 * time.Second):
-			log.Info("Graceful shutdown timed out, forcing exit")
+			log.Info("Graceful shutdown timed out")
 		}
 
 		// Exit with special code for interrupt

@@ -50,7 +50,7 @@ func isValidPackageManager(pm string) bool {
 
 // NewPackageModule creates a new package module
 func NewPackageModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *PackageModule {
-	logger.WithField("ssh_manager_available", sshManager != nil).Debug("Creating new package module")
+	logger.Debug("Creating package module", "sshAvailable", sshManager != nil)
 	return &PackageModule{
 		sshManager: sshManager,
 		logger:     logger,
@@ -202,7 +202,7 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 	// Determine if this is a remote operation
 	isRemote := hostExists && addressExists && hostID != "localhost"
 
-	p.logger.WithField("remote", isRemote).WithField("hostID", hostID).Debug("Package module Apply called")
+	p.logger.Debug("Applying package module", "remote", isRemote, "host", hostID)
 
 	changed := false
 	var results []string
@@ -226,11 +226,11 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 
 		if hostKeyExists {
 			// Use the full connection key if available
-			p.logger.WithField("hostKey", hostKey).Debug("Looking for connection with host key")
+			p.logger.Debug("Looking for connection", "hostKey", hostKey)
 			conn, err = p.sshManager.GetConnection(hostKey)
 		} else {
 			// Fall back to host ID
-			p.logger.WithField("hostID", hostID).Debug("Looking for connection with host ID")
+			p.logger.Debug("Looking for connection", "hostID", hostID)
 			conn, err = p.sshManager.GetConnection(hostID)
 		}
 
@@ -574,13 +574,10 @@ func (p *PackageModule) handleLocalPackage(ctx context.Context, packageManager, 
 
 // handleRemotePackage handles package operations on a remote host
 func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager, name, state, hostID string) (bool, error) {
-	p.logger.WithField("sshManagerAvailable", p.sshManager != nil).Debug("handleRemotePackage called")
-
-	// Get SSH connection - use first available connection if there's only one
+	// Get SSH connection
 	conn, err := p.sshManager.GetConnection(hostID)
 	if err != nil {
-		p.logger.WithError(err).Debug("Connection lookup error")
-		// Try just getting the first connection if there's only one
+		p.logger.Debug("Connection lookup failed", "hostID", hostID, "error", err)
 		return false, fmt.Errorf("failed to get SSH connection: %w", err)
 	}
 

@@ -7,13 +7,11 @@ import (
 
 // Logger interface defines the logging contract
 type Logger interface {
-	Debug(args ...interface{})
-	Info(args ...interface{})
-	Warn(args ...interface{})
-	Error(args ...interface{})
-	Fatal(args ...interface{})
-	WithField(key string, value interface{}) Logger
-	WithError(err error) Logger
+	Debug(msg string, keysAndValues ...interface{})
+	Info(msg string, keysAndValues ...interface{})
+	Warn(msg string, keysAndValues ...interface{})
+	Error(msg string, keysAndValues ...interface{})
+	Fatal(msg string, keysAndValues ...interface{})
 }
 
 // zapLogger implements Logger interface using zap
@@ -47,13 +45,14 @@ func NewWithLevel(level string) Logger {
 	config.Level = zap.NewAtomicLevelAt(zapLevel)
 	config.Encoding = "console"
 	config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
+	config.EncoderConfig.ConsoleSeparator = " "
 
 	// Simplify output format for better readability
 	config.EncoderConfig.TimeKey = ""       // Remove timestamp for cleaner output
 	config.EncoderConfig.CallerKey = ""     // Remove caller info
 	config.EncoderConfig.StacktraceKey = "" // Remove stacktrace
-	config.EncoderConfig.MessageKey = "message"
-	config.EncoderConfig.LevelKey = "level"
+	config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+	config.EncoderConfig.EncodeDuration = zapcore.StringDurationEncoder
 
 	logger, err := config.Build()
 	if err != nil {
@@ -69,13 +68,14 @@ func NewWithLevel(level string) Logger {
 func NewDevelopment() Logger {
 	config := zap.NewDevelopmentConfig()
 	config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
+	config.EncoderConfig.ConsoleSeparator = " "
 
 	// Simplify output format for better readability
 	config.EncoderConfig.TimeKey = ""       // Remove timestamp for cleaner output
 	config.EncoderConfig.CallerKey = ""     // Remove caller info
 	config.EncoderConfig.StacktraceKey = "" // Remove stacktrace
-	config.EncoderConfig.MessageKey = "message"
-	config.EncoderConfig.LevelKey = "level"
+	config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+	config.EncoderConfig.EncodeDuration = zapcore.StringDurationEncoder
 
 	logger, err := config.Build()
 	if err != nil {
@@ -87,34 +87,22 @@ func NewDevelopment() Logger {
 	}
 }
 
-func (l *zapLogger) Debug(args ...interface{}) {
-	l.zap.Debug(args...)
+func (l *zapLogger) Debug(msg string, keysAndValues ...interface{}) {
+	l.zap.Debugw(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Info(args ...interface{}) {
-	l.zap.Info(args...)
+func (l *zapLogger) Info(msg string, keysAndValues ...interface{}) {
+	l.zap.Infow(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Warn(args ...interface{}) {
-	l.zap.Warn(args...)
+func (l *zapLogger) Warn(msg string, keysAndValues ...interface{}) {
+	l.zap.Warnw(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Error(args ...interface{}) {
-	l.zap.Error(args...)
+func (l *zapLogger) Error(msg string, keysAndValues ...interface{}) {
+	l.zap.Errorw(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Fatal(args ...interface{}) {
-	l.zap.Fatal(args...)
-}
-
-func (l *zapLogger) WithField(key string, value interface{}) Logger {
-	return &zapLogger{
-		zap: l.zap.With(key, value),
-	}
-}
-
-func (l *zapLogger) WithError(err error) Logger {
-	return &zapLogger{
-		zap: l.zap.With("error", err),
-	}
+func (l *zapLogger) Fatal(msg string, keysAndValues ...interface{}) {
+	l.zap.Fatalw(msg, keysAndValues...)
 }

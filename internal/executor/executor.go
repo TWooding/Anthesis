@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ type Executor struct {
 	maxParallel int
 	invMgr      *inventory.MultiInventoryManager
 	sshManager  *ssh.ConnectionManager
+	variables   map[string]interface{} // Registered variables from previous steps
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -43,6 +45,7 @@ type ModuleResult struct {
 	Message    string
 	Duration   time.Duration
 	Error      error
+	Details    map[string]interface{} // Details from ApplyResult
 }
 
 // Plan represents an execution plan
@@ -81,9 +84,10 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 		maxParallel: maxParallel,
 		invMgr:      invMgr,
 		sshManager:  sshManager,
+		variables:   make(map[string]interface{}),
 	}
 
-	logger.WithField("maxParallel", maxParallel).WithField("sshTimeout", sshTimeout).WithField("sshKeepAlive", sshKeepAlive).Debug("Created executor")
+	logger.Debug("Created executor", "maxParallel", maxParallel, "sshTimeout", sshTimeout, "sshKeepAlive", sshKeepAlive)
 
 	return exec
 }
@@ -133,6 +137,7 @@ func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManag
 			allHosts = append(allHosts, &inventory.Host{
 				ID:      "localhost",
 				Address: "127.0.0.1",
+				Port:    22,
 				User:    "",
 			})
 		}
@@ -145,10 +150,127 @@ func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManag
 	return allHosts, nil
 }
 
+// evaluateCondition evaluates a simple condition expression against registered variables
+func (e *Executor) evaluateCondition(condition string) (bool, error) {
+	if condition == "" {
+		return true, nil
+	}
+
+	// Simple condition evaluator supporting: var.field == value, var.field != value, var.field contains value
+	parts := strings.Fields(condition)
+	if len(parts) < 3 {
+		return false, fmt.Errorf("invalid condition format: %s", condition)
+	}
+
+	varField := parts[0]
+	operator := parts[1]
+	value := strings.Join(parts[2:], " ")
+
+	// Remove quotes from value if present
+	value = strings.Trim(value, `"'`)
+
+	// Parse var.field
+	fieldParts := strings.Split(varField, ".")
+	if len(fieldParts) != 2 {
+		return false, fmt.Errorf("invalid variable reference: %s", varField)
+	}
+	varName := fieldParts[0]
+	field := fieldParts[1]
+
+	// Get the variable
+	varData, exists := e.variables[varName]
+	if !exists {
+		return false, fmt.Errorf("variable %s not found", varName)
+	}
+
+	// For now, assume varData is a map[string]interface{} like ApplyResult.Details
+	details, ok := varData.(map[string]interface{})
+	if !ok {
+		return false, fmt.Errorf("variable %s is not a valid result", varName)
+	}
+
+	actualValue, exists := details[field]
+	if !exists {
+		return false, fmt.Errorf("field %s not found in variable %s", field, varName)
+	}
+
+	// Convert actualValue to string for comparison
+	var actualStr string
+	switch v := actualValue.(type) {
+	case string:
+		actualStr = v
+	case int:
+		actualStr = strconv.Itoa(v)
+	case bool:
+		actualStr = strconv.FormatBool(v)
+	default:
+		actualStr = fmt.Sprintf("%v", v)
+	}
+
+	switch operator {
+	case "==":
+		return actualStr == value, nil
+	case "!=":
+		return actualStr != value, nil
+	case "contains":
+		return strings.Contains(actualStr, value), nil
+	default:
+		return false, fmt.Errorf("unsupported operator: %s", operator)
+	}
+}
+
+// substituteVariables substitutes {{var.field}} in config values
+func (e *Executor) substituteVariables(config map[string]interface{}) map[string]interface{} {
+	result := make(map[string]interface{})
+	for k, v := range config {
+		switch val := v.(type) {
+		case string:
+			result[k] = e.substituteInString(val)
+		case map[string]interface{}:
+			result[k] = e.substituteVariables(val)
+		default:
+			result[k] = v
+		}
+	}
+	return result
+}
+
+func (e *Executor) substituteInString(s string) string {
+	// Simple substitution for {{var.field}}
+	for {
+		start := strings.Index(s, "{{")
+		if start == -1 {
+			break
+		}
+		end := strings.Index(s[start:], "}}")
+		if end == -1 {
+			break
+		}
+		end += start + 2
+		varRef := s[start+2 : end-2]
+		parts := strings.Split(varRef, ".")
+		if len(parts) == 2 {
+			varName := parts[0]
+			field := parts[1]
+			if varData, exists := e.variables[varName]; exists {
+				if details, ok := varData.(map[string]interface{}); ok {
+					if value, exists := details[field]; exists {
+						replacement := fmt.Sprintf("%v", value)
+						s = strings.Replace(s, s[start:end], replacement, 1)
+						continue
+					}
+				}
+			}
+		}
+		// If not found, leave as is
+		break
+	}
+	return s
+}
+
 // Plan generates an execution plan for the playbook
 func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, error) {
-	e.logger.Info(fmt.Sprintf("Generating execution plan for playbook: %s", pb.Metadata.Name))
-	e.logger.Info("")
+	e.logger.Info("Generating execution plan", "playbook", pb.Metadata.Name)
 	plan := &Plan{
 		Modules: make([]PlannedModule, 0, len(pb.Steps)),
 	}
@@ -156,14 +278,14 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	for _, moduleConfig := range pb.Steps {
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
-			e.logger.Error(fmt.Sprintf("Module %s not found: %v", moduleConfig.Module, err))
+			e.logger.Error("Module not found", "module", moduleConfig.Module, "error", err)
 			return nil, fmt.Errorf("module %s not found: %w", moduleConfig.Module, err)
 		}
 
 		// Generate plan for this module
 		modulePlan, err := mod.Plan(ctx, moduleConfig.Config)
 		if err != nil {
-			e.logger.Error(fmt.Sprintf("Failed to plan module %s: %v", moduleConfig.Module, err))
+			e.logger.Error("Failed to plan module", "module", moduleConfig.Module, "error", err)
 			return nil, fmt.Errorf("failed to plan module %s: %w", moduleConfig.Module, err)
 		}
 
@@ -185,17 +307,16 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*ExecutionResult, error) {
 	startTime := time.Now()
 
-	e.logger.Info(fmt.Sprintf("Applying playbook: %s version: %s", pb.Metadata.Name, pb.Metadata.Version))
-	e.logger.Info("Starting playbook execution")
+	e.logger.Info("Starting playbook execution", "name", pb.Metadata.Name, "version", pb.Metadata.Version)
 
 	result := &ExecutionResult{
 		Results: make([]ModuleResult, 0, len(pb.Steps)),
 	}
 
-	// Execute modules with dependency resolution
+	// Execute modules
 	err := e.executeModules(ctx, pb, result)
 
-	// Calculate totals (always calculate, even if there was an error)
+	// Calculate totals
 	for _, moduleResult := range result.Results {
 		if moduleResult.Success {
 			if moduleResult.Changed {
@@ -215,17 +336,7 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	result.Success = result.Failed == 0
 	result.Duration = time.Since(startTime)
 
-	e.logger.Info("")
-	e.logger.Info("===========================================")
-	e.logger.Info("Execution summary")
-	e.logger.Info(fmt.Sprintf("Changed: %d", result.Changed))
-	e.logger.Info(fmt.Sprintf("Failed: %d", result.Failed))
-	e.logger.Info(fmt.Sprintf("Skipped: %d", result.Skipped))
-	e.logger.Info(fmt.Sprintf("Duration: %s", result.Duration))
-	e.logger.Info("===========================================")
-
-	e.logger.Info(fmt.Sprintf("Playbook execution completed - Success: %t, Changed: %d, Failed: %d, Duration: %s",
-		result.Success, result.Changed, result.Failed, result.Duration))
+	e.logger.Info("Playbook execution completed", "success", result.Success, "changed", result.Changed, "failed", result.Failed, "skipped", result.Skipped, "duration", result.Duration)
 
 	return result, nil
 }
@@ -235,18 +346,38 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 	// Resolve targets from the playbook
 	hosts, err := ResolveTargets(pb, e.invMgr)
 	if err != nil {
-		e.logger.Error(fmt.Sprintf("Failed to resolve targets for playbook %s: %v", pb.Metadata.Name, err))
+		e.logger.Error("Failed to resolve targets", "playbook", pb.Metadata.Name, "error", err)
 		return err
 	}
 
 	// Execute each step using the resolved targets
 	for _, step := range pb.Steps {
+		// Check condition
+		if step.When != "" {
+			conditionMet, err := e.evaluateCondition(step.When)
+			if err != nil {
+				e.logger.Error("Failed to evaluate condition", "condition", step.When, "error", err)
+				return fmt.Errorf("failed to evaluate condition '%s': %w", step.When, err)
+			}
+			if !conditionMet {
+				e.logger.Info("Skipping step", "name", step.Name, "condition", step.When)
+				result.Skipped++
+				continue
+			}
+		}
+
 		moduleResult := e.executeModule(ctx, step, hosts)
 		result.Results = append(result.Results, moduleResult)
 
 		if !moduleResult.Success {
-			e.logger.Error(fmt.Sprintf("Module %s failed: %v", step.Module, moduleResult.Error))
+			e.logger.Error("Module execution failed", "module", step.Module, "error", moduleResult.Error)
 			return fmt.Errorf("module %s failed: %w", step.Module, moduleResult.Error)
+		}
+
+		// Register result if specified
+		if step.Register != "" && moduleResult.Details != nil {
+			e.variables[step.Register] = moduleResult.Details
+			e.logger.Debug("Registered result variable", "name", step.Register)
 		}
 	}
 
@@ -258,12 +389,11 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step, hosts []*inventory.Host) ModuleResult {
 	startTime := time.Now()
 
-	e.logger.Info("")
-	e.logger.Info(fmt.Sprintf("Executing module: %s", moduleConfig.Module))
+	e.logger.Info("Executing module", "module", moduleConfig.Module)
 
 	mod, err := e.registry.Get(moduleConfig.Module)
 	if err != nil {
-		e.logger.Error(fmt.Sprintf("Module not found: %v", err))
+		e.logger.Error("Module not found", "error", err)
 		return ModuleResult{
 			ModuleName: moduleConfig.Module,
 			Success:    false,
@@ -272,9 +402,12 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}
 	}
 
+	// Substitute variables in config
+	substitutedConfig := e.substituteVariables(moduleConfig.Config)
+
 	// Validate module configuration
-	if err := mod.Validate(moduleConfig.Config); err != nil {
-		e.logger.Error(fmt.Sprintf("Configuration validation failed: %v", err))
+	if err := mod.Validate(substitutedConfig); err != nil {
+		e.logger.Error("Configuration validation failed", "error", err)
 		return ModuleResult{
 			ModuleName: moduleConfig.Module,
 			Success:    false,
@@ -283,13 +416,43 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}
 	}
 
+	// Special case for localhost debug modules - run without SSH
+	if len(hosts) == 1 && hosts[0].ID == "localhost" && moduleConfig.Module == "debug" {
+		configMapCopy := make(map[string]interface{})
+		for k, v := range substitutedConfig {
+			configMapCopy[k] = v
+		}
+		configMapCopy["_host"] = "localhost"
+
+		e.logger.Debug("Running module locally", "host", hosts[0].ID)
+		execResult, err := mod.Apply(ctx, configMapCopy)
+		if err != nil {
+			e.logger.Error("Module execution failed", "error", err)
+			return ModuleResult{
+				ModuleName: moduleConfig.Module,
+				Success:    false,
+				Error:      err,
+				Duration:   time.Since(startTime),
+			}
+		}
+
+		e.logger.Debug(fmt.Sprintf("Module %s successfully applied locally", moduleConfig.Module))
+
+		return ModuleResult{
+			ModuleName: moduleConfig.Module,
+			Success:    true,
+			Changed:    execResult.Changed,
+			Message:    execResult.Message,
+			Duration:   time.Since(startTime),
+			Details:    execResult.Details,
+		}
+	}
+
 	// Execute module for each host
 	var lastErr error
 	var execResult *module.ApplyResult
 	for _, host := range hosts {
 		// Connect to host via SSH
-		e.logger.Info(fmt.Sprintf("Connecting to host: %s (%s)", host.ID, host.Address))
-
 		config := ssh.ConnectionConfig{
 			Host:    host.Address,
 			Port:    host.Port,
@@ -311,39 +474,31 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			// If a specific key file is provided, use it
 			if host.KeyFile != "" {
 				config.PrivateKeyPath = host.KeyFile
-				e.logger.Info("Using specified SSH key file", "key_file", host.KeyFile)
-			} else {
-				// Try to find default SSH keys
-				if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-					config.PrivateKeyPath = defaultKey
-					e.logger.Info("Using default SSH key", "key_file", defaultKey)
-				} else {
-					e.logger.Info("No SSH key found, will try SSH agent authentication")
-				}
+				e.logger.Debug("Using SSH key", "keyFile", host.KeyFile)
+			} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+				config.PrivateKeyPath = defaultKey
+				e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
 			}
 		case "password":
 			// Password will be prompted at runtime if not provided
-			e.logger.Info("Using password authentication")
-			// Password field intentionally left empty to trigger prompt
+			e.logger.Debug("Using password authentication")
 		case "agent":
 			// Use SSH agent only
 			config.UseAgent = true
-			e.logger.Info("Using SSH agent authentication")
+			e.logger.Debug("Using SSH agent")
 		default:
 			// Default to SSH key authentication with agent
 			config.UseAgent = true
 			if defaultKey := findDefaultSSHKey(); defaultKey != "" {
 				config.PrivateKeyPath = defaultKey
-				e.logger.Info("Using default SSH key (default auth method)", "key_file", defaultKey)
-			} else {
-				e.logger.Info("Using SSH agent authentication (default auth method)")
+				e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
 			}
 		}
 
 		// Connect to the host
 		_, err := e.sshManager.Connect(ctx, config)
 		if err != nil {
-			e.logger.Error(fmt.Sprintf("Failed to connect to host %s: %v", host.ID, err))
+			e.logger.Error("Failed to connect to host", "host", host.ID, "error", err)
 			return ModuleResult{
 				ModuleName: moduleConfig.Module,
 				Success:    false,
@@ -352,10 +507,10 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			}
 		}
 
-		// Create a copy of the config map with host information
+		// Create a copy of the substituted config map with host information
 		configMapCopy := make(map[string]interface{})
-		// Copy the original config
-		for k, v := range moduleConfig.Config {
+		// Copy the substituted config
+		for k, v := range substitutedConfig {
 			configMapCopy[k] = v
 		}
 
@@ -365,14 +520,13 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", host.User, host.Address, host.Port)
 
 		// Apply the module with the updated config
-		e.logger.Info(fmt.Sprintf("Applying module %s on host %s", moduleConfig.Module, host.ID))
+		e.logger.Debug("Applying module", "module", moduleConfig.Module, "host", host.ID)
 		execResult, err = mod.Apply(ctx, configMapCopy)
 		if err != nil {
-			e.logger.Error(fmt.Sprintf("Module execution failed: %v", err))
+			e.logger.Error("Module execution failed", "error", err)
 			lastErr = err
 			break
 		}
-		e.logger.Info(fmt.Sprintf("Module %s successfully applied on host %s", moduleConfig.Module, host.ID))
 	}
 	if err != nil {
 		// Create a more detailed error message with context
@@ -418,6 +572,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		Changed:    execResult.Changed,
 		Message:    execResult.Message,
 		Duration:   time.Since(startTime),
+		Details:    execResult.Details,
 	}
 }
 

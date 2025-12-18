@@ -85,7 +85,7 @@ func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive tim
 // Connect establishes an SSH connection to a host
 func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfig) (*Connection, error) {
 	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
-	cm.logger.Info("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
+	cm.logger.Debug("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
 
 	cm.mutex.Lock()
 	defer cm.mutex.Unlock()
@@ -96,7 +96,7 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfi
 		if conn.client != nil {
 			conn.lastUsed = time.Now()
 			conn.mutex.RUnlock()
-			cm.logger.Info("Reusing existing SSH connection", "key", key)
+			cm.logger.Debug("Reusing existing SSH connection", "key", key)
 			return conn, nil
 		}
 		conn.mutex.RUnlock()
@@ -109,7 +109,7 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfi
 	}
 
 	cm.connections[key] = conn
-	cm.logger.Info("SSH connection stored", "key", key, "total_connections", len(cm.connections))
+	cm.logger.Debug("SSH connection stored", "key", key, "total_connections", len(cm.connections))
 	return conn, nil
 }
 
@@ -279,7 +279,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 		logger:   cm.logger,
 	}
 
-	cm.logger.Info("SSH connection established", "host", config.Host, "user", config.User)
+	cm.logger.Debug("SSH connection established", "host", config.Host, "user", config.User)
 	return conn, nil
 }
 

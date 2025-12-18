@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -34,24 +33,19 @@ func init() {
 }
 
 func runApply(ctx context.Context, playbookPath string) error {
-	log.Info(fmt.Sprintf("Loading playbook: %s", playbookPath))
+	log.Info("Loading playbook", "path", playbookPath)
 
 	// Load playbook
 	pb, err := playbook.LoadFromFile(playbookPath)
 	if err != nil {
-		log.Error(fmt.Sprintf("Failed to load playbook. %v", err))
+		log.Error("Failed to load playbook", "error", err)
 		return err
 	}
 
-	log.Info("Playbook loaded successfully")
-	log.Info("----------------------------")
-	log.Info(fmt.Sprintf("Name:    %s", pb.Metadata.Name))
-	log.Info(fmt.Sprintf("Version: %s", pb.Metadata.Version))
-	log.Info(fmt.Sprintf("Modules: %d", len(pb.Steps)))
+	log.Info("Playbook loaded successfully", "name", pb.Metadata.Name, "version", pb.Metadata.Version, "steps", len(pb.Steps))
 	if pb.Metadata.Description != "" {
-		log.Info(fmt.Sprintf("Desc:    %s", pb.Metadata.Description))
+		log.Info("Description", "text", pb.Metadata.Description)
 	}
-	log.Info("----------------------------")
 
 	// Create executor with inventory manager
 	maxParallel := viper.GetInt("max_parallel")
@@ -76,7 +70,7 @@ func runApply(ctx context.Context, playbookPath string) error {
 		// Generate and display plan
 		plan, err := exec.Plan(ctx, pb)
 		if err != nil {
-			log.Error(fmt.Sprintf("Failed to generate plan: %v", err))
+			log.Error("Failed to generate plan", "error", err)
 			return err
 		}
 		// Log each line of the plan
@@ -92,12 +86,10 @@ func runApply(ctx context.Context, playbookPath string) error {
 	// Execute playbook
 	result, err := exec.Apply(ctx, pb)
 	if err != nil {
-		log.Error(fmt.Sprintf("Playbook execution failed: %v - Changed: %d, Failed: %d", err, result.Changed, result.Failed))
+		log.Error("Playbook execution failed", "error", err, "changed", result.Changed, "failed", result.Failed)
 		return err
-	} else {
-		log.Info(fmt.Sprintf("Playbook applied successfully - Changed: %d, Failed: %d", result.Changed, result.Failed))
-		log.Info(fmt.Sprintf("Duration: %s", result.Duration))
 	}
+	log.Info("Playbook applied successfully", "changed", result.Changed, "failed", result.Failed, "duration", result.Duration)
 
 	return nil
 
