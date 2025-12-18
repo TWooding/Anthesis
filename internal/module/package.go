@@ -21,18 +21,31 @@ type PackageModule struct {
 
 // PackageConfig represents configuration for package operations
 type PackageConfig struct {
-	Name         string `yaml:"name" json:"name"`
-	State        string `yaml:"state" json:"state"` // present, absent, latest
-	Version      string `yaml:"version,omitempty" json:"version,omitempty"`
-	UpdateCache  bool   `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
-	AllowRestart bool   `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
+	Name           string `yaml:"name" json:"name"`
+	State          string `yaml:"state" json:"state"` // present, absent, latest
+	Version        string `yaml:"version,omitempty" json:"version,omitempty"`
+	UpdateCache    bool   `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
+	AllowRestart   bool   `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
+	PackageManager string `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
 }
 
 // PackagesConfig for handling multiple packages
 type PackagesConfig struct {
-	Packages     []PackageConfig `yaml:"packages" json:"packages"`
-	UpdateCache  bool            `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
-	AllowRestart bool            `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
+	Packages       []PackageConfig `yaml:"packages" json:"packages"`
+	UpdateCache    bool            `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
+	AllowRestart   bool            `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
+	PackageManager string          `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
+}
+
+var validPackageManagers = []string{"auto", "apt", "yum", "dnf", "pacman", "brew", "chocolatey", "winget"}
+
+func isValidPackageManager(pm string) bool {
+	for _, v := range validPackageManagers {
+		if pm == v {
+			return true
+		}
+	}
+	return false
 }
 
 // NewPackageModule creates a new package module
@@ -75,6 +88,16 @@ func (p *PackageModule) Validate(config interface{}) error {
 				return fmt.Errorf("package %d: %w", i, err)
 			}
 		}
+
+		if packageManager, exists := configMap["package_manager"]; exists {
+			pm, ok := packageManager.(string)
+			if !ok {
+				return fmt.Errorf("package_manager must be a string")
+			}
+			if !isValidPackageManager(pm) {
+				return fmt.Errorf("invalid package_manager: %s", pm)
+			}
+		}
 	} else {
 		// Single package configuration
 		return p.validateSinglePackage(configMap)
@@ -104,6 +127,16 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 	}
 	if !valid {
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
+	}
+
+	if packageManager, exists := pkgMap["package_manager"]; exists {
+		pm, ok := packageManager.(string)
+		if !ok {
+			return fmt.Errorf("package_manager must be a string")
+		}
+		if !isValidPackageManager(pm) {
+			return fmt.Errorf("invalid package_manager: %s", pm)
+		}
 	}
 
 	return nil
@@ -175,6 +208,12 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 	var results []string
 	var packageManager string
 
+	// Check for specified package manager
+	specifiedPM, hasPM := configMap["package_manager"].(string)
+	if !hasPM || specifiedPM == "" {
+		specifiedPM = "auto"
+	}
+
 	// Set up package manager
 	if isRemote {
 		if p.sshManager == nil {
@@ -197,35 +236,45 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 
 		if err != nil {
 			return nil, fmt.Errorf("failed to get SSH connection: %w", err)
-		} // Detect package manager on remote host
-		detectResult, err := conn.ExecuteCommand(ctx, "which apt-get || which yum || which dnf || which pacman || which brew || which choco || which winget")
-		if err != nil {
-			return nil, fmt.Errorf("failed to detect package manager: %w", err)
 		}
 
-		if strings.Contains(detectResult.Stdout, "apt-get") {
-			packageManager = "apt"
-		} else if strings.Contains(detectResult.Stdout, "yum") {
-			packageManager = "yum"
-		} else if strings.Contains(detectResult.Stdout, "dnf") {
-			packageManager = "dnf"
-		} else if strings.Contains(detectResult.Stdout, "pacman") {
-			packageManager = "pacman"
-		} else if strings.Contains(detectResult.Stdout, "brew") {
-			packageManager = "brew"
-		} else if strings.Contains(detectResult.Stdout, "choco") {
-			packageManager = "chocolatey"
-		} else if strings.Contains(detectResult.Stdout, "winget") {
-			packageManager = "winget"
+		if specifiedPM == "auto" {
+			// Detect package manager on remote host
+			detectResult, err := conn.ExecuteCommand(ctx, "which apt-get || which yum || which dnf || which pacman || which brew || which choco || which winget")
+			if err != nil {
+				return nil, fmt.Errorf("failed to detect package manager: %w", err)
+			}
+
+			if strings.Contains(detectResult.Stdout, "apt-get") {
+				packageManager = "apt"
+			} else if strings.Contains(detectResult.Stdout, "yum") {
+				packageManager = "yum"
+			} else if strings.Contains(detectResult.Stdout, "dnf") {
+				packageManager = "dnf"
+			} else if strings.Contains(detectResult.Stdout, "pacman") {
+				packageManager = "pacman"
+			} else if strings.Contains(detectResult.Stdout, "brew") {
+				packageManager = "brew"
+			} else if strings.Contains(detectResult.Stdout, "choco") {
+				packageManager = "chocolatey"
+			} else if strings.Contains(detectResult.Stdout, "winget") {
+				packageManager = "winget"
+			} else {
+				return nil, fmt.Errorf("no supported package manager found on host %s", hostID)
+			}
 		} else {
-			return nil, fmt.Errorf("no supported package manager found on host %s", hostID)
+			packageManager = specifiedPM
 		}
 	} else {
-		// Detect local package manager
-		var err error
-		packageManager, err = p.detectPackageManager()
-		if err != nil {
-			return nil, fmt.Errorf("failed to detect package manager: %w", err)
+		if specifiedPM == "auto" {
+			// Detect local package manager
+			var err error
+			packageManager, err = p.detectPackageManager()
+			if err != nil {
+				return nil, fmt.Errorf("failed to detect package manager: %w", err)
+			}
+		} else {
+			packageManager = specifiedPM
 		}
 	}
 
