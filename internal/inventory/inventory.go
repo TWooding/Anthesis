@@ -8,16 +8,18 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/twooding/anthesis/internal/logger"
 	"gopkg.in/yaml.v3"
 )
 
 // NewInventory creates a new inventory instance
-func NewInventory() *Inventory {
+func NewInventory(logger logger.Logger) *Inventory {
 	return &Inventory{
 		metadata:  nil,
 		hosts:     make(map[string]*Host),
 		groups:    make(map[string]*Group),
 		providers: make([]Provider, 0),
+		logger:    logger,
 	}
 }
 
@@ -111,6 +113,7 @@ type Inventory struct {
 	hosts     map[string]*Host
 	groups    map[string]*Group
 	providers []Provider
+	logger    logger.Logger
 	mutex     sync.RWMutex
 }
 
@@ -230,17 +233,20 @@ func (i *Inventory) AddHost(host *Host) {
 	defer i.mutex.Unlock()
 
 	i.hosts[host.ID] = host
+	i.logger.Debug("Added host to inventory", "host_id", host.ID, "address", host.Address)
 
 	// Add host to groups
 	for _, groupName := range host.Groups {
 		if group, exists := i.groups[groupName]; exists {
 			group.Hosts = append(group.Hosts, host.ID)
+			i.logger.Debug("Added host to existing group", "host_id", host.ID, "group", groupName)
 		} else {
 			i.groups[groupName] = &Group{
 				Name:  groupName,
 				Hosts: []string{host.ID},
 				Vars:  make(map[string]interface{}),
 			}
+			i.logger.Debug("Created new group for host", "host_id", host.ID, "group", groupName)
 		}
 	}
 }
@@ -301,6 +307,8 @@ func (i *Inventory) ApplySelectors() error {
 	i.mutex.Lock()
 	defer i.mutex.Unlock()
 
+	i.logger.Debug("Applying selectors to populate groups")
+
 	for groupName, group := range i.groups {
 		// Check if group has a selector
 		if group.Vars == nil {
@@ -311,6 +319,8 @@ func (i *Inventory) ApplySelectors() error {
 		if !ok || len(selectorStrs) == 0 {
 			continue
 		}
+
+		i.logger.Debug("Processing selectors for group", "group", groupName, "selectors", selectorStrs)
 
 		// Parse all selectors
 		var selectors []*Selector
@@ -333,16 +343,21 @@ func (i *Inventory) ApplySelectors() error {
 		group.Hosts = []string{}
 
 		// Match hosts against any of the selectors
+		matchedHosts := 0
 		for hostID, host := range i.hosts {
 			for _, selector := range selectors {
 				if host.MatchesSelector(selector) {
 					group.Hosts = append(group.Hosts, hostID)
+					matchedHosts++
 					break // Add host once if it matches any selector
 				}
 			}
 		}
+
+		i.logger.Debug("Applied selectors for group", "group", groupName, "matched_hosts", matchedHosts)
 	}
 
+	i.logger.Info("Selectors applied successfully")
 	return nil
 }
 
@@ -361,19 +376,27 @@ func (i *Inventory) Discover(ctx context.Context) error {
 	copy(providers, i.providers)
 	i.mutex.RUnlock()
 
+	i.logger.Info("Starting inventory discovery", "providers", len(providers))
+
+	totalHosts := 0
 	for _, provider := range providers {
+		i.logger.Debug("Running discovery", "provider", provider.Name())
 		// For now, use empty config - in real implementation,
 		// this would come from inventory configuration
 		hosts, err := provider.Discover(ctx, make(map[string]interface{}))
 		if err != nil {
+			i.logger.Error("Provider discovery failed", "provider", provider.Name(), "error", err)
 			return fmt.Errorf("provider %s discovery failed: %w", provider.Name(), err)
 		}
 
 		for _, host := range hosts {
 			i.AddHost(host)
+			totalHosts++
 		}
+		i.logger.Debug("Provider discovery completed", "provider", provider.Name(), "hosts_found", len(hosts))
 	}
 
+	i.logger.Info("Inventory discovery completed", "total_hosts", totalHosts)
 	return nil
 }
 
@@ -401,19 +424,23 @@ func (p *StaticProvider) Watch(ctx context.Context, config map[string]interface{
 type MultiInventoryManager struct {
 	inventories map[string]*Inventory
 	configs     map[string]*InventoryConfig
+	logger      logger.Logger
 	mutex       sync.RWMutex
 }
 
 // NewMultiInventoryManager creates a new multi-inventory manager
-func NewMultiInventoryManager() *MultiInventoryManager {
+func NewMultiInventoryManager(logger logger.Logger) *MultiInventoryManager {
 	return &MultiInventoryManager{
 		inventories: make(map[string]*Inventory),
 		configs:     make(map[string]*InventoryConfig),
+		logger:      logger,
 	}
 }
 
 // LoadInventoriesFromFile loads multiple inventories from a single YAML file
 func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
+	m.logger.Info("Loading inventories from file", "file", filename)
+
 	file, err := os.Open(filename)
 	if err != nil {
 		return fmt.Errorf("failed to open inventory file %s: %w", filename, err)
@@ -422,6 +449,7 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 
 	decoder := yaml.NewDecoder(file)
 
+	inventoryCount := 0
 	for {
 		var config InventoryConfig
 		if err := decoder.Decode(&config); err != nil {
@@ -438,8 +466,10 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 		if err := m.AddInventoryConfig(&config); err != nil {
 			return fmt.Errorf("failed to add inventory config %s: %w", config.Metadata.Name, err)
 		}
+		inventoryCount++
 	}
 
+	m.logger.Debug("Inventories loaded successfully", "file", filename, "count", inventoryCount)
 	return nil
 }
 
@@ -453,17 +483,21 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 		return fmt.Errorf("inventory metadata name is required")
 	}
 
+	m.logger.Debug("Adding inventory configuration", "name", name, "description", config.Metadata.Description)
+
 	// Store the configuration
 	m.configs[name] = config
 
 	// Create the inventory instance
-	inventory := NewInventory()
+	inventory := NewInventory(m.logger)
 	inventory.metadata = &config.Metadata
 
 	// Add static hosts
 	for _, host := range config.StaticHosts {
 		inventory.AddHost(&host)
 	}
+
+	m.logger.Debug("Added static hosts", "inventory", name, "count", len(config.StaticHosts))
 
 	// Initialize groups from configuration
 	for groupName, groupConfig := range config.Groups {
@@ -490,12 +524,15 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 		inventory.groups[groupName] = group
 	}
 
+	m.logger.Debug("Initialized groups", "inventory", name, "count", len(config.Groups))
+
 	// Apply selectors to populate groups with matching hosts
 	if err := inventory.ApplySelectors(); err != nil {
 		return fmt.Errorf("failed to apply selectors for inventory %s: %w", name, err)
 	}
 
 	m.inventories[name] = inventory
+	m.logger.Debug("Inventory configuration added successfully", "name", name)
 	return nil
 }
 
@@ -561,6 +598,8 @@ func (m *MultiInventoryManager) GetInventoriesByLabel(labelSelector map[string]s
 
 // DiscoverAll runs discovery on all inventories
 func (m *MultiInventoryManager) DiscoverAll(ctx context.Context) error {
+	m.logger.Info("Starting discovery for all inventories")
+
 	m.mutex.RLock()
 	inventories := make(map[string]*Inventory)
 	for name, inv := range m.inventories {
@@ -570,14 +609,20 @@ func (m *MultiInventoryManager) DiscoverAll(ctx context.Context) error {
 
 	var errs []error
 	for name, inventory := range inventories {
+		m.logger.Debug("Running discovery", "inventory", name)
 		if err := inventory.Discover(ctx); err != nil {
+			m.logger.Error("Discovery failed", "inventory", name, "error", err)
 			errs = append(errs, fmt.Errorf("discovery failed for inventory %s: %w", name, err))
+		} else {
+			m.logger.Debug("Discovery completed", "inventory", name)
 		}
 	}
 
 	if len(errs) > 0 {
+		m.logger.Error("Discovery completed with errors", "error_count", len(errs))
 		return fmt.Errorf("discovery errors: %v", errs)
 	}
 
+	m.logger.Info("Discovery completed successfully for all inventories")
 	return nil
 }

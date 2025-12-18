@@ -2,6 +2,8 @@ package inventory
 
 import (
 	"testing"
+
+	"github.com/twooding/anthesis/internal/logger"
 )
 
 func TestParseSelector(t *testing.T) {
@@ -176,7 +178,8 @@ func TestHostMatchesSelector(t *testing.T) {
 }
 
 func TestApplySelectors(t *testing.T) {
-	inv := NewInventory()
+	log := logger.New()
+	inv := NewInventory(log)
 
 	// Add hosts
 	inv.AddHost(&Host{

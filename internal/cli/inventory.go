@@ -190,7 +190,7 @@ func runInventoriesGroups(cmd *cobra.Command, inventoryName string) error {
 
 	for groupName, groupConfig := range config.Groups {
 		fmt.Printf("\nGroup: %s\n", groupName)
-		fmt.Printf("  Selector: %s\n", groupConfig.Selector)
+		fmt.Printf("  Selector: %v\n", groupConfig.Selector)
 
 		if groupConfig.Scaling != nil {
 			fmt.Printf("  Scaling: min=%d, max=%d, auto=%t\n",

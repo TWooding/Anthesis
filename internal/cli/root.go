@@ -15,7 +15,7 @@ var (
 	verbose           bool
 	inventoriesFile   string
 	log               logger.Logger
-	multiInventoryMgr = inventory.NewMultiInventoryManager()
+	multiInventoryMgr *inventory.MultiInventoryManager
 )
 
 // rootCmd represents the base command when called without any subcommands
@@ -39,6 +39,9 @@ with better performance, developer experience, and cloud-native architecture.`,
 
 		// Initialize logger
 		log = logger.NewWithLevel(logLevel)
+
+		// Initialize inventory manager
+		multiInventoryMgr = inventory.NewMultiInventoryManager(log)
 
 		// Load inventories if file is specified
 		if inventoriesFile != "" {
