@@ -303,11 +303,13 @@ Organize hosts into groups:
 ```yaml
 groups:
   webservers:
-    selector: "role=web"
+    selector:
+      - "role=web"
     vars:
       nginx_port: 80
   databases:
-    selector: "role=db"
+    selector:
+      - "role=db"
     vars:
       db_port: 5432
 ```

@@ -74,7 +74,8 @@ static_hosts:
 
 groups:
   webservers:
-    selector: "role=web"
+    selector:
+      - "role=web"
     vars:
       nginx_port: 80
 ```
