@@ -9,12 +9,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // FileModule handles file operations (create, copy, remove, permissions)
 type FileModule struct {
 	sshManager *ssh.ConnectionManager
+	logger     logger.Logger
 }
 
 // FileConfig represents configuration for file operations
@@ -33,9 +35,10 @@ type FileConfig struct {
 }
 
 // NewFileModule creates a new file module
-func NewFileModule(sshManager *ssh.ConnectionManager) *FileModule {
+func NewFileModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *FileModule {
 	return &FileModule{
 		sshManager: sshManager,
+		logger:     logger,
 	}
 }
 

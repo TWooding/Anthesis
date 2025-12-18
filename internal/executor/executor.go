@@ -58,22 +58,30 @@ type PlannedModule struct {
 
 // New creates a new Executor
 func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executor {
-	sshManager := ssh.NewConnectionManager(logger)
+	return NewWithConfig(logger, invMgr, 10, 30*time.Second, 300*time.Second) // Default values
+}
+
+func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager, maxParallel int, sshTimeout, sshKeepAlive time.Duration) *Executor {
+	sshManager := ssh.NewConnectionManagerWithConfig(logger, sshTimeout, sshKeepAlive)
 	registry := module.NewRegistry()
 
 	// INFO: Register Modules
 	registry.Register("debug", &module.DebugModule{})
-	registry.Register("file", module.NewFileModule(sshManager))
-	registry.Register("package", module.NewPackageModule(sshManager))
-	registry.Register("service", module.NewServiceModule(sshManager))
+	registry.Register("file", module.NewFileModule(sshManager, logger))
+	registry.Register("package", module.NewPackageModule(sshManager, logger))
+	registry.Register("service", module.NewServiceModule(sshManager, logger))
 
-	return &Executor{
+	exec := &Executor{
 		logger:      logger,
 		registry:    registry,
-		maxParallel: 10, // Default parallelism
+		maxParallel: maxParallel,
 		invMgr:      invMgr,
 		sshManager:  sshManager,
 	}
+
+	logger.WithField("maxParallel", maxParallel).WithField("sshTimeout", sshTimeout).WithField("sshKeepAlive", sshKeepAlive).Debug("Created executor")
+
+	return exec
 }
 
 // ResolveTargets resolves a target string to a list of hosts using the inventory manager.

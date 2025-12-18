@@ -63,11 +63,16 @@ type CommandResult struct {
 
 // NewConnectionManager creates a new SSH connection manager
 func NewConnectionManager(logger logger.Logger) *ConnectionManager {
+	return NewConnectionManagerWithConfig(logger, 30*time.Second, 300*time.Second) // Default values
+}
+
+// NewConnectionManagerWithConfig creates a new SSH connection manager with custom config
+func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) *ConnectionManager {
 	manager := &ConnectionManager{
 		connections: make(map[string]*Connection),
 		logger:      logger,
-		timeout:     30 * time.Second,
-		keepAlive:   300 * time.Second, // 5 minutes
+		timeout:     timeout,
+		keepAlive:   keepAlive,
 	}
 
 	// Initialize and start the signal handler

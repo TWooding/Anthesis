@@ -9,12 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // PackageModule handles package management across different operating systems
 type PackageModule struct {
 	sshManager *ssh.ConnectionManager
+	logger     logger.Logger
 }
 
 // PackageConfig represents configuration for package operations
@@ -34,10 +36,11 @@ type PackagesConfig struct {
 }
 
 // NewPackageModule creates a new package module
-func NewPackageModule(sshManager *ssh.ConnectionManager) *PackageModule {
-	fmt.Printf("DEBUG: Creating new package module with SSH manager: %v\n", sshManager != nil)
+func NewPackageModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *PackageModule {
+	logger.WithField("ssh_manager_available", sshManager != nil).Debug("Creating new package module")
 	return &PackageModule{
 		sshManager: sshManager,
+		logger:     logger,
 	}
 }
 
@@ -166,7 +169,7 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 	// Determine if this is a remote operation
 	isRemote := hostExists && addressExists && hostID != "localhost"
 
-	fmt.Printf("DEBUG: Package module Apply called. Remote: %v, HostID: %s\n", isRemote, hostID)
+	p.logger.WithField("remote", isRemote).WithField("hostID", hostID).Debug("Package module Apply called")
 
 	changed := false
 	var results []string
@@ -184,11 +187,11 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 
 		if hostKeyExists {
 			// Use the full connection key if available
-			fmt.Printf("DEBUG: Looking for connection with host key: %s\n", hostKey)
+			p.logger.WithField("hostKey", hostKey).Debug("Looking for connection with host key")
 			conn, err = p.sshManager.GetConnection(hostKey)
 		} else {
 			// Fall back to host ID
-			fmt.Printf("DEBUG: Looking for connection with host ID: %s\n", hostID)
+			p.logger.WithField("hostID", hostID).Debug("Looking for connection with host ID")
 			conn, err = p.sshManager.GetConnection(hostID)
 		}
 
@@ -522,12 +525,12 @@ func (p *PackageModule) handleLocalPackage(ctx context.Context, packageManager, 
 
 // handleRemotePackage handles package operations on a remote host
 func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager, name, state, hostID string) (bool, error) {
-	fmt.Printf("DEBUG: handleRemotePackage called with SSH manager: %v\n", p.sshManager != nil)
+	p.logger.WithField("sshManagerAvailable", p.sshManager != nil).Debug("handleRemotePackage called")
 
 	// Get SSH connection - use first available connection if there's only one
 	conn, err := p.sshManager.GetConnection(hostID)
 	if err != nil {
-		fmt.Printf("DEBUG: Connection lookup error: %v\n", err)
+		p.logger.WithError(err).Debug("Connection lookup error")
 		// Try just getting the first connection if there's only one
 		return false, fmt.Errorf("failed to get SSH connection: %w", err)
 	}

@@ -26,12 +26,19 @@ var rootCmd = &cobra.Command{
 designed to improve upon traditional configuration management approaches
 with better performance, developer experience, and cloud-native architecture.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		// Initialize logger based on verbosity
-		if verbose {
-			log = logger.NewDevelopment()
-		} else {
-			log = logger.New()
+		// Get log level from config, default to info
+		logLevel := viper.GetString("log_level")
+		if logLevel == "" {
+			logLevel = "info"
 		}
+
+		// Override with verbose flag if set
+		if verbose {
+			logLevel = "debug"
+		}
+
+		// Initialize logger
+		log = logger.NewWithLevel(logLevel)
 
 		// Load inventories if file is specified
 		if inventoriesFile != "" {

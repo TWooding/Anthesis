@@ -23,8 +23,28 @@ type zapLogger struct {
 
 // New creates a new logger instance
 func New() Logger {
+	return NewWithLevel("info")
+}
+
+// NewWithLevel creates a new logger instance with specified level
+func NewWithLevel(level string) Logger {
 	config := zap.NewProductionConfig()
-	config.Level = zap.NewAtomicLevelAt(zapcore.InfoLevel)
+
+	var zapLevel zapcore.Level
+	switch level {
+	case "debug":
+		zapLevel = zapcore.DebugLevel
+	case "info":
+		zapLevel = zapcore.InfoLevel
+	case "warn":
+		zapLevel = zapcore.WarnLevel
+	case "error":
+		zapLevel = zapcore.ErrorLevel
+	default:
+		zapLevel = zapcore.InfoLevel
+	}
+
+	config.Level = zap.NewAtomicLevelAt(zapLevel)
 	config.Encoding = "console"
 	config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/playbook"
@@ -38,7 +40,7 @@ func runApply(ctx context.Context, playbookPath string) error {
 	pb, err := playbook.LoadFromFile(playbookPath)
 	if err != nil {
 		log.Error(fmt.Sprintf("Failed to load playbook. %v", err))
-		return nil
+		return err
 	}
 
 	log.Info("Playbook loaded successfully")
@@ -52,13 +54,30 @@ func runApply(ctx context.Context, playbookPath string) error {
 	log.Info("----------------------------")
 
 	// Create executor with inventory manager
-	exec := executor.New(log, multiInventoryMgr)
+	maxParallel := viper.GetInt("max_parallel")
+	if maxParallel <= 0 {
+		maxParallel = 10 // default
+	}
+
+	// Get SSH config
+	sshTimeout := viper.GetDuration("connection.ssh.timeout") * time.Second
+	if sshTimeout <= 0 {
+		sshTimeout = 30 * time.Second
+	}
+	sshKeepAlive := viper.GetBool("connection.ssh.keep_alive")
+	keepAliveDuration := 300 * time.Second // default 5 minutes
+	if !sshKeepAlive {
+		keepAliveDuration = 0
+	}
+
+	exec := executor.NewWithConfig(log, multiInventoryMgr, maxParallel, sshTimeout, keepAliveDuration)
 
 	if planOnly {
 		// Generate and display plan
 		plan, err := exec.Plan(ctx, pb)
 		if err != nil {
 			log.Error(fmt.Sprintf("Failed to generate plan: %v", err))
+			return err
 		}
 		// Log each line of the plan
 		for _, line := range strings.Split(plan.String(), "\n") {
@@ -73,7 +92,8 @@ func runApply(ctx context.Context, playbookPath string) error {
 	// Execute playbook
 	result, err := exec.Apply(ctx, pb)
 	if err != nil {
-		log.Error(fmt.Sprintf("Playbook finished with errors - Changed: %d, Failed: %d", result.Changed, result.Failed))
+		log.Error(fmt.Sprintf("Playbook execution failed: %v - Changed: %d, Failed: %d", err, result.Changed, result.Failed))
+		return err
 	} else {
 		log.Info(fmt.Sprintf("Playbook applied successfully - Changed: %d, Failed: %d", result.Changed, result.Failed))
 		log.Info(fmt.Sprintf("Duration: %s", result.Duration))
