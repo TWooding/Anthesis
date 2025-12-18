@@ -16,6 +16,7 @@ var (
 	inventoriesFile   string
 	log               logger.Logger
 	multiInventoryMgr *inventory.MultiInventoryManager
+	versionFlag       bool
 )
 
 // rootCmd represents the base command when called without any subcommands
@@ -25,6 +26,13 @@ var rootCmd = &cobra.Command{
 	Long: `Anthesis is a modern infrastructure automation tool built with Go,
 designed to improve upon traditional configuration management approaches
 with better performance, developer experience, and cloud-native architecture.`,
+	Run: func(cmd *cobra.Command, args []string) {
+		if versionFlag {
+			fmt.Println("Anthesis v1.0.0 -- next-generation infrastructure automation")
+			return
+		}
+		cmd.Usage()
+	},
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Get log level from config, default to info
 		logLevel := viper.GetString("log_level")
@@ -67,6 +75,9 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.anthesis.yaml)")
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
 	rootCmd.PersistentFlags().StringVar(&inventoriesFile, "inventories", "", "inventories file containing multiple inventory configurations")
+
+	// Version flag
+	rootCmd.Flags().BoolVarP(&versionFlag, "version", "V", false, "Print version information")
 
 	// Bind flags to viper
 	viper.BindPFlag("verbose", rootCmd.PersistentFlags().Lookup("verbose"))
