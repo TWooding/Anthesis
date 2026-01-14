@@ -488,6 +488,30 @@ func (s *Server) createPlaybook(c *gin.Context) {
 		return
 	}
 
+	// Check if playbook with same name already exists (idempotency)
+	var existingID int64
+	var existingContent string
+	err = s.db.QueryRow("SELECT id, content FROM playbooks WHERE name = ?", req.Name).Scan(&existingID, &existingContent)
+	if err == nil {
+		// Playbook exists - update if content differs, otherwise return existing
+		if existingContent != req.Content {
+			_, err := s.db.Exec("UPDATE playbooks SET description = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+				req.Description, req.Content, existingID)
+			if err != nil {
+				s.logger.Error("Failed to update playbook", "error", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update playbook"})
+				return
+			}
+			s.logger.Info("Playbook updated (idempotent operation)", "name", req.Name, "id", existingID)
+			c.JSON(http.StatusOK, gin.H{"id": existingID, "message": "Playbook updated"})
+		} else {
+			s.logger.Info("Playbook already exists with same content (idempotent operation)", "name", req.Name, "id", existingID)
+			c.JSON(http.StatusOK, gin.H{"id": existingID, "message": "Playbook already exists"})
+		}
+		return
+	}
+
+	// Playbook doesn't exist, create new one
 	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content) VALUES (?, ?, ?)",
 		req.Name, req.Description, req.Content)
 	if err != nil {
@@ -497,6 +521,7 @@ func (s *Server) createPlaybook(c *gin.Context) {
 	}
 
 	id, _ := result.LastInsertId()
+	s.logger.Info("Playbook created successfully", "name", req.Name, "id", id)
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }
 
@@ -699,7 +724,25 @@ func (s *Server) addHost(c *gin.Context) {
 		req.Port = 22
 	}
 
-	_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, key_file, auth_method, groups, metadata)
+	// Check if host already exists
+	var existingID string
+	err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", req.ID).Scan(&existingID)
+	if err == nil {
+		// Host exists, update it (UPSERT pattern for idempotency)
+		_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.ID)
+		if err != nil {
+			s.logger.Error("Failed to update host", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
+			return
+		}
+		s.logger.Info("Host updated (idempotent operation)", "id", req.ID)
+		c.JSON(http.StatusOK, gin.H{"message": "Host updated successfully", "id": req.ID})
+		return
+	}
+
+	// Host doesn't exist, create new one
+	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, key_file, auth_method, groups, metadata)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		req.ID, req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata)
 	if err != nil {
@@ -708,7 +751,8 @@ func (s *Server) addHost(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{"message": "Host added successfully"})
+	s.logger.Info("Host added successfully", "id", req.ID)
+	c.JSON(http.StatusCreated, gin.H{"message": "Host added successfully", "id": req.ID})
 }
 
 // updateHost updates an existing host
@@ -843,6 +887,25 @@ func (s *Server) executePlaybook(c *gin.Context) {
 		return
 	}
 
+	// Check for running executions (prevent concurrent executions for idempotency)
+	var runningCount int
+	err = s.db.QueryRow("SELECT COUNT(*) FROM executions WHERE playbook_id = ? AND status = 'running'", id).Scan(&runningCount)
+	if err != nil {
+		s.logger.Error("Failed to check running executions", "error", err)
+	}
+	if runningCount > 0 {
+		// Return existing running execution info
+		var existingExecID int64
+		s.db.QueryRow("SELECT id FROM executions WHERE playbook_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1", id).Scan(&existingExecID)
+		s.logger.Info("Playbook already running (idempotent operation)", "playbook_id", id, "execution_id", existingExecID)
+		c.JSON(http.StatusOK, gin.H{
+			"message":      "Playbook is already running",
+			"playbook_id":  id,
+			"execution_id": existingExecID,
+		})
+		return
+	}
+
 	// Insert execution record
 	result, err := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at) VALUES (?, ?, ?)",
 		id, "running", time.Now())
@@ -961,6 +1024,33 @@ func (s *Server) createScheduledJob(c *gin.Context) {
 		return
 	}
 
+	// Check if job with same name already exists (idempotency)
+	var existingJobID int
+	var existingCronExpr string
+	var existingPlaybookID int
+	err := s.db.QueryRow("SELECT id, cron_expr, playbook_id FROM scheduled_jobs WHERE name = ?", req.Name).Scan(&existingJobID, &existingCronExpr, &existingPlaybookID)
+	if err == nil {
+		// Job exists - update if configuration differs
+		if existingCronExpr != req.CronExpr || existingPlaybookID != req.PlaybookID {
+			err := s.scheduler.UpdateScheduledJob(existingJobID, req.Name, req.Description, req.PlaybookID, req.CronExpr, true)
+			if err != nil {
+				s.logger.Error("Failed to update scheduled job", "error", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update scheduled job"})
+				return
+			}
+			job, _ := s.scheduler.GetScheduledJob(existingJobID)
+			s.logger.Info("Scheduled job updated (idempotent operation)", "name", req.Name, "id", existingJobID)
+			c.JSON(http.StatusOK, job)
+		} else {
+			// Same configuration, return existing job
+			job, _ := s.scheduler.GetScheduledJob(existingJobID)
+			s.logger.Info("Scheduled job already exists (idempotent operation)", "name", req.Name, "id", existingJobID)
+			c.JSON(http.StatusOK, job)
+		}
+		return
+	}
+
+	// Job doesn't exist, create new one
 	job, err := s.scheduler.CreateScheduledJob(req.Name, req.Description, req.PlaybookID, req.CronExpr)
 	if err != nil {
 		s.logger.Error("Failed to create scheduled job", "error", err)
@@ -968,6 +1058,7 @@ func (s *Server) createScheduledJob(c *gin.Context) {
 		return
 	}
 
+	s.logger.Info("Scheduled job created successfully", "name", req.Name, "id", job.ID)
 	c.JSON(http.StatusCreated, job)
 }
 
