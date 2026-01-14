@@ -9,6 +9,10 @@ Welcome to the Anthesis documentation. This is the centralized location for all 
 - **[Multi-Inventory Guide](multi-inventory.md)**: Advanced inventory management features
 - **[SSH Connectivity](ssh-connectivity.md)**: SSH connection and authentication guide
 
+## Web API
+
+- **[Web API Documentation](api.md)**: Complete RESTful API reference for the web interface
+
 ## Developer Documentation
 
 - **[Infrastructure](infrastructure.md)**: Internal architecture, implementation details, and roadmap

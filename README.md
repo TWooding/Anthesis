@@ -257,6 +257,7 @@ For comprehensive documentation, see the [docs/](docs/) directory.
 
 - **[Documentation Index](docs/index.md)**: Centralized documentation hub
 - **[Usage Guide](docs/usage.md)**: Comprehensive guide for using and running Anthesis
+- **[Web API Documentation](docs/api.md)**: Complete RESTful API reference
 - **[Modules Documentation](docs/modules.md)**: Detailed module reference
 - **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management
 - **[SSH Connectivity](docs/ssh-connectivity.md)**: SSH connection and authentication guide

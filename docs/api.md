@@ -1,0 +1,1014 @@
+# Anthesis Web API Documentation
+
+This document provides comprehensive documentation for the Anthesis Web API. The API follows RESTful principles and uses JSON for request/response payloads.
+
+## Table of Contents
+
+- [Authentication](#authentication)
+- [API Base URL](#api-base-url)
+- [API Endpoints](#api-endpoints)
+  - [Health Check](#health-check)
+  - [Dashboard Statistics](#dashboard-statistics)
+  - [Playbooks](#playbooks)
+  - [Inventory](#inventory)
+  - [Executions](#executions)
+  - [Scheduled Jobs](#scheduled-jobs)
+- [Error Handling](#error-handling)
+- [Common Response Codes](#common-response-codes)
+
+---
+
+## Authentication
+
+Most API endpoints require authentication using session-based authentication. Users must first login through the web interface or the `/login` endpoint.
+
+### Login
+
+**Endpoint:** `POST /login`
+
+**Content-Type:** `application/x-www-form-urlencoded`
+
+**Request Body:**
+```
+username=anthesis&password=anthesis
+```
+
+**Response:** Redirects to dashboard on success, returns to login page with error on failure.
+
+**Default Credentials:**
+- Username: `anthesis`
+- Password: `anthesis`
+
+### Logout
+
+**Endpoint:** `POST /logout`
+
+**Response:** Redirects to login page.
+
+---
+
+## API Base URL
+
+All API endpoints are prefixed with `/api/v1`
+
+Example: `http://localhost:8080/api/v1/playbooks`
+
+---
+
+## API Endpoints
+
+### Health Check
+
+Check the health status of the Anthesis web service.
+
+**Endpoint:** `GET /api/v1/health`
+
+**Authentication:** None required
+
+**Response:**
+```json
+{
+  "status": "healthy",
+  "service": "anthesis-web"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Service is healthy
+
+---
+
+### Dashboard Statistics
+
+Retrieve system-wide statistics for the dashboard.
+
+**Endpoint:** `GET /api/v1/stats`
+
+**Authentication:** Required
+
+**Response:**
+```json
+{
+  "stats": {
+    "Playbooks": 5,
+    "Hosts": 12,
+    "Executions": 48,
+    "Jobs": 3,
+    "Health": "Good"
+  }
+}
+```
+
+**Fields:**
+- `Playbooks` (integer) - Total number of playbooks
+- `Hosts` (integer) - Total number of managed hosts (YAML + Database)
+- `Executions` (integer) - Total number of playbook executions
+- `Jobs` (integer) - Total number of scheduled jobs
+- `Health` (string) - System health status: "Good" or "Degraded"
+
+**Status Codes:**
+- `200 OK` - Statistics retrieved successfully
+- `401 Unauthorized` - Authentication required
+
+---
+
+## Playbooks
+
+Manage infrastructure automation playbooks.
+
+### List Playbooks
+
+Retrieve a list of all playbooks.
+
+**Endpoint:** `GET /api/v1/playbooks`
+
+**Authentication:** Required
+
+**Response:**
+```json
+[
+  {
+    "id": 1,
+    "name": "webserver-setup",
+    "description": "Setup web servers with NGINX"
+  },
+  {
+    "id": 2,
+    "name": "database-backup",
+    "description": "Automated database backup"
+  }
+]
+```
+
+**Status Codes:**
+- `200 OK` - Playbooks retrieved successfully
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Get Playbook
+
+Retrieve a specific playbook by ID.
+
+**Endpoint:** `GET /api/v1/playbooks/:id`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Playbook ID
+
+**Response:**
+```json
+{
+  "id": 1,
+  "name": "webserver-setup",
+  "description": "Setup web servers with NGINX",
+  "content": "apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: webserver-setup\n...",
+  "created_at": "2026-01-10 10:30:00",
+  "updated_at": "2026-01-12 15:45:00"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Playbook retrieved successfully
+- `401 Unauthorized` - Authentication required
+- `404 Not Found` - Playbook not found
+- `500 Internal Server Error` - Database error
+
+---
+
+### Create Playbook
+
+Create a new playbook.
+
+**Endpoint:** `POST /api/v1/playbooks`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**Request Body:**
+```json
+{
+  "name": "webserver-setup",
+  "description": "Setup web servers with NGINX",
+  "content": "apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: webserver-setup\n..."
+}
+```
+
+**Required Fields:**
+- `name` (string) - Playbook name
+- `content` (string) - Playbook YAML content
+
+**Optional Fields:**
+- `description` (string) - Playbook description
+
+**Response:**
+```json
+{
+  "id": 3
+}
+```
+
+**Status Codes:**
+- `201 Created` - Playbook created successfully
+- `400 Bad Request` - Invalid request body or YAML content
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Update Playbook
+
+Update an existing playbook.
+
+**Endpoint:** `PUT /api/v1/playbooks/:id`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**URL Parameters:**
+- `id` (integer) - Playbook ID
+
+**Request Body:**
+```json
+{
+  "name": "webserver-setup-v2",
+  "description": "Updated web server setup",
+  "content": "apiVersion: anthesis/v1\nkind: Playbook\n..."
+}
+```
+
+**Required Fields:**
+- `name` (string) - Playbook name
+- `content` (string) - Playbook YAML content
+
+**Optional Fields:**
+- `description` (string) - Playbook description
+
+**Response:**
+```json
+{
+  "message": "Playbook updated successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Playbook updated successfully
+- `400 Bad Request` - Invalid request body or YAML content
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Delete Playbook
+
+Delete a playbook.
+
+**Endpoint:** `DELETE /api/v1/playbooks/:id`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Playbook ID
+
+**Response:**
+```json
+{
+  "message": "Playbook deleted successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Playbook deleted successfully
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Execute Playbook
+
+Execute a playbook asynchronously.
+
+**Endpoint:** `POST /api/v1/playbooks/:id/execute`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Playbook ID
+
+**Response:**
+```json
+{
+  "message": "Playbook execution started",
+  "playbook_id": "1",
+  "execution_id": 42
+}
+```
+
+**Status Codes:**
+- `200 OK` - Playbook execution started
+- `400 Bad Request` - Invalid playbook content
+- `401 Unauthorized` - Authentication required
+- `404 Not Found` - Playbook not found
+- `500 Internal Server Error` - Failed to start execution
+
+**Note:** This endpoint starts asynchronous execution. Use the `/api/v1/executions` endpoint to monitor execution status.
+
+---
+
+## Inventory
+
+Manage host inventory for infrastructure automation.
+
+### Get Inventory
+
+Retrieve the current inventory of hosts.
+
+**Endpoint:** `GET /api/v1/inventory`
+
+**Authentication:** Required
+
+**Query Parameters:**
+- `selector` (string, optional) - Filter hosts by selector (e.g., `role=web`)
+
+**Response:**
+```json
+{
+  "hosts": [
+    {
+      "id": "web-01",
+      "address": "192.168.1.10",
+      "port": 22,
+      "user": "admin",
+      "key_file": "~/.ssh/id_rsa",
+      "auth_method": "key",
+      "groups": "webservers,production",
+      "metadata": "{\"role\":\"web\",\"tier\":\"frontend\"}",
+      "status": "unknown",
+      "source": "yaml"
+    },
+    {
+      "id": "db-01",
+      "address": "192.168.1.20",
+      "port": 22,
+      "user": "dbadmin",
+      "key_file": "~/.ssh/db_rsa",
+      "auth_method": "key",
+      "groups": "databases,production",
+      "metadata": "{\"role\":\"database\",\"tier\":\"backend\"}",
+      "status": "active",
+      "source": "db"
+    }
+  ]
+}
+```
+
+**Fields:**
+- `id` (string) - Unique host identifier
+- `address` (string) - Host IP address or hostname
+- `port` (integer) - SSH port number
+- `user` (string) - SSH user for authentication
+- `key_file` (string) - Path to SSH private key
+- `auth_method` (string) - Authentication method: "key" or "password"
+- `groups` (string) - Comma-separated list of groups
+- `metadata` (string) - JSON-encoded metadata
+- `status` (string) - Host status: "unknown", "active", etc.
+- `source` (string) - Data source: "yaml" or "db"
+
+**Status Codes:**
+- `200 OK` - Inventory retrieved successfully
+- `400 Bad Request` - Invalid selector syntax
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Add Host
+
+Add a new host to the inventory.
+
+**Endpoint:** `POST /api/v1/inventory`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**Request Body:**
+```json
+{
+  "id": "web-03",
+  "address": "192.168.1.30",
+  "port": 22,
+  "user": "admin",
+  "key_file": "~/.ssh/id_rsa",
+  "auth_method": "key",
+  "groups": "webservers,staging",
+  "metadata": "{\"role\":\"web\",\"tier\":\"frontend\"}"
+}
+```
+
+**Required Fields:**
+- `id` (string) - Unique host identifier
+- `address` (string) - Host IP address or hostname
+
+**Optional Fields:**
+- `port` (integer) - SSH port (default: 22)
+- `user` (string) - SSH user
+- `password` (string) - SSH password (for password auth)
+- `key_file` (string) - Path to SSH private key
+- `auth_method` (string) - Authentication method
+- `groups` (string) - Comma-separated groups
+- `metadata` (string) - JSON-encoded metadata
+
+**Response:**
+```json
+{
+  "message": "Host added successfully"
+}
+```
+
+**Status Codes:**
+- `201 Created` - Host added successfully
+- `400 Bad Request` - Invalid request body
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error (e.g., duplicate ID)
+
+---
+
+### Update Host
+
+Update an existing host.
+
+**Endpoint:** `PUT /api/v1/inventory/:id`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**URL Parameters:**
+- `id` (string) - Host ID
+
+**Request Body:**
+```json
+{
+  "address": "192.168.1.31",
+  "port": 22,
+  "user": "admin",
+  "key_file": "~/.ssh/id_rsa",
+  "auth_method": "key",
+  "groups": "webservers,production",
+  "metadata": "{\"role\":\"web\",\"tier\":\"frontend\"}",
+  "status": "active"
+}
+```
+
+**Required Fields:**
+- `address` (string) - Host IP address or hostname
+
+**Optional Fields:**
+- `port` (integer) - SSH port (default: 22)
+- `user` (string) - SSH user
+- `password` (string) - SSH password
+- `key_file` (string) - Path to SSH private key
+- `auth_method` (string) - Authentication method
+- `groups` (string) - Comma-separated groups
+- `metadata` (string) - JSON-encoded metadata
+- `status` (string) - Host status
+
+**Response:**
+```json
+{
+  "message": "Host updated successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Host updated successfully
+- `400 Bad Request` - Invalid request body
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Delete Host
+
+Delete a host from the inventory.
+
+**Endpoint:** `DELETE /api/v1/inventory/:id`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (string) - Host ID
+
+**Response:**
+```json
+{
+  "message": "Host deleted successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Host deleted successfully
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+**Note:** Only hosts stored in the database can be deleted. YAML-defined hosts must be removed from the inventory file.
+
+---
+
+## Executions
+
+View and manage playbook execution history.
+
+### Get Executions
+
+Retrieve playbook execution history.
+
+**Endpoint:** `GET /api/v1/executions`
+
+**Authentication:** Required
+
+**Response:**
+```json
+{
+  "executions": [
+    {
+      "id": 42,
+      "playbook_id": 1,
+      "playbook_name": "webserver-setup",
+      "status": "completed",
+      "started_at": "2026-01-14 10:00:00",
+      "finished_at": "2026-01-14 10:05:23",
+      "results": "{\"success\":true,\"steps\":[...]}"
+    },
+    {
+      "id": 41,
+      "playbook_id": 2,
+      "playbook_name": "database-backup",
+      "status": "failed",
+      "started_at": "2026-01-14 09:00:00",
+      "finished_at": "2026-01-14 09:02:15",
+      "results": "{\"success\":false,\"error\":\"Connection timeout\"}"
+    }
+  ]
+}
+```
+
+**Fields:**
+- `id` (integer) - Execution ID
+- `playbook_id` (integer) - Associated playbook ID
+- `playbook_name` (string) - Playbook name
+- `status` (string) - Execution status: "running", "completed", "failed"
+- `started_at` (string) - Execution start timestamp
+- `finished_at` (string) - Execution finish timestamp
+- `results` (string) - JSON-encoded execution results
+
+**Status Codes:**
+- `200 OK` - Executions retrieved successfully
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Clear Executions
+
+Delete all execution history records.
+
+**Endpoint:** `DELETE /api/v1/executions`
+
+**Authentication:** Required
+
+**Response:**
+```json
+{
+  "message": "Execution history cleared successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Execution history cleared successfully
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+**Warning:** This action is irreversible and will delete all execution history.
+
+---
+
+## Scheduled Jobs
+
+Manage automated playbook execution with cron-based scheduling.
+
+### List Scheduled Jobs
+
+Retrieve all scheduled jobs.
+
+**Endpoint:** `GET /api/v1/scheduled-jobs`
+
+**Authentication:** Required
+
+**Response:**
+```json
+{
+  "jobs": [
+    {
+      "id": 1,
+      "name": "Daily Backup",
+      "description": "Automated daily database backup",
+      "playbook_id": 2,
+      "cron_expr": "0 0 * * *",
+      "enabled": true,
+      "next_run": "2026-01-15T00:00:00Z",
+      "last_run": "2026-01-14T00:00:00Z",
+      "last_status": "completed",
+      "created_at": "2026-01-10T10:00:00Z",
+      "updated_at": "2026-01-14T00:05:00Z"
+    }
+  ]
+}
+```
+
+**Fields:**
+- `id` (integer) - Job ID
+- `name` (string) - Job name
+- `description` (string) - Job description
+- `playbook_id` (integer) - Associated playbook ID
+- `cron_expr` (string) - Cron expression (with seconds)
+- `enabled` (boolean) - Whether the job is enabled
+- `next_run` (string) - Next scheduled execution time (ISO 8601)
+- `last_run` (string, nullable) - Last execution time (ISO 8601)
+- `last_status` (string, nullable) - Last execution status: "completed" or "failed"
+- `created_at` (string) - Job creation timestamp (ISO 8601)
+- `updated_at` (string) - Job last update timestamp (ISO 8601)
+
+**Status Codes:**
+- `200 OK` - Jobs retrieved successfully
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+---
+
+### Get Scheduled Job
+
+Retrieve a specific scheduled job by ID.
+
+**Endpoint:** `GET /api/v1/scheduled-jobs/:id`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Job ID
+
+**Response:**
+```json
+{
+  "id": 1,
+  "name": "Daily Backup",
+  "description": "Automated daily database backup",
+  "playbook_id": 2,
+  "cron_expr": "0 0 * * *",
+  "enabled": true,
+  "next_run": "2026-01-15T00:00:00Z",
+  "last_run": "2026-01-14T00:00:00Z",
+  "last_status": "completed",
+  "created_at": "2026-01-10T10:00:00Z",
+  "updated_at": "2026-01-14T00:05:00Z"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Job retrieved successfully
+- `400 Bad Request` - Invalid job ID
+- `401 Unauthorized` - Authentication required
+- `404 Not Found` - Job not found
+- `500 Internal Server Error` - Database error
+
+---
+
+### Create Scheduled Job
+
+Create a new scheduled job.
+
+**Endpoint:** `POST /api/v1/scheduled-jobs`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**Request Body:**
+```json
+{
+  "name": "Weekly Report",
+  "description": "Generate weekly system report",
+  "playbook_id": 5,
+  "cron_expr": "0 9 * * 1"
+}
+```
+
+**Required Fields:**
+- `name` (string) - Job name
+- `playbook_id` (integer) - Playbook ID to execute
+- `cron_expr` (string) - Cron expression (format: `second minute hour day month weekday`)
+
+**Optional Fields:**
+- `description` (string) - Job description
+
+**Cron Expression Examples:**
+- `0 0 * * *` - Daily at midnight
+- `0 */2 * * *` - Every 2 hours
+- `0 9 * * 1` - Every Monday at 9:00 AM
+- `0 0 1 * *` - First day of every month at midnight
+- `*/30 * * * *` - Every 30 seconds
+
+**Response:**
+```json
+{
+  "id": 3,
+  "name": "Weekly Report",
+  "description": "Generate weekly system report",
+  "playbook_id": 5,
+  "cron_expr": "0 9 * * 1",
+  "enabled": true,
+  "next_run": "2026-01-20T09:00:00Z",
+  "last_run": null,
+  "last_status": null,
+  "created_at": "2026-01-14T15:30:00Z",
+  "updated_at": "2026-01-14T15:30:00Z"
+}
+```
+
+**Status Codes:**
+- `201 Created` - Job created successfully
+- `400 Bad Request` - Invalid request body or cron expression
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database or scheduling error
+
+---
+
+### Update Scheduled Job
+
+Update an existing scheduled job.
+
+**Endpoint:** `PUT /api/v1/scheduled-jobs/:id`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**URL Parameters:**
+- `id` (integer) - Job ID
+
+**Request Body:**
+```json
+{
+  "name": "Weekly Report Updated",
+  "description": "Updated weekly system report",
+  "playbook_id": 5,
+  "cron_expr": "0 10 * * 1",
+  "enabled": false
+}
+```
+
+**Optional Fields:**
+- `name` (string) - Job name
+- `description` (string) - Job description
+- `playbook_id` (integer) - Playbook ID
+- `cron_expr` (string) - Cron expression
+- `enabled` (boolean) - Enable/disable the job
+
+**Note:** All fields are optional. Omitted fields will retain their current values.
+
+**Response:**
+```json
+{
+  "id": 3,
+  "name": "Weekly Report Updated",
+  "description": "Updated weekly system report",
+  "playbook_id": 5,
+  "cron_expr": "0 10 * * 1",
+  "enabled": false,
+  "next_run": "2026-01-20T10:00:00Z",
+  "last_run": null,
+  "last_status": null,
+  "created_at": "2026-01-14T15:30:00Z",
+  "updated_at": "2026-01-14T16:00:00Z"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Job updated successfully
+- `400 Bad Request` - Invalid request body or cron expression
+- `401 Unauthorized` - Authentication required
+- `404 Not Found` - Job not found
+- `500 Internal Server Error` - Database or scheduling error
+
+**Use Case: Toggle Enable/Disable**
+
+To quickly enable or disable a job without changing other settings:
+```json
+{
+  "enabled": false
+}
+```
+
+---
+
+### Delete Scheduled Job
+
+Delete a scheduled job.
+
+**Endpoint:** `DELETE /api/v1/scheduled-jobs/:id`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Job ID
+
+**Response:**
+```json
+{
+  "message": "Scheduled job deleted successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Job deleted successfully
+- `400 Bad Request` - Invalid job ID
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database or scheduling error
+
+---
+
+## Error Handling
+
+All error responses follow a consistent JSON format:
+
+```json
+{
+  "error": "Error message describing what went wrong"
+}
+```
+
+### Common Error Responses
+
+**Authentication Required:**
+```json
+HTTP/1.1 401 Unauthorized
+
+{
+  "error": "Authentication required"
+}
+```
+
+**Invalid Request:**
+```json
+HTTP/1.1 400 Bad Request
+
+{
+  "error": "Invalid playbook YAML: parsing error at line 5"
+}
+```
+
+**Resource Not Found:**
+```json
+HTTP/1.1 404 Not Found
+
+{
+  "error": "Playbook not found"
+}
+```
+
+**Internal Server Error:**
+```json
+HTTP/1.1 500 Internal Server Error
+
+{
+  "error": "Failed to retrieve playbooks"
+}
+```
+
+---
+
+## Common Response Codes
+
+| Code | Description |
+|------|-------------|
+| `200 OK` | Request succeeded |
+| `201 Created` | Resource created successfully |
+| `400 Bad Request` | Invalid request parameters or body |
+| `401 Unauthorized` | Authentication required or failed |
+| `404 Not Found` | Resource not found |
+| `500 Internal Server Error` | Server-side error occurred |
+
+---
+
+## API Usage Examples
+
+### Using cURL
+
+**List playbooks:**
+```bash
+curl -b cookies.txt http://localhost:8080/api/v1/playbooks
+```
+
+**Create a playbook:**
+```bash
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "test-playbook",
+    "description": "Test playbook",
+    "content": "apiVersion: anthesis/v1\nkind: Playbook\n..."
+  }'
+```
+
+**Execute a playbook:**
+```bash
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks/1/execute
+```
+
+**Create a scheduled job:**
+```bash
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/scheduled-jobs \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Daily Backup",
+    "description": "Automated daily backup",
+    "playbook_id": 2,
+    "cron_expr": "0 0 * * *"
+  }'
+```
+
+### Using JavaScript (Fetch API)
+
+**List playbooks:**
+```javascript
+fetch('/api/v1/playbooks')
+  .then(response => response.json())
+  .then(playbooks => console.log(playbooks));
+```
+
+**Create a scheduled job:**
+```javascript
+fetch('/api/v1/scheduled-jobs', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    name: 'Daily Backup',
+    playbook_id: 2,
+    cron_expr: '0 0 * * *'
+  })
+})
+.then(response => response.json())
+.then(job => console.log('Created job:', job));
+```
+
+**Toggle job enabled status:**
+```javascript
+fetch(`/api/v1/scheduled-jobs/${jobId}`, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ enabled: false })
+})
+.then(response => response.json())
+.then(job => console.log('Updated job:', job));
+```
+
+---
+
+## Rate Limiting
+
+Currently, the API does not implement rate limiting. This may be added in future versions for production deployments.
+
+---
+
+## API Versioning
+
+The API is currently at version 1 (`/api/v1`). Future versions will be introduced with new URL paths (e.g., `/api/v2`) to maintain backward compatibility.
+
+---
+
+## Security Considerations
+
+1. **HTTPS**: Always use HTTPS in production to encrypt data in transit
+2. **Authentication**: All sensitive endpoints require session-based authentication
+3. **Input Validation**: All inputs are validated before processing
+4. **YAML Validation**: Playbook YAML is validated before storage or execution
+5. **Cron Validation**: Cron expressions are validated before creating scheduled jobs
+6. **Default Credentials**: Change default credentials (`anthesis:anthesis`) in production
+7. **Session Security**: Session cookies should be configured with appropriate security flags in production
+
+---
+
+## Support
+
+For API issues or questions:
+- GitHub Issues: https://github.com/anthesis/anthesis/issues
+- Documentation: [docs/index.md](index.md)
+
+---
+
+**Last Updated:** January 14, 2026
