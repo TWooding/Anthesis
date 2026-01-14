@@ -6,7 +6,7 @@ metadata:
   description: Simple test playbook using debug module
 
 targets:
-  - home
+  - test
 
 steps:
   - name: test-debug

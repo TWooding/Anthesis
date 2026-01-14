@@ -6,7 +6,7 @@ metadata:
   description: Cross-platform system setup with package management and service configuration
 
 targets:
-  - home
+  - test
 
 steps:
   - name: install-base-packages
@@ -44,52 +44,45 @@ steps:
           name: myapp
           version: 1.0.0
           debug: false
-        
+
         server:
           host: 0.0.0.0
           port: 8080
-        
+
         database:
           host: localhost
           port: 5432
           name: myapp_db
 
-  # Install web server (platform specific)
-  - name: install-webserver-linux
-    type: anthesis.io/package
-    targets: "{{ groups.linux }}"
+  - name: install-nginx
+    module: package
     config:
       packages:
         - name: nginx
           state: present
-        - name: nginx-extras
-          state: present
       update_cache: true
 
-  # Start and enable nginx service
   - name: start-nginx-service
-    type: service
-    depends_on: [install-webserver-linux]
+    module: service
+    depends_on: [install-nginx]
     config:
       name: nginx
       state: started
       enabled: true
 
-  # Create web content directory
   - name: create-web-directory
-    type: file
+    module: file
     config:
-      path: "/var/www/html/app"
+      path: /var/www/html/app
       state: directory
       mode: "755"
       recursive: true
 
-  # Deploy application files
   - name: deploy-index-html
-    type: file
+    module: file
     depends_on: [create-web-directory]
     config:
-      path: "~/index.html"
+      path: /var/www/html/index.html
       state: file
       mode: "644"
       content: |
@@ -117,11 +110,10 @@ steps:
         </body>
         </html>
 
-  # Set up log directory with proper permissions
   - name: create-log-directory
-    type: file
+    module: file
     config:
-      path: "/var/log/myapp"
+      path: /var/log/myapp
       state: directory
       mode: "755"
       recursive: true

@@ -82,7 +82,7 @@ The Package module manages software packages across different package managers a
 
 ```yaml
 - name: install-packages
-  type: anthesis.io/package
+  module: package
   targets: "all"
   config:
     packages:                           # List of packages
@@ -96,7 +96,7 @@ The Package module manages software packages across different package managers a
 
 ```yaml
 - name: install-single-package
-  type: anthesis.io/package
+  module: package
   config:
     name: "docker"                      # Required: Package name
     state: "present"                    # Required: present, absent, latest
@@ -114,7 +114,7 @@ The Package module manages software packages across different package managers a
 ```yaml
 # Install multiple packages
 - name: install-dev-tools
-  type: anthesis.io/package
+  module: package
   config:
     packages:
       - name: git
@@ -127,7 +127,7 @@ The Package module manages software packages across different package managers a
 
 # Remove unwanted packages
 - name: remove-unnecessary-packages
-  type: anthesis.io/package
+  module: package
   config:
     packages:
       - name: telnet
@@ -137,7 +137,7 @@ The Package module manages software packages across different package managers a
 
 # Install specific version
 - name: install-nodejs
-  type: anthesis.io/package
+  module: package
   config:
     name: nodejs
     state: present
@@ -158,7 +158,7 @@ The Service module manages system services across different init systems and ope
 
 ```yaml
 - name: manage-service
-  type: anthesis.io/service
+  module: service
   targets: "webservers"
   config:
     name: "nginx"                       # Required: Service name
@@ -178,7 +178,7 @@ The Service module manages system services across different init systems and ope
 ```yaml
 # Start and enable a service
 - name: start-web-server
-  type: anthesis.io/service
+  module: service
   config:
     name: nginx
     state: started
@@ -186,7 +186,7 @@ The Service module manages system services across different init systems and ope
 
 # Stop and disable a service
 - name: stop-unnecessary-service
-  type: anthesis.io/service
+  module: service
   config:
     name: telnet
     state: stopped
@@ -194,11 +194,70 @@ The Service module manages system services across different init systems and ope
 
 # Restart service to apply configuration
 - name: restart-after-config
-  type: anthesis.io/service
+  module: service
   depends_on: [update-config]
   config:
     name: apache2
     state: restarted
+```
+
+### Shell Module (`anthesis.io/shell`)
+
+The Shell module executes shell commands on remote hosts.
+
+#### Configuration
+
+```yaml
+- name: run-command
+  module: shell
+  targets: "webservers"
+  config:
+    command: "echo 'Hello World'"        # Required: Command to execute
+    chdir: "/tmp"                        # Optional: Working directory
+    creates: "/tmp/hello.txt"            # Optional: Skip if file exists
+    removes: "/tmp/old.txt"              # Optional: Skip if file doesn't exist
+    environment:                         # Optional: Environment variables
+      PATH: "/usr/local/bin:$PATH"
+    run_as: "www-data"                   # Optional: Run as different user (Unix only)
+```
+
+#### Examples
+
+```yaml
+# Run a simple command
+- name: echo-message
+  module: shell
+  config:
+    command: "echo 'Deployment completed'"
+
+# Run command in specific directory
+- name: run-in-directory
+  module: shell
+  config:
+    command: "ls -la"
+    chdir: "/var/www"
+
+# Set environment variables
+- name: run-with-env
+  module: shell
+  config:
+    command: "echo $MY_VAR"
+    environment:
+      MY_VAR: "Hello from environment"
+
+# Run as different user
+- name: run-as-user
+  module: shell
+  config:
+    command: "whoami"
+    run_as: "www-data"
+
+# Conditional execution based on file presence
+- name: create-file-if-missing
+  module: shell
+  config:
+    command: "touch /tmp/marker"
+    creates: "/tmp/marker"
 ```
 
 ## Cross-Platform Considerations
@@ -249,14 +308,14 @@ Package names may differ across distributions:
 ```yaml
 # Distribution-specific packages
 - name: install-web-server-debian
-  type: anthesis.io/package
+  module: package
   targets: "{{ groups.debian }}"
   config:
     name: apache2
     state: present
 
 - name: install-web-server-redhat
-  type: anthesis.io/package
+  module: package
   targets: "{{ groups.redhat }}"
   config:
     name: httpd
@@ -271,19 +330,11 @@ Target specific groups or platforms for platform-specific tasks:
 
 ```yaml
 - name: install-linux-packages
-  type: anthesis.io/package
+  module: package
   targets: "{{ groups.linux }}"
   config:
     packages:
       - name: htop
-        state: present
-
-- name: install-windows-packages
-  type: anthesis.io/package
-  targets: "{{ groups.windows }}"
-  config:
-    packages:
-      - name: sysinternals
         state: present
 ```
 

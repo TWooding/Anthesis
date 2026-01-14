@@ -90,7 +90,7 @@ static_hosts:
   - id: localhost
     address: 127.0.0.1
     port: 22
-    user: your-username
+    user: user
     auth_method: password  # or key
 ```
 
@@ -272,28 +272,6 @@ static_hosts:
     port: 22
     user: admin
     auth_method: password
-```
-
-### Dynamic Inventory
-
-Discover hosts from cloud providers:
-
-```yaml
-apiVersion: anthesis/v1
-kind: Inventory
-metadata:
-  name: aws-production
-
-environments:
-  production:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1, us-west-2]
-        filters:
-          tag:Environment: production
-          instance-state-name: running
-      - type: kubernetes
-        namespaces: [production]
 ```
 
 ### Groups

@@ -173,7 +173,7 @@ Always prefer SSH key authentication:
 
 ```bash
 # Generate SSH key pair
-ssh-keygen -t ed25519 -C "anthesis@yourcompany.com"
+ssh-keygen -t ed25519 -C "anthesis@example.com"
 
 # Copy public key to target server
 ssh-copy-id -i ~/.ssh/id_ed25519.pub user@server
@@ -233,20 +233,6 @@ ssh:
 ```
 
 ## Platform-Specific Considerations
-
-### Windows Targets
-
-For Windows targets, consider using WinRM instead of SSH:
-
-```yaml
-hosts:
-  windows-server:
-    address: "win.example.com"
-    protocol: "winrm"          # Use WinRM for Windows
-    port: 5985                 # WinRM HTTP port (5986 for HTTPS)
-    user: "Administrator"
-    password: "secure_password"
-```
 
 ### Linux/Unix Targets
 
@@ -327,31 +313,33 @@ This will show detailed SSH connection information and command execution logs.
 ### Basic SSH Playbook
 
 ```yaml
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: ssh-example
   version: "1.0.0"
 
-modules:
+steps:
   - name: check-system-info
-    type: anthesis.io/debug
+    module: debug
     targets: "{{ groups.linux }}"
     config:
       message: "Connecting via SSH to check system information"
 
   - name: update-package-cache
-    type: anthesis.io/package
+    module: package
     targets: "{{ groups.linux }}"
     config:
       packages: []
       update_cache: true
 
   - name: create-deployment-directory
-    type: anthesis.io/file
+    module: file
     targets: "{{ groups.linux }}"
     config:
       path: "/opt/deployment"
+      state: directory
+```
       state: directory
       mode: "755"
 ```
@@ -365,28 +353,19 @@ metadata:
   name: multi-platform-ssh
   version: "1.0.0"
 
-modules:
+steps:
   # Linux targets via SSH
   - name: setup-linux-servers
-    type: anthesis.io/package
+    module: package
     targets: "{{ groups.linux }}"
     config:
       packages:
         - name: htop
           state: present
 
-  # Windows targets via WinRM
-  - name: setup-windows-servers
-    type: anthesis.io/package
-    targets: "{{ groups.windows }}"
-    config:
-      packages:
-        - name: sysinternals
-          state: present
-
   # macOS targets via SSH
   - name: setup-macos-servers
-    type: anthesis.io/package
+    module: package
     targets: "{{ groups.macos }}"
     config:
       packages:

@@ -3,10 +3,10 @@ kind: Playbook
 metadata:
   name: install-putty
   version: "1.0.0"
-  description: "Installs PuTTY on dietpi-home-server"
+  description: "Installs PuTTY on target hosts"
 
-targets: 
-  - dietpi-home-server
+targets:
+  - test
 
 steps:
   - name: install-putty
@@ -14,4 +14,4 @@ steps:
     config:
       packages:
         - name: putty
-          state: absent
+          state: present

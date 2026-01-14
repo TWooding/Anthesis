@@ -6,34 +6,68 @@ metadata:
   description: Setup web servers with NGINX and basic configuration
 
 targets:
-  - home
+  - test
 
 steps:
-  - name: debug-test
+  - name: debug-start
     module: debug
-    target: localhost
     config:
       message: Starting webserver setup playbook
 
-  - name: system-packages
-    module: system/packages
-    target: webservers
+  - name: install-packages
+    module: package
     config:
       packages:
         - name: nginx
-          version: latest
           state: present
         - name: curl
           state: present
         - name: htop
           state: present
+      update_cache: true
 
-  - name: nginx-config
-    module: web/nginx
-    depends_on: [system-packages]
-    target: webservers
+  - name: create-nginx-config
+    module: file
+    depends_on: [install-packages]
     config:
-      port: 80
-      ssl_enabled: true
-      document_root: /var/www/html
-      server_name: "{{ anthesis_hostname }}"
+      path: /etc/nginx/sites-available/default
+      state: file
+      mode: "644"
+      backup: true
+      content: |
+        server {
+            listen 80;
+            server_name localhost;
+            root /var/www/html;
+            index index.html index.htm;
+
+            location / {
+                try_files $uri $uri/ =404;
+            }
+        }
+
+  - name: start-nginx
+    module: service
+    depends_on: [create-nginx-config]
+    config:
+      name: nginx
+      state: started
+      enabled: true
+
+  - name: create-web-content
+    module: file
+    config:
+      path: /var/www/html/index.html
+      state: file
+      mode: "644"
+      content: |
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Anthesis Web Server</title>
+        </head>
+        <body>
+            <h1>Welcome to Anthesis Web Server</h1>
+            <p>This server was configured using Anthesis infrastructure automation.</p>
+        </body>
+        </html>

@@ -6,39 +6,28 @@
 apiVersion: anthesis/v1
 kind: Inventory
 metadata:
-  name: home
-  description: "Production home environment inventory"
+  name: test
+  description: "Test environment inventory"
   labels:
-    environment: production
+    environment: test
     team: platform
-      
+
 static_hosts:
-  - id: dietpi-home-server
-    address: 192.168.178.2
+  - id: server-01
+    address: 10.0.0.1
     port: 22
-    user: dietpi
-    auth_method: password  # Will prompt for password at runtime
+    user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
 ---
 apiVersion: anthesis/v1
 kind: Inventory
 metadata:
-  name: staging
-  description: "Staging environment inventory"
-  version: "1.0.0"
+  name: production
+  description: "Production environment inventory"
   labels:
-    environment: staging
+    environment: production
     team: platform
-
-environments:
-  staging:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1]
-        filters:
-          tag:Environment: staging
-          instance-state-name: running
-      - type: kubernetes
-        namespaces: [default, staging]
 
 groups:
   webservers:
@@ -46,19 +35,25 @@ groups:
     vars:
       nginx_port: 80
       ssl_enabled: false
-  
+
   databases:
     selector: "role=db"
     vars:
       mysql_port: 3306
       backup_enabled: false
-      
+
 static_hosts:
-  - id: staging-jump-server-1
-    address: 10.1.1.100
+  - id: web-01
+    address: 10.0.0.10
     port: 22
     user: admin
-    groups: [jumpservers]
-    metadata:
-      region: us-east-1
-      zone: us-east-1b
+    groups: [webservers]
+    vars:
+      role: web
+  - id: db-01
+    address: 10.0.0.20
+    port: 22
+    user: admin
+    groups: [databases]
+    vars:
+      role: db

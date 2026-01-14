@@ -3,75 +3,64 @@ kind: Playbook
 metadata:
   name: create-test-file
   version: "1.0.0"
-  description: Create a test file on remote Linux host with SSH key authentication
+  description: Create a test file on remote host
 
 targets:
-  - home
+  - test
 
 steps:
   - name: create-test-directory
     module: file
-    state: directory
-    path: /tmp/anthesis-test
-    mode: "755"
-    recursive: true
+    config:
+      path: /tmp/anthesis-test
+      state: directory
+      mode: "755"
+      recursive: true
 
   - name: create-test-file
     module: file
     depends_on: [create-test-directory]
-    state: file
-    path: /tmp/anthesis-test/test-file.txt
-    mode: "644"
-    backup: true
-    content: |
-      # Anthesis Test File
-      This file was created by Anthesis infrastructure automation.
-      
-      Host Information:
-      - Hostname: {{ anthesis_hostname }}
-      - IP Address: {{ anthesis_default_ipv4.address }}
-      - OS: {{ anthesis_distribution }} {{anthesis_distribution_version }}
-      - Architecture: {{ anthesis_architecture }}
-      
-      Test Details:
-      - Created on: {{ anthesis_date_time.iso8601 }}
-      - User: {{ anthesis_user_id }}
-      - Working Directory: {{ anthesis_env.PWD }}
-      
-      Anthesis Configuration:
-      - Playbook: create-test-file
-      - Version: 1.0.0
-      - Target: linux-test-server-1
-      - Authentication: SSH Key
+    config:
+      path: /tmp/anthesis-test/test-file.txt
+      state: file
+      mode: "644"
+      backup: true
+      content: |
+        # Anthesis Test File
+        This file was created by Anthesis infrastructure automation.
+
+        Test Details:
+        - Created by: Anthesis
+        - Playbook: create-test-file
+        - Version: 1.0.0
 
   - name: verify-file-creation
     module: debug
     depends_on: [create-test-file]
-    message: Test file created successfully at /tmp/anthesis-test/test-file.txt
+    config:
+      message: Test file created successfully at /tmp/anthesis-test/test-file.txt
 
   - name: set-file-ownership
     module: file
     depends_on: [create-test-file]
-    state: file
-    path: /tmp/anthesis-test/test-file.txt
-    owner: tw
-    group: tw
+    config:
+      path: /tmp/anthesis-test/test-file.txt
+      owner: admin
+      group: admin
 
   - name: create-backup-file
     module: file
     depends_on: [set-file-ownership]
-    state: file
     config:
       path: /tmp/anthesis-test/backup-test.txt
+      state: file
       mode: "600"
-      owner: tw
-      group: tw
+      owner: admin
+      group: admin
       content: |
-      # Backup Test File
-      This is a secondary test file to demonstrate multiple file operations.
-      Created by: Anthesis
-      Purpose: Testing file module capabilities
-        
+        # Backup Test File
+        This is a secondary test file to demonstrate multiple file operations.
+        Created by: Anthesis
+        Purpose: Testing file module capabilities
+
         Security Note: This file has restricted permissions (600)
-      owner: "tw"
-      group: "tw"

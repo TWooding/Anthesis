@@ -1,6 +1,6 @@
 # Multi-Inventory Support in Anthesis
 
-Anthesis now supports managing multiple inventories in a single file, which is a significant improvement over Ansible's approach of requiring separate inventory files.
+Anthesis supports managing multiple inventories in a single file, each with its own configuration, metadata, and environment-specific settings. This document explains how to use this feature effectively.
 
 ## Overview
 
@@ -13,7 +13,7 @@ The multi-inventory file uses YAML document separators to define multiple invent
 ```yaml
 # Multi-Inventory Configuration File
 ---
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: production-inventory
@@ -23,13 +23,13 @@ metadata:
     environment: production
     team: platform
 
-environments:
-  production:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1, eu-west-1]
-        filters:
-          tag:Environment: production
+static_hosts:
+  - id: web-01
+    address: 192.168.1.10
+    port: 22
+    user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
 
 groups:
   webservers:
@@ -40,7 +40,7 @@ groups:
       auto: true
 
 ---
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: staging-inventory

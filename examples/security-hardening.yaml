@@ -115,11 +115,9 @@ steps:
   - name: disable-unnecessary-services
     module: service
     config:
-      name: "{{ item }}"
+      name: telnet
       state: stopped
       enabled: false
-    # Note: In real implementation, this would loop over a list
-    # For now, we'll handle one service as an example
 
   - name: create-firewall-directory
     module: file
