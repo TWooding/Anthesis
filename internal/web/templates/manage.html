@@ -511,6 +511,29 @@
             }
         }
 
+        function executePlaybook(id) {
+            if (confirm('Execute this playbook?')) {
+                fetch(`/api/v1/playbooks/${id}/execute`, { 
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error: ' + result.error);
+                    } else {
+                        alert(`Playbook execution started!\nExecution ID: ${result.execution_id}`);
+                        // Optionally redirect to executions page
+                        // window.location.href = '/manage/executions';
+                    }
+                })
+                .catch(error => {
+                    console.error('Error executing playbook:', error);
+                    alert('Error executing playbook');
+                });
+            }
+        }
+
         function deleteHost(id) {
             // Check if it's a YAML host
             const selector = document.getElementById('selector-filter').value.trim();
