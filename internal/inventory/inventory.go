@@ -357,7 +357,7 @@ func (i *Inventory) ApplySelectors() error {
 		i.logger.Debug("Applied selectors for group", "group", groupName, "matched_hosts", matchedHosts)
 	}
 
-	i.logger.Info("Selectors applied successfully")
+	i.logger.Debug("Selectors applied successfully")
 	return nil
 }
 
