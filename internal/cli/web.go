@@ -1,0 +1,48 @@
+package cli
+
+import (
+	"context"
+
+	"github.com/spf13/cobra"
+	"github.com/twooding/anthesis/internal/web"
+)
+
+var webCmd = &cobra.Command{
+	Use:   "web",
+	Short: "Start the web UI server",
+	Long:  `Start the web server for management and monitoring of Anthesis.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runWeb(cmd.Context())
+	},
+}
+
+var webPort string
+
+func init() {
+	rootCmd.AddCommand(webCmd)
+
+	webCmd.Flags().StringVarP(&webPort, "port", "p", "8080", "port to run the web server on")
+}
+
+func runWeb(ctx context.Context) error {
+	log.Info("Starting Anthesis Web UI", "port", webPort)
+
+	server := web.NewServer(log, webPort)
+
+	// Start server in a goroutine
+	go func() {
+		if err := server.Start(); err != nil {
+			log.Error("Failed to start web server", "error", err)
+		}
+	}()
+
+	// Wait for context cancellation
+	<-ctx.Done()
+	log.Info("Shutting down web server")
+
+	if err := server.Stop(); err != nil {
+		log.Error("Error stopping web server", "error", err)
+	}
+
+	return nil
+}
