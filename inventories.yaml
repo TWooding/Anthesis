@@ -1,0 +1,59 @@
+# Multi-Inventory Configuration File
+# This file contains multiple inventory configurations in a single file
+# Use YAML document separators (---) to define multiple inventories
+
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: test
+  description: "Test environment inventory"
+  labels:
+    environment: test
+    team: platform
+
+static_hosts:
+  - id: server-01
+    address: 10.0.0.1
+    port: 22
+    user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: production
+  description: "Production environment inventory"
+  labels:
+    environment: production
+    team: platform
+
+groups:
+  webservers:
+    selector: "role=web"
+    vars:
+      nginx_port: 80
+      ssl_enabled: false
+
+  databases:
+    selector: "role=db"
+    vars:
+      mysql_port: 3306
+      backup_enabled: false
+
+static_hosts:
+  - id: web-01
+    address: 10.0.0.10
+    port: 22
+    user: admin
+    groups: [webservers]
+    vars:
+      role: web
+  - id: db-01
+    address: 10.0.0.20
+    port: 22
+    user: admin
+    groups: [databases]
+    vars:
+      role: db

@@ -336,6 +336,7 @@
                     <p><strong>Next Run:</strong> ${new Date(job.next_run).toLocaleString()}</p>
                     ${job.last_run ? `<p><strong>Last Run:</strong> ${new Date(job.last_run).toLocaleString()} <span class="job-status ${lastStatusClass}">${job.last_status || 'N/A'}</span></p>` : ''}
                     <p><span class="job-status ${statusClass}">${statusText}</span></p>
+                    <button class="btn ${job.enabled ? 'btn-secondary' : 'btn'}" onclick="toggleJob(${job.id}, ${!job.enabled})">${job.enabled ? 'Disable' : 'Enable'}</button>
                     <button class="btn btn-secondary" onclick="editJob(${job.id})">Edit</button>
                     <button class="btn btn-danger" onclick="deleteJob(${job.id})">Delete</button>
                 `;
@@ -385,6 +386,41 @@
         // Close modal
         function closeModal() {
             document.getElementById('jobModal').style.display = 'none';
+        }
+
+        // Toggle job enabled/disabled
+        function toggleJob(jobId, enable) {
+            const job = jobs.find(j => j.id === jobId);
+            if (!job) return;
+
+            const jobData = {
+                name: job.name,
+                description: job.description,
+                playbook_id: job.playbook_id,
+                cron_expr: job.cron_expr,
+                enabled: enable
+            };
+
+            fetch(`/api/v1/scheduled-jobs/${jobId}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(jobData)
+            })
+            .then(response => {
+                if (response.ok) {
+                    loadJobs();
+                } else {
+                    return response.json().then(data => {
+                        throw new Error(data.error || 'Failed to toggle job');
+                    });
+                }
+            })
+            .catch(error => {
+                console.error('Error toggling job:', error);
+                alert('Error toggling job: ' + error.message);
+            });
         }
 
         // Delete job
