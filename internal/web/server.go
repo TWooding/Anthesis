@@ -386,6 +386,10 @@ func (s *Server) getStats() DashboardStats {
 		hostsCount = 0
 	}
 
+	// Add YAML hosts count
+	yamlHosts := s.inventoryManager.GetAllHosts()
+	hostsCount += len(yamlHosts)
+
 	// Count executions
 	err = s.db.QueryRow("SELECT COUNT(*) FROM executions").Scan(&executionsCount)
 	if err != nil {

@@ -24,7 +24,7 @@ type ScheduledJob struct {
 	Enabled     bool       `json:"enabled"`
 	NextRun     time.Time  `json:"next_run"`
 	LastRun     *time.Time `json:"last_run"`
-	LastStatus  string     `json:"last_status"`
+	LastStatus  *string    `json:"last_status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
@@ -255,12 +255,13 @@ func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int,
 func (s *Scheduler) GetScheduledJob(id int) (*ScheduledJob, error) {
 	var job ScheduledJob
 	var lastRun sql.NullTime
+	var lastStatus sql.NullString
 
 	err := s.db.QueryRow(`
 		SELECT id, name, description, playbook_id, cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
 		FROM scheduled_jobs WHERE id = ?`, id).Scan(
 		&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.CronExpr, &job.Enabled,
-		&job.NextRun, &lastRun, &job.LastStatus, &job.CreatedAt, &job.UpdatedAt)
+		&job.NextRun, &lastRun, &lastStatus, &job.CreatedAt, &job.UpdatedAt)
 
 	if err != nil {
 		return nil, err
@@ -268,6 +269,10 @@ func (s *Scheduler) GetScheduledJob(id int) (*ScheduledJob, error) {
 
 	if lastRun.Valid {
 		job.LastRun = &lastRun.Time
+	}
+
+	if lastStatus.Valid {
+		job.LastStatus = &lastStatus.String
 	}
 
 	return &job, nil
@@ -287,15 +292,20 @@ func (s *Scheduler) ListScheduledJobs() ([]*ScheduledJob, error) {
 	for rows.Next() {
 		var job ScheduledJob
 		var lastRun sql.NullTime
+		var lastStatus sql.NullString
 
 		err := rows.Scan(&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.CronExpr, &job.Enabled,
-			&job.NextRun, &lastRun, &job.LastStatus, &job.CreatedAt, &job.UpdatedAt)
+			&job.NextRun, &lastRun, &lastStatus, &job.CreatedAt, &job.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
 
 		if lastRun.Valid {
 			job.LastRun = &lastRun.Time
+		}
+
+		if lastStatus.Valid {
+			job.LastStatus = &lastStatus.String
 		}
 
 		jobs = append(jobs, &job)

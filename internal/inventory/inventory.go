@@ -51,6 +51,65 @@ type Host struct {
 	Tags       map[string]string `json:"tags" yaml:"tags"`
 }
 
+// UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields
+func (h *Host) UnmarshalYAML(value *yaml.Node) error {
+	// First, try to unmarshal into a map to handle both old and new formats
+	var raw map[string]interface{}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+
+	// Handle the standard fields
+	if id, ok := raw["id"].(string); ok {
+		h.ID = id
+	}
+	if address, ok := raw["address"].(string); ok {
+		h.Address = address
+	}
+	if port, ok := raw["port"].(int); ok {
+		h.Port = port
+	}
+	if user, ok := raw["user"].(string); ok {
+		h.User = user
+	}
+	if password, ok := raw["password"].(string); ok {
+		h.Password = password
+	}
+	if keyFile, ok := raw["key_file"].(string); ok {
+		h.KeyFile = keyFile
+	}
+	if authMethod, ok := raw["auth_method"].(string); ok {
+		h.AuthMethod = authMethod
+	}
+	if groups, ok := raw["groups"].([]interface{}); ok {
+		h.Groups = make([]string, len(groups))
+		for i, g := range groups {
+			if gs, ok := g.(string); ok {
+				h.Groups[i] = gs
+			}
+		}
+	}
+
+	// Handle metadata/vars - check for both 'metadata' and 'vars' fields
+	h.Metadata = make(map[string]string)
+	if metadata, ok := raw["metadata"].(map[string]interface{}); ok {
+		for k, v := range metadata {
+			if vs, ok := v.(string); ok {
+				h.Metadata[k] = vs
+			}
+		}
+	}
+	if vars, ok := raw["vars"].(map[string]interface{}); ok {
+		for k, v := range vars {
+			if vs, ok := v.(string); ok {
+				h.Metadata[k] = vs
+			}
+		}
+	}
+
+	return nil
+}
+
 // Group represents a group of hosts
 type Group struct {
 	Name     string                 `json:"name"`

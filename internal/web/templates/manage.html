@@ -201,6 +201,17 @@
             <div class="playbook-list" id="playbook-list">
                 <!-- Playbooks will be loaded here -->
             </div>
+            {{else if eq .Title "Inventory Management"}}
+            <button class="btn" onclick="showAddHostModal()">Add New Host</button>
+            <div class="form-group">
+                <label for="selector-filter">Filter by Selector:</label>
+                <input type="text" id="selector-filter" placeholder="e.g., role=web">
+                <button class="btn" onclick="applyFilter()">Apply Filter</button>
+                <button class="btn btn-danger" onclick="clearFilter()">Clear</button>
+            </div>
+            <div class="inventory-list" id="inventory-list">
+                <!-- Hosts will be loaded here -->
+            </div>
             {{else if eq .Title "Execution History"}}
             <button class="btn" onclick="loadExecutions()">Refresh</button>
             <button class="btn btn-danger" onclick="clearHistory()">Clear History</button>
