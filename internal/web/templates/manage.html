@@ -63,6 +63,117 @@
             margin-top: 0;
             color: #333;
         }
+        .playbook-list, .inventory-list {
+            margin-top: 2rem;
+        }
+        .playbook-item, .host-item {
+            background: #f8f9fa;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border-radius: 4px;
+            border-left: 4px solid #007bff;
+        }
+        .playbook-item h3, .host-item h3 {
+            margin: 0 0 0.5rem 0;
+        }
+        .btn {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 0.5rem;
+        }
+        .btn:hover {
+            background-color: #0056b3;
+        }
+        .btn-danger {
+            background-color: #dc3545;
+        }
+        .btn-danger:hover {
+            background-color: #c82333;
+        }
+        .form-group {
+            margin-bottom: 1rem;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: bold;
+        }
+        .form-group input, .form-group textarea, .form-group select {
+            width: 100%;
+            padding: 0.5rem;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        .form-group textarea {
+            height: 200px;
+            font-family: monospace;
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.4);
+        }
+        .execution-list {
+            margin-top: 2rem;
+        }
+        .execution-item {
+            background: #f8f9fa;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border-radius: 4px;
+            border-left: 4px solid #17a2b8;
+        }
+        .execution-item h3 {
+            margin: 0 0 0.5rem 0;
+            color: #333;
+        }
+        .execution-item .status {
+            font-weight: bold;
+        }
+        .execution-item .status.success {
+            color: #28a745;
+        }
+        .execution-item .status.failed {
+            color: #dc3545;
+        }
+        .execution-item .status.running {
+            color: #ffc107;
+        }
+        .execution-details {
+            margin-top: 0.5rem;
+            font-size: 0.9em;
+            color: #666;
+        }
+        .execution-results {
+            margin-top: 1rem;
+            background: #fff;
+            padding: 0.5rem;
+            border-radius: 4px;
+            border: 1px solid #ddd;
+            max-height: 200px;
+            overflow-y: auto;
+            font-family: monospace;
+            white-space: pre-wrap;
+        }
+        .close {
+            color: #aaa;
+            float: right;
+            font-size: 28px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .close:hover {
+            color: black;
+        }
     </style>
 </head>
 <body>
@@ -85,9 +196,359 @@
     <div class="container">
         <div class="content">
             <h2>{{.Title}}</h2>
+            {{if eq .Title "Playbook Management"}}
+            <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
+            <div class="playbook-list" id="playbook-list">
+                <!-- Playbooks will be loaded here -->
+            </div>
+            {{else if eq .Title "Execution History"}}
+            <button class="btn" onclick="loadExecutions()">Refresh</button>
+            <button class="btn btn-danger" onclick="clearHistory()">Clear History</button>
+            <div class="execution-list" id="execution-list">
+                <!-- Executions will be loaded here -->
+            </div>
+            {{else}}
             <p>{{.Content}}</p>
             <!-- TODO: Add specific management interface here -->
+            {{end}}
         </div>
     </div>
-</body>
-</html>
+
+    <!-- Modals -->
+    <div id="playbook-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h3 id="modal-title">Create Playbook</h3>
+            <form id="playbook-form">
+                <div class="form-group">
+                    <label for="playbook-name">Name:</label>
+                    <input type="text" id="playbook-name" required>
+                </div>
+                <div class="form-group">
+                    <label for="playbook-description">Description:</label>
+                    <input type="text" id="playbook-description">
+                </div>
+                <div class="form-group">
+                    <label for="playbook-content">YAML Content:</label>
+                    <textarea id="playbook-content" required></textarea>
+                </div>
+                <button type="submit" class="btn">Save Playbook</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="host-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h3 id="host-modal-title">Add Host</h3>
+            <form id="host-form">
+                <div class="form-group">
+                    <label for="host-id">ID:</label>
+                    <input type="text" id="host-id" required>
+                </div>
+                <div class="form-group">
+                    <label for="host-address">Address:</label>
+                    <input type="text" id="host-address" required>
+                </div>
+                <div class="form-group">
+                    <label for="host-port">Port:</label>
+                    <input type="number" id="host-port" value="22">
+                </div>
+                <div class="form-group">
+                    <label for="host-user">User:</label>
+                    <input type="text" id="host-user">
+                </div>
+                <div class="form-group">
+                    <label for="host-password">Password:</label>
+                    <input type="password" id="host-password">
+                </div>
+                <div class="form-group">
+                    <label for="host-key-file">Key File:</label>
+                    <input type="text" id="host-key-file">
+                </div>
+                <div class="form-group">
+                    <label for="host-auth-method">Auth Method:</label>
+                    <select id="host-auth-method">
+                        <option value="password">Password</option>
+                        <option value="key">Key</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="host-groups">Groups:</label>
+                    <input type="text" id="host-groups">
+                </div>
+                <button type="submit" class="btn">Save Host</button>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        let editingPlaybookId = null;
+        let editingHostId = null;
+
+        document.addEventListener('DOMContentLoaded', function() {
+            {{if eq .Title "Playbook Management"}}
+            loadPlaybooks();
+            {{else if eq .Title "Inventory Management"}}
+            loadInventory();
+            {{else if eq .Title "Execution History"}}
+            loadExecutions();
+            {{end}}
+        });
+
+        function showCreatePlaybookModal() {
+            editingPlaybookId = null;
+            document.getElementById('modal-title').textContent = 'Create Playbook';
+            document.getElementById('playbook-form').reset();
+            document.getElementById('playbook-modal').style.display = 'block';
+        }
+
+        function showEditPlaybookModal(id) {
+            editingPlaybookId = id;
+            document.getElementById('modal-title').textContent = 'Edit Playbook';
+            fetch(`/api/v1/playbooks/${id}`)
+                .then(response => response.json())
+                .then(data => {
+                    document.getElementById('playbook-name').value = data.name;
+                    document.getElementById('playbook-description').value = data.description;
+                    document.getElementById('playbook-content').value = data.content;
+                    document.getElementById('playbook-modal').style.display = 'block';
+                });
+        }
+
+        function showAddHostModal() {
+            editingHostId = null;
+            document.getElementById('host-modal-title').textContent = 'Add Host';
+            document.getElementById('host-form').reset();
+            document.getElementById('host-id').readOnly = false;
+            document.getElementById('host-modal').style.display = 'block';
+        }
+
+        function showEditHostModal(id) {
+            // Find the host in the current list
+            const selector = document.getElementById('selector-filter').value.trim();
+            const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    const host = data.hosts.find(h => h.id === id);
+                    if (host) {
+                        if (host.source === 'yaml') {
+                            alert('YAML-defined hosts cannot be edited through the web interface. Please edit the inventories.yaml file directly.');
+                            return;
+                        }
+                        editingHostId = id;
+                        document.getElementById('host-modal-title').textContent = 'Edit Host';
+                        document.getElementById('host-id').value = host.id;
+                        document.getElementById('host-id').readOnly = true;
+                        document.getElementById('host-address').value = host.address;
+                        document.getElementById('host-port').value = host.port;
+                        document.getElementById('host-user').value = host.user;
+                        document.getElementById('host-key-file').value = host.key_file;
+                        document.getElementById('host-auth-method').value = host.auth_method;
+                        document.getElementById('host-groups').value = host.groups;
+                        document.getElementById('host-modal').style.display = 'block';
+                    }
+                });
+        }
+
+        function closeModal() {
+            document.getElementById('playbook-modal').style.display = 'none';
+            document.getElementById('host-modal').style.display = 'none';
+        }
+
+        document.getElementById('playbook-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const data = {
+                name: document.getElementById('playbook-name').value,
+                description: document.getElementById('playbook-description').value,
+                content: document.getElementById('playbook-content').value
+            };
+            const method = editingPlaybookId ? 'PUT' : 'POST';
+            const url = editingPlaybookId ? `/api/v1/playbooks/${editingPlaybookId}` : '/api/v1/playbooks';
+            fetch(url, {
+                method: method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            })
+            .then(response => response.json())
+            .then(result => {
+                if (result.error) {
+                    alert('Error: ' + result.error);
+                } else {
+                    closeModal();
+                    loadPlaybooks();
+                }
+            });
+        });
+
+        document.getElementById('host-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const data = {
+                id: document.getElementById('host-id').value,
+                address: document.getElementById('host-address').value,
+                port: parseInt(document.getElementById('host-port').value),
+                user: document.getElementById('host-user').value,
+                password: document.getElementById('host-password').value,
+                key_file: document.getElementById('host-key-file').value,
+                auth_method: document.getElementById('host-auth-method').value,
+                groups: document.getElementById('host-groups').value
+            };
+            const method = editingHostId ? 'PUT' : 'POST';
+            const url = editingHostId ? `/api/v1/inventory/${editingHostId}` : '/api/v1/inventory';
+            fetch(url, {
+                method: method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            })
+            .then(response => response.json())
+            .then(result => {
+                if (result.error) {
+                    alert('Error: ' + result.error);
+                } else {
+                    closeModal();
+                    const selector = document.getElementById('selector-filter').value.trim();
+                    loadInventory(selector);
+                }
+            });
+        });
+
+        function loadPlaybooks() {
+            fetch('/api/v1/playbooks')
+                .then(response => response.json())
+                .then(data => {
+                    const list = document.getElementById('playbook-list');
+                    list.innerHTML = '';
+                    data.forEach(pb => {
+                        const item = document.createElement('div');
+                        item.className = 'playbook-item';
+                        item.innerHTML = `
+                            <h3>${pb.name}</h3>
+                            <p>${pb.description}</p>
+                            <button class="btn" onclick="showEditPlaybookModal(${pb.id})">Edit</button>
+                            <button class="btn btn-danger" onclick="deletePlaybook(${pb.id})">Delete</button>
+                            <button class="btn" onclick="executePlaybook(${pb.id})">Execute</button>
+                        `;
+                        list.appendChild(item);
+                    });
+                });
+        }
+
+        function loadInventory(selector = '') {
+            let url = '/api/v1/inventory';
+            if (selector) {
+                url += '?selector=' + encodeURIComponent(selector);
+            }
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    const list = document.getElementById('inventory-list');
+                    list.innerHTML = '';
+                    data.hosts.forEach(host => {
+                        const item = document.createElement('div');
+                        item.className = 'host-item';
+                        const isYaml = host.source === 'yaml';
+                        item.innerHTML = `
+                            <h3>${host.id} <small>(${host.source})</small></h3>
+                            <p>Address: ${host.address}:${host.port}</p>
+                            <p>User: ${host.user}, Auth: ${host.auth_method}, Groups: ${host.groups}, Status: ${host.status}</p>
+                            ${isYaml ? '' : `<button class="btn" onclick="showEditHostModal('${host.id}')">Edit</button>
+                            <button class="btn btn-danger" onclick="deleteHost('${host.id}')">Delete</button>`}
+                        `;
+                        list.appendChild(item);
+                    });
+                });
+        }
+
+        function applyFilter() {
+            const selector = document.getElementById('selector-filter').value.trim();
+            loadInventory(selector);
+        }
+
+        function clearFilter() {
+            document.getElementById('selector-filter').value = '';
+            loadInventory();
+        }
+
+        function deletePlaybook(id) {
+            if (confirm('Are you sure you want to delete this playbook?')) {
+                fetch(`/api/v1/playbooks/${id}`, { method: 'DELETE' })
+                    .then(() => loadPlaybooks());
+            }
+        }
+
+        function deleteHost(id) {
+            // Check if it's a YAML host
+            const selector = document.getElementById('selector-filter').value.trim();
+            const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    const host = data.hosts.find(h => h.id === id);
+                    if (host && host.source === 'yaml') {
+                        alert('YAML-defined hosts cannot be deleted through the web interface. Please edit the inventories.yaml file directly.');
+                        return;
+                    }
+                    if (confirm('Are you sure you want to delete this host?')) {
+                        fetch(`/api/v1/inventory/${id}`, { method: 'DELETE' })
+                            .then(() => {
+                                const selector = document.getElementById('selector-filter').value.trim();
+                                loadInventory(selector);
+                            });
+                    }
+                });
+        }
+
+        function loadExecutions() {
+            fetch('/api/v1/executions')
+                .then(response => response.json())
+                .then(data => {
+                    const list = document.getElementById('execution-list');
+                    list.innerHTML = '';
+                    if (data.executions.length === 0) {
+                        list.innerHTML = '<p>No executions found.</p>';
+                        return;
+                    }
+                    data.executions.forEach(exec => {
+                        const item = document.createElement('div');
+                        item.className = 'execution-item';
+                        const statusClass = exec.status.toLowerCase();
+                        const resultsHtml = exec.results ? `<div class="execution-results">${exec.results}</div>` : '';
+                        item.innerHTML = `
+                            <h3>Execution #${exec.id}</h3>
+                            <p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'} (ID: ${exec.playbook_id})</p>
+                            <p><strong>Status:</strong> <span class="status ${statusClass}">${exec.status}</span></p>
+                            <div class="execution-details">
+                                <p><strong>Started:</strong> ${exec.started_at || 'N/A'}</p>
+                                <p><strong>Finished:</strong> ${exec.finished_at || 'N/A'}</p>
+                            </div>
+                            ${resultsHtml}
+                        `;
+                        list.appendChild(item);
+                    });
+                })
+                .catch(error => {
+                    console.error('Error loading executions:', error);
+                    document.getElementById('execution-list').innerHTML = '<p>Error loading executions.</p>';
+                });
+        }
+
+        function clearHistory() {
+            if (confirm('Are you sure you want to clear all execution history? This action cannot be undone.')) {
+                fetch('/api/v1/executions', { method: 'DELETE' })
+                    .then(response => response.json())
+                    .then(result => {
+                        if (result.error) {
+                            alert('Error: ' + result.error);
+                        } else {
+                            alert('Execution history cleared successfully');
+                            loadExecutions();
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error clearing history:', error);
+                        alert('Error clearing execution history');
+                    });
+            }
+        }
+    </script>

@@ -190,6 +190,7 @@ func (h *Host) MatchesSelector(selector *Selector) bool {
 	}
 
 	var hostValue string
+	var isGroup bool
 
 	// Check standard host fields first
 	switch selector.Key {
@@ -201,6 +202,8 @@ func (h *Host) MatchesSelector(selector *Selector) bool {
 		hostValue = h.User
 	case "auth_method":
 		hostValue = h.AuthMethod
+	case "group":
+		isGroup = true
 	default:
 		// Check in tags
 		if h.Tags != nil {
@@ -219,8 +222,24 @@ func (h *Host) MatchesSelector(selector *Selector) bool {
 	// Apply operator
 	switch selector.Operator {
 	case "=":
+		if isGroup {
+			for _, g := range h.Groups {
+				if g == selector.Value {
+					return true
+				}
+			}
+			return false
+		}
 		return hostValue == selector.Value
 	case "!=":
+		if isGroup {
+			for _, g := range h.Groups {
+				if g == selector.Value {
+					return false
+				}
+			}
+			return true
+		}
 		return hostValue != selector.Value
 	default:
 		return false
@@ -625,4 +644,20 @@ func (m *MultiInventoryManager) DiscoverAll(ctx context.Context) error {
 
 	m.logger.Info("Discovery completed successfully for all inventories")
 	return nil
+}
+
+// GetAllHosts returns all hosts from all inventories
+func (m *MultiInventoryManager) GetAllHosts() []*Host {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	var allHosts []*Host
+	for _, inv := range m.inventories {
+		inv.mutex.RLock()
+		for _, host := range inv.hosts {
+			allHosts = append(allHosts, host)
+		}
+		inv.mutex.RUnlock()
+	}
+	return allHosts
 }

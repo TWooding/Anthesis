@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-contrib/sessions"
@@ -268,7 +269,16 @@ func (s *Server) setupRoutes() {
 	protectedAPI.Use(s.authRequired())
 	{
 		protectedAPI.GET("/playbooks", s.listPlaybooks)
+		protectedAPI.POST("/playbooks", s.createPlaybook)
+		protectedAPI.GET("/playbooks/:id", s.getPlaybook)
+		protectedAPI.PUT("/playbooks/:id", s.updatePlaybook)
+		protectedAPI.DELETE("/playbooks/:id", s.deletePlaybook)
 		protectedAPI.GET("/inventory", s.getInventory)
+		protectedAPI.POST("/inventory", s.addHost)
+		protectedAPI.PUT("/inventory/:id", s.updateHost)
+		protectedAPI.DELETE("/inventory/:id", s.deleteHost)
+		protectedAPI.GET("/executions", s.getExecutions)
+		protectedAPI.DELETE("/executions", s.clearExecutions)
 		protectedAPI.POST("/playbooks/:id/execute", s.executePlaybook)
 		protectedAPI.GET("/stats", s.getStatsHandler)
 		protectedAPI.GET("/scheduled-jobs", s.listScheduledJobs)
@@ -454,42 +464,354 @@ func (s *Server) listPlaybooks(c *gin.Context) {
 	c.JSON(http.StatusOK, playbooks)
 }
 
+// createPlaybook creates a new playbook
+func (s *Server) createPlaybook(c *gin.Context) {
+	var req struct {
+		Name        string `json:"name" binding:"required"`
+		Description string `json:"description"`
+		Content     string `json:"content" binding:"required"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Validate YAML content
+	_, err := playbook.LoadFromBytes([]byte(req.Content))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook YAML: " + err.Error()})
+		return
+	}
+
+	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content) VALUES (?, ?, ?)",
+		req.Name, req.Description, req.Content)
+	if err != nil {
+		s.logger.Error("Failed to create playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create playbook"})
+		return
+	}
+
+	id, _ := result.LastInsertId()
+	c.JSON(http.StatusCreated, gin.H{"id": id})
+}
+
+// getPlaybook retrieves a single playbook
+func (s *Server) getPlaybook(c *gin.Context) {
+	id := c.Param("id")
+
+	var name, description, content string
+	var createdAt, updatedAt string
+	err := s.db.QueryRow("SELECT name, description, content, created_at, updated_at FROM playbooks WHERE id = ?", id).Scan(&name, &description, &content, &createdAt, &updatedAt)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
+		} else {
+			s.logger.Error("Failed to query playbook", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"id":          id,
+		"name":        name,
+		"description": description,
+		"content":     content,
+		"created_at":  createdAt,
+		"updated_at":  updatedAt,
+	})
+}
+
+// updatePlaybook updates an existing playbook
+func (s *Server) updatePlaybook(c *gin.Context) {
+	id := c.Param("id")
+
+	var req struct {
+		Name        string `json:"name" binding:"required"`
+		Description string `json:"description"`
+		Content     string `json:"content" binding:"required"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Validate YAML content
+	_, err := playbook.LoadFromBytes([]byte(req.Content))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook YAML: " + err.Error()})
+		return
+	}
+
+	_, err = s.db.Exec("UPDATE playbooks SET name = ?, description = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		req.Name, req.Description, req.Content, id)
+	if err != nil {
+		s.logger.Error("Failed to update playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update playbook"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Playbook updated successfully"})
+}
+
+// deletePlaybook deletes a playbook
+func (s *Server) deletePlaybook(c *gin.Context) {
+	id := c.Param("id")
+
+	_, err := s.db.Exec("DELETE FROM playbooks WHERE id = ?", id)
+	if err != nil {
+		s.logger.Error("Failed to delete playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Playbook deleted successfully"})
+}
+
 // getInventory returns the current inventory
 func (s *Server) getInventory(c *gin.Context) {
-	rows, err := s.db.Query("SELECT id, address, port, user, auth_method, status FROM hosts ORDER BY id")
+	selectorStr := c.Query("selector")
+	var selector *inventory.Selector
+	if selectorStr != "" {
+		var err error
+		selector, err = inventory.ParseSelector(selectorStr)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid selector: " + err.Error()})
+			return
+		}
+	}
+
+	var hosts []gin.H
+
+	// Add hosts from inventory manager (YAML)
+	allHosts := s.inventoryManager.GetAllHosts()
+	for _, host := range allHosts {
+		if selector != nil && !host.MatchesSelector(selector) {
+			continue
+		}
+		// Convert metadata to JSON string
+		metadataBytes, _ := json.Marshal(host.Metadata)
+		metadataStr := string(metadataBytes)
+
+		hosts = append(hosts, gin.H{
+			"id":          host.ID,
+			"address":     host.Address,
+			"port":        host.Port,
+			"user":        host.User,
+			"key_file":    host.KeyFile,
+			"auth_method": host.AuthMethod,
+			"groups":      strings.Join(host.Groups, ","),
+			"metadata":    metadataStr,
+			"status":      "unknown", // YAML hosts don't have dynamic status
+			"source":      "yaml",
+		})
+	}
+
+	// Add hosts from database
+	rows, err := s.db.Query("SELECT id, address, port, user, key_file, auth_method, groups, metadata, status FROM hosts ORDER BY id")
 	if err != nil {
-		s.logger.Error("Failed to query hosts", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve inventory"})
+		s.logger.Error("Failed to query hosts from DB", "error", err)
+		// Continue with YAML hosts only
+	} else {
+		defer rows.Close()
+		for rows.Next() {
+			var id, address, user, keyFile, authMethod, groupsStr, metadataStr, status string
+			var port int
+			err := rows.Scan(&id, &address, &port, &user, &keyFile, &authMethod, &groupsStr, &metadataStr, &status)
+			if err != nil {
+				s.logger.Error("Failed to scan host row", "error", err)
+				continue
+			}
+
+			// Parse groups and metadata
+			var groups []string
+			if groupsStr != "" {
+				groups = strings.Split(groupsStr, ",")
+			}
+			var metadata map[string]string
+			if metadataStr != "" {
+				json.Unmarshal([]byte(metadataStr), &metadata)
+			}
+
+			host := &inventory.Host{
+				ID:         id,
+				Address:    address,
+				Port:       port,
+				User:       user,
+				KeyFile:    keyFile,
+				AuthMethod: authMethod,
+				Groups:     groups,
+				Metadata:   metadata,
+			}
+
+			// Apply selector filter
+			if selector != nil && !host.MatchesSelector(selector) {
+				continue
+			}
+
+			hosts = append(hosts, gin.H{
+				"id":          id,
+				"address":     address,
+				"port":        port,
+				"user":        user,
+				"key_file":    keyFile,
+				"auth_method": authMethod,
+				"groups":      groupsStr,
+				"metadata":    metadataStr,
+				"status":      status,
+				"source":      "db",
+			})
+		}
+		if err = rows.Err(); err != nil {
+			s.logger.Error("Error iterating host rows", "error", err)
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"hosts": hosts})
+}
+
+// addHost adds a new host to the inventory
+func (s *Server) addHost(c *gin.Context) {
+	var req struct {
+		ID         string `json:"id" binding:"required"`
+		Address    string `json:"address" binding:"required"`
+		Port       int    `json:"port"`
+		User       string `json:"user"`
+		Password   string `json:"password"`
+		KeyFile    string `json:"key_file"`
+		AuthMethod string `json:"auth_method"`
+		Groups     string `json:"groups"`
+		Metadata   string `json:"metadata"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if req.Port == 0 {
+		req.Port = 22
+	}
+
+	_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, key_file, auth_method, groups, metadata)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.ID, req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata)
+	if err != nil {
+		s.logger.Error("Failed to add host", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"message": "Host added successfully"})
+}
+
+// updateHost updates an existing host
+func (s *Server) updateHost(c *gin.Context) {
+	id := c.Param("id")
+
+	var req struct {
+		Address    string `json:"address" binding:"required"`
+		Port       int    `json:"port"`
+		User       string `json:"user"`
+		Password   string `json:"password"`
+		KeyFile    string `json:"key_file"`
+		AuthMethod string `json:"auth_method"`
+		Groups     string `json:"groups"`
+		Metadata   string `json:"metadata"`
+		Status     string `json:"status"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if req.Port == 0 {
+		req.Port = 22
+	}
+
+	_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Status, id)
+	if err != nil {
+		s.logger.Error("Failed to update host", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Host updated successfully"})
+}
+
+// deleteHost deletes a host from the inventory
+func (s *Server) deleteHost(c *gin.Context) {
+	id := c.Param("id")
+
+	_, err := s.db.Exec("DELETE FROM hosts WHERE id = ?", id)
+	if err != nil {
+		s.logger.Error("Failed to delete host", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete host"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Host deleted successfully"})
+}
+
+// getExecutions returns the execution history
+func (s *Server) getExecutions(c *gin.Context) {
+	rows, err := s.db.Query(`
+		SELECT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results
+		FROM executions e
+		LEFT JOIN playbooks p ON e.playbook_id = p.id
+		ORDER BY e.started_at DESC
+	`)
+	if err != nil {
+		s.logger.Error("Failed to query executions", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve executions"})
 		return
 	}
 	defer rows.Close()
 
-	var hosts []gin.H
+	var executions []gin.H
 	for rows.Next() {
-		var id, address, user, authMethod, status string
-		var port int
-		err := rows.Scan(&id, &address, &port, &user, &authMethod, &status)
+		var id, playbookId int
+		var playbookName, status, startedAt, finishedAt, results string
+		err := rows.Scan(&id, &playbookId, &playbookName, &status, &startedAt, &finishedAt, &results)
 		if err != nil {
-			s.logger.Error("Failed to scan host row", "error", err)
+			s.logger.Error("Failed to scan execution row", "error", err)
 			continue
 		}
-		hosts = append(hosts, gin.H{
-			"id":          id,
-			"address":     address,
-			"port":        port,
-			"user":        user,
-			"auth_method": authMethod,
-			"status":      status,
+		executions = append(executions, gin.H{
+			"id":            id,
+			"playbook_id":   playbookId,
+			"playbook_name": playbookName,
+			"status":        status,
+			"started_at":    startedAt,
+			"finished_at":   finishedAt,
+			"results":       results,
 		})
 	}
 
 	if err = rows.Err(); err != nil {
-		s.logger.Error("Error iterating host rows", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve inventory"})
+		s.logger.Error("Error iterating execution rows", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve executions"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"hosts": hosts})
+	c.JSON(http.StatusOK, gin.H{"executions": executions})
+}
+
+// clearExecutions deletes all execution records
+func (s *Server) clearExecutions(c *gin.Context) {
+	_, err := s.db.Exec("DELETE FROM executions")
+	if err != nil {
+		s.logger.Error("Failed to clear executions", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to clear execution history"})
+		return
+	}
+
+	s.logger.Info("Execution history cleared")
+	c.JSON(http.StatusOK, gin.H{"message": "Execution history cleared successfully"})
 }
 
 // executePlaybook executes a playbook
