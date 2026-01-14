@@ -207,6 +207,9 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 
 	// Update job status
 	s.updateJobStatus(jobID, status, &now)
+
+	// Update next run time for the next scheduled execution
+	s.updateNextRunTime(jobID)
 }
 
 // updateJobStatus updates the last run status and time for a job
@@ -215,6 +218,41 @@ func (s *Scheduler) updateJobStatus(jobID int, status string, lastRun *time.Time
 		status, lastRun, time.Now(), jobID)
 	if err != nil {
 		s.logger.Error("Failed to update job status", "job_id", jobID, "error", err)
+	}
+}
+
+// updateNextRunTime updates the next run time for a scheduled job
+func (s *Scheduler) updateNextRunTime(jobID int) {
+	// Get the gocron job UUID
+	jobUUID, exists := s.jobs[jobID]
+	if !exists {
+		s.logger.Debug("Job not found in scheduler", "job_id", jobID)
+		return
+	}
+
+	// Find the job in the scheduler
+	var foundJob gocron.Job
+	for _, job := range s.scheduler.Jobs() {
+		if job.ID() == jobUUID {
+			foundJob = job
+			break
+		}
+	}
+
+	if foundJob == nil {
+		s.logger.Error("Failed to find job in scheduler", "job_id", jobID, "uuid", jobUUID)
+		return
+	}
+
+	// Get next run time
+	nextRuns, err := foundJob.NextRuns(1)
+	if err == nil && len(nextRuns) > 0 {
+		_, updateErr := s.db.Exec("UPDATE scheduled_jobs SET next_run = ? WHERE id = ?", nextRuns[0], jobID)
+		if updateErr != nil {
+			s.logger.Error("Failed to update next run time", "job_id", jobID, "error", updateErr)
+		} else {
+			s.logger.Debug("Updated next run time", "job_id", jobID, "next_run", nextRuns[0])
+		}
 	}
 }
 

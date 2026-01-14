@@ -121,6 +121,17 @@
             width: 100%;
             height: 100%;
             background-color: rgba(0,0,0,0.4);
+            overflow: auto;
+        }
+        .modal-content {
+            background-color: #fefefe;
+            margin: 5% auto;
+            padding: 2rem;
+            border: 1px solid #888;
+            border-radius: 8px;
+            width: 80%;
+            max-width: 600px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
         }
         .execution-list {
             margin-top: 2rem;
@@ -459,10 +470,22 @@
                         const item = document.createElement('div');
                         item.className = 'host-item';
                         const isYaml = host.source === 'yaml';
+                        
+                        // Build details string with proper formatting
+                        const details = [];
+                        details.push(`<strong>Address:</strong> ${host.address}:${host.port}`);
+                        if (host.user) details.push(`<strong>User:</strong> ${host.user}`);
+                        
+                        // Show auth method, default to password if not specified
+                        const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
+                        details.push(`<strong>Auth:</strong> ${authMethod}`);
+                        
+                        if (host.groups) details.push(`<strong>Groups:</strong> ${host.groups}`);
+                        details.push(`<strong>Status:</strong> ${host.status}`);
+                        
                         item.innerHTML = `
                             <h3>${host.id} <small>(${host.source})</small></h3>
-                            <p>Address: ${host.address}:${host.port}</p>
-                            <p>User: ${host.user}, Auth: ${host.auth_method}, Groups: ${host.groups}, Status: ${host.status}</p>
+                            <p>${details.join(' | ')}</p>
                             ${isYaml ? '' : `<button class="btn" onclick="showEditHostModal('${host.id}')">Edit</button>
                             <button class="btn btn-danger" onclick="deleteHost('${host.id}')">Delete</button>`}
                         `;
