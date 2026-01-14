@@ -9,14 +9,14 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 ### 1. Core Architecture ✅ IMPLEMENTED
 
 **Implemented Features:**
-- **CLI Application**: Full-featured command-line interface with `apply`, `inventories`, and `version` commands
+- **CLI Application**: Full-featured command-line interface with `apply` and `inventories` commands, and a `version` flag
 - **Module System**: Extensible module architecture with Apply/Plan/Validate lifecycle
 - **Inventory Management**: Multi-inventory support with static hosts (dynamic cloud discovery planned)
 - **SSH Connectivity**: Secure remote execution with connection pooling
 - **Parallel Execution**: Concurrent task execution across multiple targets
 - **Structured Logging**: Production-ready logging with Zap
 - **Configuration Management**: YAML-based configuration with Viper
-- **Testing Framework**: Comprehensive unit tests and validation
+- **Testing Framework**: Basic unit tests for core components
 
 ### 2. Performance & Scalability ✅ IMPLEMENTED
 
@@ -379,7 +379,7 @@ anthesis inventories list production
 anthesis inventories discover aws-production
 
 # Get version information
-anthesis version
+anthesis --version
 ```
 
 ### IDE and Tooling Support ✅ IMPLEMENTED
@@ -502,10 +502,7 @@ go tool cover -html=coverage.out
 
 **Current Test Coverage:**
 - ✅ Playbook parsing and validation
-- ✅ Module interface compliance
-- ✅ CLI command functionality
-- ✅ Inventory management
-- ✅ SSH connectivity (planned)
+- ✅ Inventory selection logic
 
 **CI/CD Status:**
 - ✅ Go module management
