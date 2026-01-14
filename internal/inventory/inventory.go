@@ -84,7 +84,7 @@ type Environment struct {
 
 // GroupConfig represents group configuration with scaling and constraints
 type GroupConfig struct {
-	Selector    []string               `yaml:"selector" json:"selector"`
+	Selector    string                 `yaml:"selector" json:"selector"`
 	Scaling     *ScalingConfig         `yaml:"scaling,omitempty" json:"scaling,omitempty"`
 	Constraints []string               `yaml:"constraints,omitempty" json:"constraints,omitempty"`
 	Vars        map[string]interface{} `yaml:"vars,omitempty" json:"vars,omitempty"`
@@ -513,7 +513,7 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 		}
 
 		// Add group-specific metadata
-		group.Vars["_selector"] = groupConfig.Selector
+		group.Vars["_selector"] = []string{groupConfig.Selector}
 		if groupConfig.Scaling != nil {
 			group.Vars["_scaling"] = groupConfig.Scaling
 		}

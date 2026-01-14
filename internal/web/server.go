@@ -47,7 +47,7 @@ type DashboardStats struct {
 }
 
 // NewServer creates a new web server instance
-func NewServer(logger logger.Logger, port string) *Server {
+func NewServer(logger logger.Logger, port string, inventoryManager *inventory.MultiInventoryManager) *Server {
 	// Set Gin to release mode for security
 	gin.SetMode(gin.ReleaseMode)
 
@@ -62,14 +62,6 @@ func NewServer(logger logger.Logger, port string) *Server {
 
 	// Set trusted proxies for security
 	r.SetTrustedProxies([]string{"127.0.0.1", "::1"}) // Only trust localhost
-
-	// Initialize inventory manager
-	inventoryManager := inventory.NewMultiInventoryManager(logger)
-
-	// Load default inventory if exists
-	if err := inventoryManager.LoadInventoriesFromFile("inventory.yaml"); err != nil {
-		logger.Debug("No default inventory file found", "error", err)
-	}
 
 	// Create executor
 	maxParallel := viper.GetInt("max_parallel")
@@ -241,7 +233,7 @@ func (s *Server) setupRoutes() {
 		protectedAPI.GET("/playbooks", s.listPlaybooks)
 		protectedAPI.GET("/inventory", s.getInventory)
 		protectedAPI.POST("/playbooks/:id/execute", s.executePlaybook)
-		protectedAPI.GET("/stats", s.getStats)
+		protectedAPI.GET("/stats", s.getStatsHandler)
 	}
 }
 
@@ -323,8 +315,8 @@ func (s *Server) logout(c *gin.Context) {
 	c.Redirect(http.StatusFound, "/login")
 }
 
-// getStats returns dashboard statistics
-func (s *Server) getStats(c *gin.Context) {
+// getStats retrieves actual statistics from the database
+func (s *Server) getStats() DashboardStats {
 	var playbooksCount, hostsCount, executionsCount int
 	var health string = "Good"
 
@@ -356,14 +348,20 @@ func (s *Server) getStats(c *gin.Context) {
 		s.logger.Error("Database health check failed", "error", err)
 	}
 
-	stats := DashboardStats{
+	return DashboardStats{
 		Playbooks:  playbooksCount,
 		Hosts:      hostsCount,
 		Executions: executionsCount,
 		Health:     health,
 	}
-	c.JSON(http.StatusOK, stats)
 }
+
+// getStatsHandler is an HTTP handler that returns dashboard statistics as JSON
+func (s *Server) getStatsHandler(c *gin.Context) {
+	stats := s.getStats()
+	c.JSON(http.StatusOK, gin.H{"stats": stats})
+}
+
 func (s *Server) healthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "healthy",
@@ -512,13 +510,8 @@ func (s *Server) dashboard(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
 
-	// Get stats (in production, cache or compute real stats)
-	stats := DashboardStats{
-		Playbooks:  2,
-		Hosts:      5,
-		Executions: 12,
-		Health:     "Good",
-	}
+	// Get real stats from database
+	stats := s.getStats()
 
 	c.HTML(http.StatusOK, "dashboard.html", gin.H{
 		"Title": "Anthesis Management Panel",
