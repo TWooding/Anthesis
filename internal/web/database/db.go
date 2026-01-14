@@ -1,0 +1,125 @@
+package database
+
+import (
+	"database/sql"
+
+	"github.com/twooding/anthesis/internal/logger"
+	"golang.org/x/crypto/bcrypt"
+)
+
+// InitDB initializes the SQLite database and creates tables
+func InitDB(db *sql.DB, logger logger.Logger) error {
+	var err error
+
+	// Create users table
+	createUsersTableSQL := `
+	CREATE TABLE IF NOT EXISTS users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		username TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL,
+		role TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`
+	_, err = db.Exec(createUsersTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create playbooks table
+	createPlaybooksTableSQL := `
+	CREATE TABLE IF NOT EXISTS playbooks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		description TEXT,
+		content TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`
+	_, err = db.Exec(createPlaybooksTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create hosts table
+	createHostsTableSQL := `
+	CREATE TABLE IF NOT EXISTS hosts (
+		id TEXT PRIMARY KEY,
+		address TEXT NOT NULL,
+		port INTEGER DEFAULT 22,
+		user TEXT,
+		password TEXT,
+		key_file TEXT,
+		auth_method TEXT,
+		groups TEXT,
+		metadata TEXT,
+		status TEXT DEFAULT 'unknown',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`
+	_, err = db.Exec(createHostsTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create executions table
+	createExecutionsTableSQL := `
+	CREATE TABLE IF NOT EXISTS executions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		playbook_id INTEGER,
+		status TEXT NOT NULL,
+		started_at DATETIME,
+		finished_at DATETIME,
+		results TEXT,
+		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
+	);`
+	_, err = db.Exec(createExecutionsTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create scheduled_jobs table
+	createScheduledJobsTableSQL := `
+	CREATE TABLE IF NOT EXISTS scheduled_jobs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		description TEXT,
+		playbook_id INTEGER NOT NULL,
+		cron_expr TEXT NOT NULL,
+		enabled BOOLEAN DEFAULT 1,
+		next_run DATETIME,
+		last_run DATETIME,
+		last_status TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
+	);`
+	_, err = db.Exec(createScheduledJobsTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Check if default user exists, if not create it
+	var count int
+	err = db.QueryRow("SELECT COUNT(*) FROM users WHERE username = ?", "anthesis").Scan(&count)
+	if err != nil {
+		return err
+	}
+
+	if count == 0 {
+		// Hash the password
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte("anthesis"), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+
+		// Insert default user
+		_, err = db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+			"anthesis", string(hashedPassword), "admin")
+		if err != nil {
+			return err
+		}
+		logger.Info("Created default user")
+	}
+
+	return nil
+}

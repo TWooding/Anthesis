@@ -18,15 +18,10 @@ import (
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
-	"golang.org/x/crypto/bcrypt"
+	"github.com/twooding/anthesis/internal/web/database"
+	"github.com/twooding/anthesis/internal/web/handlers"
+	"github.com/twooding/anthesis/internal/web/routes"
 )
-
-// User represents a system user
-type User struct {
-	Username string
-	Password string // In production, this should be hashed
-	Role     string
-}
 
 // Server represents the web server
 type Server struct {
@@ -39,15 +34,7 @@ type Server struct {
 	inventoryManager *inventory.MultiInventoryManager
 	scheduler        *Scheduler
 	server           *http.Server
-}
-
-// DashboardStats represents dashboard statistics
-type DashboardStats struct {
-	Playbooks  int
-	Hosts      int
-	Executions int
-	Jobs       int
-	Health     string
+	handlers         *handlers.Handlers
 }
 
 // NewServer creates a new web server instance
@@ -83,20 +70,31 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	}
 	exec := executor.NewWithConfig(logger, inventoryManager, maxParallel, sshTimeout, keepAliveDuration)
 
+	// Initialize database
+	db, err := sql.Open("sqlite", "./anthesis.db")
+	if err != nil {
+		logger.Error("Failed to open database", "error", err)
+		panic(err)
+	}
+
 	server := &Server{
 		router:           r,
 		logger:           logger,
 		port:             port,
+		db:               db,
 		templates:        "./internal/web/templates/*",
 		executor:         exec,
 		inventoryManager: inventoryManager,
 	}
 
-	// Initialize database
-	if err := server.initDB(); err != nil {
+	// Initialize database tables
+	if err := database.InitDB(db, logger); err != nil {
 		logger.Error("Failed to initialize database", "error", err)
 		panic(err) // In production, handle this better
 	}
+
+	// Initialize handlers
+	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager)
 
 	// Initialize scheduler
 	scheduler, err := NewScheduler(server.db, logger, exec)
@@ -113,320 +111,37 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	// Load HTML templates
 	r.LoadHTMLGlob(server.templates)
 
-	server.setupRoutes()
+	// Setup routes
+	routes.SetupRoutes(r, server)
 
 	return server
 }
 
-// initDB initializes the SQLite database and creates tables
-func (s *Server) initDB() error {
-	var err error
-	s.db, err = sql.Open("sqlite", "./anthesis.db")
-	if err != nil {
-		return err
-	}
+// Implement ServerInterface methods by delegating to handlers
 
-	// Create users table
-	createUsersTableSQL := `
-	CREATE TABLE IF NOT EXISTS users (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		username TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		role TEXT NOT NULL,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	);`
-	_, err = s.db.Exec(createUsersTableSQL)
-	if err != nil {
-		return err
-	}
-
-	// Create playbooks table
-	createPlaybooksTableSQL := `
-	CREATE TABLE IF NOT EXISTS playbooks (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL,
-		description TEXT,
-		content TEXT NOT NULL,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	);`
-	_, err = s.db.Exec(createPlaybooksTableSQL)
-	if err != nil {
-		return err
-	}
-
-	// Create hosts table
-	createHostsTableSQL := `
-	CREATE TABLE IF NOT EXISTS hosts (
-		id TEXT PRIMARY KEY,
-		address TEXT NOT NULL,
-		port INTEGER DEFAULT 22,
-		user TEXT,
-		password TEXT,
-		key_file TEXT,
-		auth_method TEXT,
-		groups TEXT,
-		metadata TEXT,
-		status TEXT DEFAULT 'unknown',
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	);`
-	_, err = s.db.Exec(createHostsTableSQL)
-	if err != nil {
-		return err
-	}
-
-	// Create executions table
-	createExecutionsTableSQL := `
-	CREATE TABLE IF NOT EXISTS executions (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		playbook_id INTEGER,
-		status TEXT NOT NULL,
-		started_at DATETIME,
-		finished_at DATETIME,
-		results TEXT,
-		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
-	);`
-	_, err = s.db.Exec(createExecutionsTableSQL)
-	if err != nil {
-		return err
-	}
-
-	// Create scheduled_jobs table
-	createScheduledJobsTableSQL := `
-	CREATE TABLE IF NOT EXISTS scheduled_jobs (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL,
-		description TEXT,
-		playbook_id INTEGER NOT NULL,
-		cron_expr TEXT NOT NULL,
-		enabled BOOLEAN DEFAULT 1,
-		next_run DATETIME,
-		last_run DATETIME,
-		last_status TEXT,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
-	);`
-	_, err = s.db.Exec(createScheduledJobsTableSQL)
-	if err != nil {
-		return err
-	}
-
-	// Check if default user exists, if not create it
-	var count int
-	err = s.db.QueryRow("SELECT COUNT(*) FROM users WHERE username = ?", "anthesis").Scan(&count)
-	if err != nil {
-		return err
-	}
-
-	if count == 0 {
-		// Hash the password
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte("anthesis"), bcrypt.DefaultCost)
-		if err != nil {
-			return err
-		}
-
-		// Insert default user
-		_, err = s.db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-			"anthesis", string(hashedPassword), "admin")
-		if err != nil {
-			return err
-		}
-		s.logger.Info("Created default user")
-	}
-
-	return nil
+func (s *Server) LoginPage(c *gin.Context) {
+	s.handlers.Auth.LoginPage(c)
 }
 
-// setupRoutes configures the API routes
-func (s *Server) setupRoutes() {
-	// Public routes
-	s.router.GET("/login", s.loginPage)
-	s.router.POST("/login", s.login)
-	s.router.POST("/logout", s.logout)
-
-	// Protected routes (require authentication)
-	protected := s.router.Group("/")
-	protected.Use(s.authRequired())
-	{
-		protected.GET("/", s.dashboard)
-		protected.GET("/manage/playbooks", s.managePlaybooks)
-		protected.GET("/manage/inventory", s.manageInventory)
-		protected.GET("/manage/executions", s.manageExecutions)
-		protected.GET("/manage/scheduled-jobs", s.manageScheduledJobs)
-		protected.GET("/manage/settings", s.manageSettings)
-	}
-
-	// API v1 routes (some protected)
-	v1 := s.router.Group("/api/v1")
-	{
-		v1.GET("/health", s.healthCheck)
-	}
-
-	// Protected API routes
-	protectedAPI := s.router.Group("/api/v1")
-	protectedAPI.Use(s.authRequired())
-	{
-		protectedAPI.GET("/playbooks", s.listPlaybooks)
-		protectedAPI.POST("/playbooks", s.createPlaybook)
-		protectedAPI.GET("/playbooks/:id", s.getPlaybook)
-		protectedAPI.PUT("/playbooks/:id", s.updatePlaybook)
-		protectedAPI.DELETE("/playbooks/:id", s.deletePlaybook)
-		protectedAPI.GET("/inventory", s.getInventory)
-		protectedAPI.POST("/inventory", s.addHost)
-		protectedAPI.PUT("/inventory/:id", s.updateHost)
-		protectedAPI.DELETE("/inventory/:id", s.deleteHost)
-		protectedAPI.GET("/executions", s.getExecutions)
-		protectedAPI.DELETE("/executions", s.clearExecutions)
-		protectedAPI.POST("/playbooks/:id/execute", s.executePlaybook)
-		protectedAPI.GET("/stats", s.getStatsHandler)
-		protectedAPI.GET("/scheduled-jobs", s.listScheduledJobs)
-		protectedAPI.POST("/scheduled-jobs", s.createScheduledJob)
-		protectedAPI.GET("/scheduled-jobs/:id", s.getScheduledJob)
-		protectedAPI.PUT("/scheduled-jobs/:id", s.updateScheduledJob)
-		protectedAPI.DELETE("/scheduled-jobs/:id", s.deleteScheduledJob)
-	}
+func (s *Server) Login(c *gin.Context) {
+	s.handlers.Auth.Login(c)
 }
 
-// authRequired is a middleware that requires authentication
-func (s *Server) authRequired() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		session := sessions.Default(c)
-		user := session.Get("user")
-		if user == nil {
-			c.Redirect(http.StatusFound, "/login")
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
+func (s *Server) Logout(c *gin.Context) {
+	s.handlers.Auth.Logout(c)
 }
 
-// loginPage serves the login page
-func (s *Server) loginPage(c *gin.Context) {
-	session := sessions.Default(c)
-	errorMsg := session.Get("error")
-	if errorMsg != nil {
-		session.Delete("error")
-		session.Save()
-		c.HTML(http.StatusOK, "login.html", gin.H{"Error": errorMsg})
-	} else {
-		c.HTML(http.StatusOK, "login.html", gin.H{})
-	}
-}
-
-// login handles user login
-func (s *Server) login(c *gin.Context) {
-	username := c.PostForm("username")
-	password := c.PostForm("password")
-
-	session := sessions.Default(c)
-
-	var hashedPassword string
-	var role string
-	err := s.db.QueryRow("SELECT password_hash, role FROM users WHERE username = ?", username).Scan(&hashedPassword, &role)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			session.Set("error", "Invalid username or password")
-		} else {
-			s.logger.Error("Database error during login", "error", err)
-			session.Set("error", "Internal server error")
-		}
-		session.Save()
-		c.Redirect(http.StatusFound, "/login")
-		return
-	}
-
-	// Verify password
-	err = bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
-	if err != nil {
-		session.Set("error", "Invalid username or password")
-		session.Save()
-		c.Redirect(http.StatusFound, "/login")
-		return
-	}
-
-	session.Set("user", username)
-	session.Set("role", role)
-	session.Save()
-
-	s.logger.Info("User logged in", "username", username)
-	c.Redirect(http.StatusFound, "/")
-}
-
-// logout handles user logout
-func (s *Server) logout(c *gin.Context) {
-	session := sessions.Default(c)
-	user := session.Get("user")
-	if user != nil {
-		s.logger.Info("User logged out", "username", user.(string))
-	}
-	session.Clear()
-	session.Save()
-	c.Redirect(http.StatusFound, "/login")
-}
-
-// getStats retrieves actual statistics from the database
-func (s *Server) getStats() DashboardStats {
-	var playbooksCount, hostsCount, executionsCount, jobsCount int
-	var health string = "Good"
-
-	// Count playbooks
-	err := s.db.QueryRow("SELECT COUNT(*) FROM playbooks").Scan(&playbooksCount)
-	if err != nil {
-		s.logger.Error("Failed to count playbooks", "error", err)
-		playbooksCount = 0
-	}
-
-	// Count hosts
-	err = s.db.QueryRow("SELECT COUNT(*) FROM hosts").Scan(&hostsCount)
-	if err != nil {
-		s.logger.Error("Failed to count hosts", "error", err)
-		hostsCount = 0
-	}
-
-	// Add YAML hosts count
-	yamlHosts := s.inventoryManager.GetAllHosts()
-	hostsCount += len(yamlHosts)
-
-	// Count executions
-	err = s.db.QueryRow("SELECT COUNT(*) FROM executions").Scan(&executionsCount)
-	if err != nil {
-		s.logger.Error("Failed to count executions", "error", err)
-		executionsCount = 0
-	}
-
-	// Count scheduled jobs
-	err = s.db.QueryRow("SELECT COUNT(*) FROM scheduled_jobs").Scan(&jobsCount)
-	if err != nil {
-		s.logger.Error("Failed to count scheduled jobs", "error", err)
-		jobsCount = 0
-	}
-
-	// Check health - simple check if database is responsive
-	err = s.db.Ping()
-	if err != nil {
-		health = "Degraded"
-		s.logger.Error("Database health check failed", "error", err)
-	}
-
-	return DashboardStats{
-		Playbooks:  playbooksCount,
-		Hosts:      hostsCount,
-		Executions: executionsCount,
-		Jobs:       jobsCount,
-		Health:     health,
-	}
+func (s *Server) Dashboard(c *gin.Context) {
+	s.handlers.Dashboard.Dashboard(c)
 }
 
 // getStatsHandler is an HTTP handler that returns dashboard statistics as JSON
-func (s *Server) getStatsHandler(c *gin.Context) {
-	stats := s.getStats()
+func (s *Server) GetStatsHandler(c *gin.Context) {
+	stats := s.handlers.Dashboard.GetStats()
 	c.JSON(http.StatusOK, gin.H{"stats": stats})
 }
 
-func (s *Server) healthCheck(c *gin.Context) {
+func (s *Server) HealthCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "healthy",
 		"service": "anthesis-web",
@@ -434,7 +149,7 @@ func (s *Server) healthCheck(c *gin.Context) {
 }
 
 // listPlaybooks returns a list of available playbooks
-func (s *Server) listPlaybooks(c *gin.Context) {
+func (s *Server) ListPlaybooks(c *gin.Context) {
 	rows, err := s.db.Query("SELECT id, name, description FROM playbooks ORDER BY created_at DESC")
 	if err != nil {
 		s.logger.Error("Failed to query playbooks", "error", err)
@@ -469,7 +184,7 @@ func (s *Server) listPlaybooks(c *gin.Context) {
 }
 
 // createPlaybook creates a new playbook
-func (s *Server) createPlaybook(c *gin.Context) {
+func (s *Server) CreatePlaybook(c *gin.Context) {
 	var req struct {
 		Name        string `json:"name" binding:"required"`
 		Description string `json:"description"`
@@ -526,7 +241,7 @@ func (s *Server) createPlaybook(c *gin.Context) {
 }
 
 // getPlaybook retrieves a single playbook
-func (s *Server) getPlaybook(c *gin.Context) {
+func (s *Server) GetPlaybook(c *gin.Context) {
 	id := c.Param("id")
 
 	var name, description, content string
@@ -553,7 +268,7 @@ func (s *Server) getPlaybook(c *gin.Context) {
 }
 
 // updatePlaybook updates an existing playbook
-func (s *Server) updatePlaybook(c *gin.Context) {
+func (s *Server) UpdatePlaybook(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
@@ -586,7 +301,7 @@ func (s *Server) updatePlaybook(c *gin.Context) {
 }
 
 // deletePlaybook deletes a playbook
-func (s *Server) deletePlaybook(c *gin.Context) {
+func (s *Server) DeletePlaybook(c *gin.Context) {
 	id := c.Param("id")
 
 	_, err := s.db.Exec("DELETE FROM playbooks WHERE id = ?", id)
@@ -600,7 +315,7 @@ func (s *Server) deletePlaybook(c *gin.Context) {
 }
 
 // getInventory returns the current inventory
-func (s *Server) getInventory(c *gin.Context) {
+func (s *Server) GetInventory(c *gin.Context) {
 	selectorStr := c.Query("selector")
 	var selector *inventory.Selector
 	if selectorStr != "" {
@@ -702,7 +417,7 @@ func (s *Server) getInventory(c *gin.Context) {
 }
 
 // addHost adds a new host to the inventory
-func (s *Server) addHost(c *gin.Context) {
+func (s *Server) AddHost(c *gin.Context) {
 	var req struct {
 		ID         string `json:"id" binding:"required"`
 		Address    string `json:"address" binding:"required"`
@@ -756,7 +471,7 @@ func (s *Server) addHost(c *gin.Context) {
 }
 
 // updateHost updates an existing host
-func (s *Server) updateHost(c *gin.Context) {
+func (s *Server) UpdateHost(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
@@ -792,7 +507,7 @@ func (s *Server) updateHost(c *gin.Context) {
 }
 
 // deleteHost deletes a host from the inventory
-func (s *Server) deleteHost(c *gin.Context) {
+func (s *Server) DeleteHost(c *gin.Context) {
 	id := c.Param("id")
 
 	_, err := s.db.Exec("DELETE FROM hosts WHERE id = ?", id)
@@ -806,7 +521,7 @@ func (s *Server) deleteHost(c *gin.Context) {
 }
 
 // getExecutions returns the execution history
-func (s *Server) getExecutions(c *gin.Context) {
+func (s *Server) GetExecutions(c *gin.Context) {
 	rows, err := s.db.Query(`
 		SELECT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results
 		FROM executions e
@@ -850,7 +565,7 @@ func (s *Server) getExecutions(c *gin.Context) {
 }
 
 // clearExecutions deletes all execution records
-func (s *Server) clearExecutions(c *gin.Context) {
+func (s *Server) ClearExecutions(c *gin.Context) {
 	_, err := s.db.Exec("DELETE FROM executions")
 	if err != nil {
 		s.logger.Error("Failed to clear executions", "error", err)
@@ -863,7 +578,7 @@ func (s *Server) clearExecutions(c *gin.Context) {
 }
 
 // executePlaybook executes a playbook
-func (s *Server) executePlaybook(c *gin.Context) {
+func (s *Server) ExecutePlaybook(c *gin.Context) {
 	id := c.Param("id")
 
 	// Get playbook content from database
@@ -944,23 +659,8 @@ func (s *Server) executePlaybook(c *gin.Context) {
 	})
 }
 
-// dashboard serves the main dashboard page
-func (s *Server) dashboard(c *gin.Context) {
-	session := sessions.Default(c)
-	username := session.Get("user")
-
-	// Get real stats from database
-	stats := s.getStats()
-
-	c.HTML(http.StatusOK, "dashboard.html", gin.H{
-		"Title": "Anthesis Management Panel",
-		"User":  username,
-		"Stats": stats,
-	})
-}
-
 // managePlaybooks serves the playbooks management page
-func (s *Server) managePlaybooks(c *gin.Context) {
+func (s *Server) ManagePlaybooks(c *gin.Context) {
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "Playbook Management",
 		"Content": "Here you can view, create, edit, and manage your infrastructure playbooks. Upload new playbooks, modify existing ones, and organize them by categories.",
@@ -968,7 +668,7 @@ func (s *Server) managePlaybooks(c *gin.Context) {
 }
 
 // manageInventory serves the inventory management page
-func (s *Server) manageInventory(c *gin.Context) {
+func (s *Server) ManageInventory(c *gin.Context) {
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "Inventory Management",
 		"Content": "Manage your infrastructure inventory. Add new hosts, update connection details, organize hosts into groups, and monitor host status.",
@@ -976,7 +676,7 @@ func (s *Server) manageInventory(c *gin.Context) {
 }
 
 // manageExecutions serves the execution history page
-func (s *Server) manageExecutions(c *gin.Context) {
+func (s *Server) ManageExecutions(c *gin.Context) {
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "Execution History",
 		"Content": "View the history of playbook executions. See execution status, logs, timing information, and troubleshoot failed runs.",
@@ -984,14 +684,14 @@ func (s *Server) manageExecutions(c *gin.Context) {
 }
 
 // manageScheduledJobs serves the scheduled jobs management page
-func (s *Server) manageScheduledJobs(c *gin.Context) {
+func (s *Server) ManageScheduledJobs(c *gin.Context) {
 	c.HTML(http.StatusOK, "scheduled-jobs.html", gin.H{
 		"Title": "Scheduled Jobs Management",
 	})
 }
 
 // manageSettings serves the system settings page
-func (s *Server) manageSettings(c *gin.Context) {
+func (s *Server) ManageSettings(c *gin.Context) {
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "System Settings",
 		"Content": "Configure system-wide settings including logging levels, connection timeouts, default credentials, and other Anthesis preferences.",
@@ -999,7 +699,7 @@ func (s *Server) manageSettings(c *gin.Context) {
 }
 
 // listScheduledJobs returns a list of scheduled jobs
-func (s *Server) listScheduledJobs(c *gin.Context) {
+func (s *Server) ListScheduledJobs(c *gin.Context) {
 	jobs, err := s.scheduler.ListScheduledJobs()
 	if err != nil {
 		s.logger.Error("Failed to list scheduled jobs", "error", err)
@@ -1011,7 +711,7 @@ func (s *Server) listScheduledJobs(c *gin.Context) {
 }
 
 // createScheduledJob creates a new scheduled job
-func (s *Server) createScheduledJob(c *gin.Context) {
+func (s *Server) CreateScheduledJob(c *gin.Context) {
 	var req struct {
 		Name        string `json:"name" binding:"required"`
 		Description string `json:"description"`
@@ -1063,7 +763,7 @@ func (s *Server) createScheduledJob(c *gin.Context) {
 }
 
 // getScheduledJob retrieves a scheduled job by ID
-func (s *Server) getScheduledJob(c *gin.Context) {
+func (s *Server) GetScheduledJob(c *gin.Context) {
 	id := c.Param("id")
 
 	var jobID int
@@ -1088,7 +788,7 @@ func (s *Server) getScheduledJob(c *gin.Context) {
 }
 
 // updateScheduledJob updates a scheduled job
-func (s *Server) updateScheduledJob(c *gin.Context) {
+func (s *Server) UpdateScheduledJob(c *gin.Context) {
 	id := c.Param("id")
 
 	var jobID int
@@ -1160,7 +860,7 @@ func (s *Server) updateScheduledJob(c *gin.Context) {
 }
 
 // deleteScheduledJob deletes a scheduled job
-func (s *Server) deleteScheduledJob(c *gin.Context) {
+func (s *Server) DeleteScheduledJob(c *gin.Context) {
 	id := c.Param("id")
 
 	var jobID int
