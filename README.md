@@ -47,7 +47,7 @@ steps:
 anthesis apply webserver.yaml
 ```
 
-For comprehensive installation instructions, detailed usage, and examples, see the [Usage Guide](USAGE.md).
+For comprehensive installation instructions, detailed usage, and examples, see the [Usage Guide](docs/usage.md).
 
 ## Architecture
 
@@ -202,10 +202,14 @@ anthesis/
 
 ## Documentation
 
-- **[Usage Guide](USAGE.md)**: Comprehensive guide for using and running Anthesis
+For comprehensive documentation, see the [docs/](docs/) directory.
+
+- **[Documentation Index](docs/index.md)**: Centralized documentation hub
+- **[Usage Guide](docs/usage.md)**: Comprehensive guide for using and running Anthesis
 - **[Modules Documentation](docs/modules.md)**: Detailed module reference
 - **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management
 - **[SSH Connectivity](docs/ssh-connectivity.md)**: SSH connection and authentication guide
+- **[Infrastructure](docs/infrastructure.md)**: Internal architecture and implementation details
 
 ### Development Guidelines
 

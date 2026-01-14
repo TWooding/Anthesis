@@ -476,13 +476,12 @@ anthesis/
 │   ├── modules.md           # Module reference
 │   ├── multi-inventory.md   # Inventory guide
 │   ├── ssh-connectivity.md  # SSH configuration
-│   └── PROJECT_SUMMARY.md   # Project overview
-├── USAGE.md                  # Comprehensive usage guide
+│   ├── usage.md             # Comprehensive usage guide
+│   └── infrastructure.md    # This document
 ├── README.md                 # Project documentation
 ├── go.mod                    # Go module dependencies
 ├── go.sum                    # Dependency checksums
 ├── Makefile                  # Build automation
-└── anthesis-infrastructure.md # This document
 ```
 
 ### Build & Test Status ✅ IMPLEMENTED
