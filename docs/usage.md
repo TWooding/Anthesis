@@ -173,9 +173,39 @@ List groups in a specific inventory.
 anthesis inventories groups production
 ```
 
-### `anthesis version`
+#### `anthesis inventories list-all`
+
+List all loaded inventories with their metadata.
+
+**Examples:**
+```bash
+anthesis inventories list-all
+```
+
+### `anthesis web`
+
+Start the web UI server for management and monitoring.
+
+**Flags:**
+- `-p, --port string`: Port to run the web server on (default: "8080")
+
+**Examples:**
+```bash
+# Start web server on default port
+anthesis web
+
+# Start web server on custom port
+anthesis web --port 3000
+```
+
+### `anthesis --version`
 
 Display the version information.
+
+**Examples:**
+```bash
+anthesis --version
+```
 
 ## Playbook Structure
 
