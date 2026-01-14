@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -35,6 +36,7 @@ type Server struct {
 	templates        string
 	executor         *executor.Executor
 	inventoryManager *inventory.MultiInventoryManager
+	scheduler        *Scheduler
 	server           *http.Server
 }
 
@@ -43,6 +45,7 @@ type DashboardStats struct {
 	Playbooks  int
 	Hosts      int
 	Executions int
+	Jobs       int
 	Health     string
 }
 
@@ -91,6 +94,18 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	// Initialize database
 	if err := server.initDB(); err != nil {
 		logger.Error("Failed to initialize database", "error", err)
+		panic(err) // In production, handle this better
+	}
+
+	// Initialize scheduler
+	scheduler, err := NewScheduler(server.db, logger, exec)
+	if err != nil {
+		logger.Error("Failed to create scheduler", "error", err)
+		panic(err) // In production, handle this better
+	}
+	server.scheduler = scheduler
+	if err := server.scheduler.InitDB(); err != nil {
+		logger.Error("Failed to initialize scheduler", "error", err)
 		panic(err) // In production, handle this better
 	}
 
@@ -176,6 +191,27 @@ func (s *Server) initDB() error {
 		return err
 	}
 
+	// Create scheduled_jobs table
+	createScheduledJobsTableSQL := `
+	CREATE TABLE IF NOT EXISTS scheduled_jobs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		description TEXT,
+		playbook_id INTEGER NOT NULL,
+		cron_expr TEXT NOT NULL,
+		enabled BOOLEAN DEFAULT 1,
+		next_run DATETIME,
+		last_run DATETIME,
+		last_status TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
+	);`
+	_, err = s.db.Exec(createScheduledJobsTableSQL)
+	if err != nil {
+		return err
+	}
+
 	// Check if default user exists, if not create it
 	var count int
 	err = s.db.QueryRow("SELECT COUNT(*) FROM users WHERE username = ?", "anthesis").Scan(&count)
@@ -217,6 +253,7 @@ func (s *Server) setupRoutes() {
 		protected.GET("/manage/playbooks", s.managePlaybooks)
 		protected.GET("/manage/inventory", s.manageInventory)
 		protected.GET("/manage/executions", s.manageExecutions)
+		protected.GET("/manage/scheduled-jobs", s.manageScheduledJobs)
 		protected.GET("/manage/settings", s.manageSettings)
 	}
 
@@ -234,6 +271,11 @@ func (s *Server) setupRoutes() {
 		protectedAPI.GET("/inventory", s.getInventory)
 		protectedAPI.POST("/playbooks/:id/execute", s.executePlaybook)
 		protectedAPI.GET("/stats", s.getStatsHandler)
+		protectedAPI.GET("/scheduled-jobs", s.listScheduledJobs)
+		protectedAPI.POST("/scheduled-jobs", s.createScheduledJob)
+		protectedAPI.GET("/scheduled-jobs/:id", s.getScheduledJob)
+		protectedAPI.PUT("/scheduled-jobs/:id", s.updateScheduledJob)
+		protectedAPI.DELETE("/scheduled-jobs/:id", s.deleteScheduledJob)
 	}
 }
 
@@ -317,7 +359,7 @@ func (s *Server) logout(c *gin.Context) {
 
 // getStats retrieves actual statistics from the database
 func (s *Server) getStats() DashboardStats {
-	var playbooksCount, hostsCount, executionsCount int
+	var playbooksCount, hostsCount, executionsCount, jobsCount int
 	var health string = "Good"
 
 	// Count playbooks
@@ -341,6 +383,13 @@ func (s *Server) getStats() DashboardStats {
 		executionsCount = 0
 	}
 
+	// Count scheduled jobs
+	err = s.db.QueryRow("SELECT COUNT(*) FROM scheduled_jobs").Scan(&jobsCount)
+	if err != nil {
+		s.logger.Error("Failed to count scheduled jobs", "error", err)
+		jobsCount = 0
+	}
+
 	// Check health - simple check if database is responsive
 	err = s.db.Ping()
 	if err != nil {
@@ -352,6 +401,7 @@ func (s *Server) getStats() DashboardStats {
 		Playbooks:  playbooksCount,
 		Hosts:      hostsCount,
 		Executions: executionsCount,
+		Jobs:       jobsCount,
 		Health:     health,
 	}
 }
@@ -544,12 +594,173 @@ func (s *Server) manageExecutions(c *gin.Context) {
 	})
 }
 
+// manageScheduledJobs serves the scheduled jobs management page
+func (s *Server) manageScheduledJobs(c *gin.Context) {
+	c.HTML(http.StatusOK, "scheduled-jobs.html", gin.H{
+		"Title": "Scheduled Jobs Management",
+	})
+}
+
 // manageSettings serves the system settings page
 func (s *Server) manageSettings(c *gin.Context) {
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "System Settings",
 		"Content": "Configure system-wide settings including logging levels, connection timeouts, default credentials, and other Anthesis preferences.",
 	})
+}
+
+// listScheduledJobs returns a list of scheduled jobs
+func (s *Server) listScheduledJobs(c *gin.Context) {
+	jobs, err := s.scheduler.ListScheduledJobs()
+	if err != nil {
+		s.logger.Error("Failed to list scheduled jobs", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve scheduled jobs"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"jobs": jobs})
+}
+
+// createScheduledJob creates a new scheduled job
+func (s *Server) createScheduledJob(c *gin.Context) {
+	var req struct {
+		Name        string `json:"name" binding:"required"`
+		Description string `json:"description"`
+		PlaybookID  int    `json:"playbook_id" binding:"required"`
+		CronExpr    string `json:"cron_expr" binding:"required"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	job, err := s.scheduler.CreateScheduledJob(req.Name, req.Description, req.PlaybookID, req.CronExpr)
+	if err != nil {
+		s.logger.Error("Failed to create scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create scheduled job"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, job)
+}
+
+// getScheduledJob retrieves a scheduled job by ID
+func (s *Server) getScheduledJob(c *gin.Context) {
+	id := c.Param("id")
+
+	var jobID int
+	_, err := fmt.Sscanf(id, "%d", &jobID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job ID"})
+		return
+	}
+
+	job, err := s.scheduler.GetScheduledJob(jobID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Scheduled job not found"})
+			return
+		}
+		s.logger.Error("Failed to get scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve scheduled job"})
+		return
+	}
+
+	c.JSON(http.StatusOK, job)
+}
+
+// updateScheduledJob updates a scheduled job
+func (s *Server) updateScheduledJob(c *gin.Context) {
+	id := c.Param("id")
+
+	var jobID int
+	_, err := fmt.Sscanf(id, "%d", &jobID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job ID"})
+		return
+	}
+
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		PlaybookID  int    `json:"playbook_id"`
+		CronExpr    string `json:"cron_expr"`
+		Enabled     *bool  `json:"enabled"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Get current job to fill in missing fields
+	currentJob, err := s.scheduler.GetScheduledJob(jobID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Scheduled job not found"})
+			return
+		}
+		s.logger.Error("Failed to get scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve scheduled job"})
+		return
+	}
+
+	// Use current values if not provided
+	if req.Name == "" {
+		req.Name = currentJob.Name
+	}
+	if req.Description == "" {
+		req.Description = currentJob.Description
+	}
+	if req.PlaybookID == 0 {
+		req.PlaybookID = currentJob.PlaybookID
+	}
+	if req.CronExpr == "" {
+		req.CronExpr = currentJob.CronExpr
+	}
+	enabled := currentJob.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+
+	err = s.scheduler.UpdateScheduledJob(jobID, req.Name, req.Description, req.PlaybookID, req.CronExpr, enabled)
+	if err != nil {
+		s.logger.Error("Failed to update scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update scheduled job"})
+		return
+	}
+
+	// Return updated job
+	job, err := s.scheduler.GetScheduledJob(jobID)
+	if err != nil {
+		s.logger.Error("Failed to get updated scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve updated scheduled job"})
+		return
+	}
+
+	c.JSON(http.StatusOK, job)
+}
+
+// deleteScheduledJob deletes a scheduled job
+func (s *Server) deleteScheduledJob(c *gin.Context) {
+	id := c.Param("id")
+
+	var jobID int
+	_, err := fmt.Sscanf(id, "%d", &jobID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job ID"})
+		return
+	}
+
+	err = s.scheduler.DeleteScheduledJob(jobID)
+	if err != nil {
+		s.logger.Error("Failed to delete scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete scheduled job"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Scheduled job deleted successfully"})
 }
 
 // Start starts the web server
@@ -572,6 +783,11 @@ func (s *Server) Stop() error {
 		if err := s.server.Shutdown(ctx); err != nil {
 			s.logger.Error("Error shutting down server", "error", err)
 			return err
+		}
+	}
+	if s.scheduler != nil {
+		if err := s.scheduler.Stop(); err != nil {
+			s.logger.Error("Error stopping scheduler", "error", err)
 		}
 	}
 	if s.db != nil {

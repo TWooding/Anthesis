@@ -1,0 +1,376 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
+	"github.com/twooding/anthesis/internal/executor"
+	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/playbook"
+)
+
+// ScheduledJob represents a scheduled job
+type ScheduledJob struct {
+	ID          int        `json:"id"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	PlaybookID  int        `json:"playbook_id"`
+	CronExpr    string     `json:"cron_expr"`
+	Enabled     bool       `json:"enabled"`
+	NextRun     time.Time  `json:"next_run"`
+	LastRun     *time.Time `json:"last_run"`
+	LastStatus  string     `json:"last_status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Scheduler manages scheduled playbook executions
+type Scheduler struct {
+	scheduler gocron.Scheduler
+	db        *sql.DB
+	logger    logger.Logger
+	executor  *executor.Executor
+	jobs      map[int]uuid.UUID // job ID to gocron job UUID mapping
+}
+
+// NewScheduler creates a new scheduler instance
+func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor) (*Scheduler, error) {
+	s, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create scheduler: %w", err)
+	}
+
+	scheduler := &Scheduler{
+		scheduler: s,
+		db:        db,
+		logger:    logger,
+		executor:  executor,
+		jobs:      make(map[int]uuid.UUID),
+	}
+
+	// Start the scheduler
+	s.Start()
+
+	return scheduler, nil
+}
+
+// InitDB creates the scheduled_jobs table if it doesn't exist
+func (s *Scheduler) InitDB() error {
+	createTableSQL := `
+	CREATE TABLE IF NOT EXISTS scheduled_jobs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		description TEXT,
+		playbook_id INTEGER NOT NULL,
+		cron_expr TEXT NOT NULL,
+		enabled BOOLEAN DEFAULT 1,
+		next_run DATETIME,
+		last_run DATETIME,
+		last_status TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
+	);`
+
+	_, err := s.db.Exec(createTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Load existing scheduled jobs
+	return s.loadScheduledJobs()
+}
+
+// loadScheduledJobs loads all enabled scheduled jobs from the database and schedules them
+func (s *Scheduler) loadScheduledJobs() error {
+	rows, err := s.db.Query("SELECT id, name, playbook_id, cron_expr FROM scheduled_jobs WHERE enabled = 1")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id, playbookID int
+		var name, cronExpr string
+		err := rows.Scan(&id, &name, &playbookID, &cronExpr)
+		if err != nil {
+			s.logger.Error("Failed to scan scheduled job", "error", err)
+			continue
+		}
+
+		// Schedule the job
+		err = s.scheduleJob(id, playbookID, cronExpr)
+		if err != nil {
+			s.logger.Error("Failed to schedule job", "job_id", id, "error", err)
+		} else {
+			s.logger.Info("Loaded scheduled job", "job_id", id, "name", name)
+		}
+	}
+
+	return rows.Err()
+}
+
+// scheduleJob schedules a job with the cron scheduler
+func (s *Scheduler) scheduleJob(jobID, playbookID int, cronExpr string) error {
+	// Remove existing job if it exists
+	if jobUUID, exists := s.jobs[jobID]; exists {
+		err := s.scheduler.RemoveJob(jobUUID)
+		if err != nil {
+			s.logger.Error("Failed to remove existing job", "job_id", jobID, "error", err)
+		}
+		delete(s.jobs, jobID)
+	}
+
+	// Create job name for better tracking
+	jobName := fmt.Sprintf("scheduled-job-%d", jobID)
+
+	// Add new job with error handling and event listeners
+	job, err := s.scheduler.NewJob(
+		gocron.CronJob(cronExpr, false),
+		gocron.NewTask(func() {
+			s.executeScheduledJob(jobID, playbookID)
+		}),
+		gocron.WithName(jobName),
+		gocron.WithEventListeners(
+			gocron.AfterJobRuns(func(jobID uuid.UUID, jobName string) {
+				s.logger.Info("Job execution completed", "job_name", jobName, "job_id", jobID)
+			}),
+			gocron.AfterJobRunsWithError(func(jobID uuid.UUID, jobName string, err error) {
+				s.logger.Error("Job execution failed", "job_name", jobName, "job_id", jobID, "error", err)
+			}),
+		),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create job: %w", err)
+	}
+
+	s.jobs[jobID] = job.ID()
+
+	// Update next run time
+	nextRuns, err := job.NextRuns(1)
+	if err == nil && len(nextRuns) > 0 {
+		_, updateErr := s.db.Exec("UPDATE scheduled_jobs SET next_run = ? WHERE id = ?", nextRuns[0], jobID)
+		if updateErr != nil {
+			s.logger.Error("Failed to update next run time", "job_id", jobID, "error", updateErr)
+		}
+	}
+
+	return nil
+}
+
+// executeScheduledJob executes a scheduled job
+func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
+	s.logger.Info("Executing scheduled job", "job_id", jobID, "playbook_id", playbookID)
+
+	now := time.Now()
+
+	// Get playbook content
+	var content string
+	err := s.db.QueryRow("SELECT content FROM playbooks WHERE id = ?", playbookID).Scan(&content)
+	if err != nil {
+		s.logger.Error("Failed to get playbook content for scheduled job", "job_id", jobID, "error", err)
+		s.updateJobStatus(jobID, "failed", &now)
+		return
+	}
+
+	// Load playbook
+	pb, err := playbook.LoadFromBytes([]byte(content))
+	if err != nil {
+		s.logger.Error("Failed to load playbook for scheduled job", "job_id", jobID, "error", err)
+		s.updateJobStatus(jobID, "failed", &now)
+		return
+	}
+
+	// Execute playbook
+	ctx := context.Background()
+	result, err := s.executor.Apply(ctx, pb)
+	status := "completed"
+	if err != nil {
+		status = "failed"
+		s.logger.Error("Scheduled job execution failed", "job_id", jobID, "error", err)
+	}
+
+	// Serialize results
+	resultsJSON, _ := json.Marshal(result)
+
+	// Insert execution record
+	_, execErr := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at, finished_at, results) VALUES (?, ?, ?, ?, ?)",
+		playbookID, status, now, time.Now(), string(resultsJSON))
+	if execErr != nil {
+		s.logger.Error("Failed to create execution record for scheduled job", "job_id", jobID, "error", execErr)
+	}
+
+	// Update job status
+	s.updateJobStatus(jobID, status, &now)
+}
+
+// updateJobStatus updates the last run status and time for a job
+func (s *Scheduler) updateJobStatus(jobID int, status string, lastRun *time.Time) {
+	_, err := s.db.Exec("UPDATE scheduled_jobs SET last_status = ?, last_run = ?, updated_at = ? WHERE id = ?",
+		status, lastRun, time.Now(), jobID)
+	if err != nil {
+		s.logger.Error("Failed to update job status", "job_id", jobID, "error", err)
+	}
+}
+
+// CreateScheduledJob creates a new scheduled job
+func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int, cronExpr string) (*ScheduledJob, error) {
+	// Validate cron expression by trying to create a temporary job
+	testJob, err := s.scheduler.NewJob(
+		gocron.CronJob(cronExpr, false),
+		gocron.NewTask(func() {}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("invalid cron expression: %w", err)
+	}
+	// Remove the test job immediately
+	_ = s.scheduler.RemoveJob(testJob.ID())
+
+	result, err := s.db.Exec(
+		"INSERT INTO scheduled_jobs (name, description, playbook_id, cron_expr, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
+		name, description, playbookID, cronExpr, time.Now(), time.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	jobID, _ := result.LastInsertId()
+
+	// Schedule the job
+	err = s.scheduleJob(int(jobID), playbookID, cronExpr)
+	if err != nil {
+		// If scheduling fails, disable the job
+		s.db.Exec("UPDATE scheduled_jobs SET enabled = 0 WHERE id = ?", jobID)
+		return nil, err
+	}
+
+	return s.GetScheduledJob(int(jobID))
+}
+
+// GetScheduledJob retrieves a scheduled job by ID
+func (s *Scheduler) GetScheduledJob(id int) (*ScheduledJob, error) {
+	var job ScheduledJob
+	var lastRun sql.NullTime
+
+	err := s.db.QueryRow(`
+		SELECT id, name, description, playbook_id, cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
+		FROM scheduled_jobs WHERE id = ?`, id).Scan(
+		&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.CronExpr, &job.Enabled,
+		&job.NextRun, &lastRun, &job.LastStatus, &job.CreatedAt, &job.UpdatedAt)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if lastRun.Valid {
+		job.LastRun = &lastRun.Time
+	}
+
+	return &job, nil
+}
+
+// ListScheduledJobs returns all scheduled jobs
+func (s *Scheduler) ListScheduledJobs() ([]*ScheduledJob, error) {
+	rows, err := s.db.Query(`
+		SELECT id, name, description, playbook_id, cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
+		FROM scheduled_jobs ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var jobs []*ScheduledJob
+	for rows.Next() {
+		var job ScheduledJob
+		var lastRun sql.NullTime
+
+		err := rows.Scan(&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.CronExpr, &job.Enabled,
+			&job.NextRun, &lastRun, &job.LastStatus, &job.CreatedAt, &job.UpdatedAt)
+		if err != nil {
+			return nil, err
+		}
+
+		if lastRun.Valid {
+			job.LastRun = &lastRun.Time
+		}
+
+		jobs = append(jobs, &job)
+	}
+
+	return jobs, rows.Err()
+}
+
+// UpdateScheduledJob updates a scheduled job
+func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playbookID int, cronExpr string, enabled bool) error {
+	// Validate cron expression if provided
+	if cronExpr != "" {
+		testJob, err := s.scheduler.NewJob(
+			gocron.CronJob(cronExpr, false),
+			gocron.NewTask(func() {}),
+		)
+		if err != nil {
+			return fmt.Errorf("invalid cron expression: %w", err)
+		}
+		// Remove the test job immediately
+		_ = s.scheduler.RemoveJob(testJob.ID())
+	}
+
+	// Get current job to check if cron expression changed
+	currentJob, err := s.GetScheduledJob(id)
+	if err != nil {
+		return err
+	}
+
+	// Update database
+	_, err = s.db.Exec(
+		"UPDATE scheduled_jobs SET name = ?, description = ?, playbook_id = ?, cron_expr = ?, enabled = ?, updated_at = ? WHERE id = ?",
+		name, description, playbookID, cronExpr, enabled, time.Now(), id)
+	if err != nil {
+		return err
+	}
+
+	// Reschedule if cron expression changed or job was enabled/disabled
+	if cronExpr != currentJob.CronExpr || enabled != currentJob.Enabled {
+		if enabled {
+			err = s.scheduleJob(id, playbookID, cronExpr)
+			if err != nil {
+				// If scheduling fails, disable the job
+				s.db.Exec("UPDATE scheduled_jobs SET enabled = 0 WHERE id = ?", id)
+				return err
+			}
+		} else {
+			// Remove from scheduler if disabled
+			if jobUUID, exists := s.jobs[id]; exists {
+				_ = s.scheduler.RemoveJob(jobUUID)
+				delete(s.jobs, id)
+			}
+		}
+	}
+
+	return nil
+}
+
+// DeleteScheduledJob deletes a scheduled job
+func (s *Scheduler) DeleteScheduledJob(id int) error {
+	// Remove from scheduler
+	if jobUUID, exists := s.jobs[id]; exists {
+		err := s.scheduler.RemoveJob(jobUUID)
+		if err != nil {
+			s.logger.Error("Failed to remove job from scheduler", "job_id", id, "error", err)
+		}
+		delete(s.jobs, id)
+	}
+
+	// Delete from database
+	_, err := s.db.Exec("DELETE FROM scheduled_jobs WHERE id = ?", id)
+	return err
+}
+
+// Stop stops the scheduler gracefully
+func (s *Scheduler) Stop() error {
+	return s.scheduler.Shutdown()
+}

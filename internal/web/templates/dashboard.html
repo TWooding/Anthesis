@@ -33,6 +33,21 @@
         .logout-btn:hover {
             background-color: #c82333;
         }
+        .nav {
+            background-color: #343a40;
+            color: white;
+            padding: 0.5rem;
+        }
+        .nav a {
+            color: white;
+            text-decoration: none;
+            margin-right: 1rem;
+            padding: 0.5rem;
+            border-radius: 4px;
+        }
+        .nav a:hover {
+            background-color: #495057;
+        }
         .container {
             max-width: 1200px;
             margin: 2rem auto;
@@ -104,6 +119,15 @@
         </form>
     </div>
 
+    <div class="nav">
+        <a href="/">Dashboard</a>
+        <a href="/manage/playbooks">Playbooks</a>
+        <a href="/manage/inventory">Inventory</a>
+        <a href="/manage/executions">Executions</a>
+        <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
+        <a href="/manage/settings">Settings</a>
+    </div>
+
     <div class="container">
         <div class="stats">
             <div class="stat-card">
@@ -117,6 +141,10 @@
             <div class="stat-card">
                 <h3>Recent Executions</h3>
                 <div class="number">{{.Stats.Executions}}</div>
+            </div>
+            <div class="stat-card">
+                <h3>Scheduled Jobs</h3>
+                <div class="number">{{.Stats.Jobs}}</div>
             </div>
             <div class="stat-card">
                 <h3>System Health</h3>
@@ -141,6 +169,12 @@
                 <h3>Execution History</h3>
                 <p>View past playbook executions and their results.</p>
                 <a href="/manage/executions" class="btn">View History</a>
+            </div>
+            <div class="action-card">
+                <h3>Scheduled Jobs</h3>
+                <p>Schedule automated playbook executions at specific times.</p>
+                <a href="/manage/scheduled-jobs" class="btn">Manage Schedules</a>
+                <a href="/manage/scheduled-jobs/new" class="btn btn-secondary">Create Schedule</a>
             </div>
             <div class="action-card">
                 <h3>System Settings</h3>

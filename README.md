@@ -14,6 +14,8 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 - **Modular Design**: Composable modules for better reusability
 - **Declarative State**: Move from imperative tasks to declarative resource definitions
 - **Advanced Inventory**: Support for static inventory with dynamic discovery planned
+- **Scheduled Jobs**: Automate playbook execution with cron-based scheduling
+- **Web Interface**: User-friendly web UI for managing playbooks, inventory, and scheduled jobs
 
 ## Quick Start
 
@@ -64,6 +66,13 @@ Anthesis follows a modular architecture with clear separation of concerns:
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │   Inventory     │    │      SSH        │    │    Logger       │
 │  Management     │    │  Connections    │    │   (Zap)         │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+         │                       │                       │
+         └───────────────────────┼───────────────────────┘
+                                 │
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│   Web Interface │    │   Scheduler     │    │   Database      │
+│   (Dashboard)   │    │  (Cron Jobs)    │    │   (SQLite)      │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
 ```
 
@@ -140,6 +149,44 @@ groups:
       nginx_port: 80
 ```
 
+### Scheduled Jobs
+
+Anthesis supports automated playbook execution through a cron-based scheduling system using the modern [gocron](https://github.com/go-co-op/gocron) library. Schedule playbooks to run at specific times or intervals through the web interface.
+
+**Features:**
+- Cron expression support with seconds precision
+- Enable/disable scheduled jobs
+- View execution history and status
+- Real-time scheduling with next run times
+
+**Example Cron Expressions:**
+- `0 0 * * *` - Daily at midnight
+- `0 */2 * * *` - Every 2 hours
+- `0 9 * * 1` - Every Monday at 9:00 AM
+- `*/30 * * * *` - Every 30 seconds
+
+### Web Interface
+
+Anthesis includes a comprehensive web interface for managing your infrastructure automation:
+
+**Dashboard:**
+- Real-time statistics (playbooks, hosts, executions, scheduled jobs)
+- Quick access to management sections
+- System health monitoring
+
+**Management Sections:**
+- **Playbook Management**: Upload, edit, and organize playbooks
+- **Inventory Management**: Manage hosts and connection details
+- **Execution History**: View past playbook runs and results
+- **Scheduled Jobs**: Create and manage automated playbook execution
+- **System Settings**: Configure application preferences
+
+**Features:**
+- User authentication and session management
+- Responsive design for desktop and mobile
+- RESTful API for programmatic access
+- Real-time updates and status monitoring
+
 ## Configuration
 
 Anthesis can be configured through:
@@ -194,7 +241,11 @@ anthesis/
 │   ├── inventory/         # Inventory management
 │   ├── logger/            # Logging utilities
 │   ├── module/            # Module system
-│   └── playbook/          # Playbook parsing and validation
+│   ├── playbook/          # Playbook parsing and validation
+│   ├── ssh/               # SSH connection handling
+│   └── web/               # Web interface and scheduler
+│       ├── templates/     # HTML templates
+│       └── scheduler.go   # Scheduled job management
 ├── examples/              # Example configurations
 ├── docs/                  # Documentation
 └── README.md
@@ -220,11 +271,9 @@ For comprehensive documentation, see the [docs/](docs/) directory.
 
 ## Roadmap
 
-- [ ] Advanced module system with plugin support
-- [ ] Web UI for management and monitoring
+- [x] Web UI for management and monitoring
+- [x] Scheduled job support for automated playbook execution
 - [ ] Integration with popular CI/CD platforms
-- [ ] Enhanced cloud provider support
-- [ ] Real-time collaboration features
 - [ ] Advanced security and compliance features
 
 ## License
