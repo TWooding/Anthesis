@@ -1,0 +1,104 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: user-management
+  version: "1.0.0"
+  description: User account management examples
+
+targets:
+  - home
+
+steps:
+  # Create a basic user account
+  - name: create-developer-user
+    module: user
+    config:
+      name: johndoe
+      state: present
+      comment: "John Doe - Developer"
+      shell: /bin/bash
+      create_home: true
+
+  # Create user with specific UID and GID
+  - name: create-service-user
+    module: user
+    config:
+      name: appuser
+      state: present
+      uid: 5000
+      gid: 5000
+      home: /opt/app
+      shell: /bin/sh
+      system: true
+      create_home: true
+
+  # Create user with supplementary groups
+  - name: create-admin-user
+    module: user
+    config:
+      name: admin
+      state: present
+      comment: "System Administrator"
+      groups:
+        - sudo
+        - docker
+        - wheel
+      append: true
+      shell: /bin/bash
+      create_home: true
+
+  # Modify existing user - add to groups
+  - name: add-user-to-groups
+    module: user
+    config:
+      name: johndoe
+      state: present
+      groups:
+        - developers
+        - docker
+      append: true
+
+  # Change user shell
+  - name: change-user-shell
+    module: user
+    config:
+      name: johndoe
+      state: present
+      shell: /bin/zsh
+
+  # Create user with encrypted password
+  # Note: Password should be pre-hashed using: mkpasswd -m sha-512 or python -c 'import crypt; print(crypt.crypt("password", crypt.mksalt(crypt.METHOD_SHA512)))'
+  - name: create-user-with-password
+    module: user
+    config:
+      name: tempuser
+      state: present
+      password: "$6$rounds=656000$YourSaltHere$YourHashedPasswordHere"
+      create_home: true
+
+  # Remove user account
+  - name: remove-user
+    module: user
+    config:
+      name: olduser
+      state: absent
+
+  # Remove user and their home directory
+  - name: remove-user-with-home
+    module: user
+    config:
+      name: tempuser
+      state: absent
+      remove: true
+
+  # Create user on specific hosts
+  - name: create-web-user
+    module: user
+    config:
+      name: webuser
+      state: present
+      comment: "Web Application User"
+      group: www-data
+      home: /var/www
+      shell: /bin/bash
+      create_home: false
