@@ -10,7 +10,7 @@
 			"-ldflags=-s -w",
 			"-trimpath",
 			"-o",
-			"anthesis.exe",
+			"dist/anthesis.exe",
 			"cmd/anthesis/main.go"
 		],
 			"group": "build",
