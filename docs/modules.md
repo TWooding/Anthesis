@@ -150,9 +150,11 @@ The Service module manages system services across different init systems and ope
 
 #### Supported Service Managers
 
-- **Linux**: systemd, SysV init, OpenRC
+- **Linux**: systemd (default), SysV init, OpenRC
 - **macOS**: launchctl
 - **Windows**: Windows Service Control Manager (sc)
+
+**Note**: On Linux, the module defaults to systemd as it's the most common modern init system. You can explicitly specify a different handler if needed.
 
 #### Configuration
 
@@ -164,7 +166,23 @@ The Service module manages system services across different init systems and ope
     name: "nginx"                       # Required: Service name
     state: "started"                    # Required: started, stopped, restarted, reloaded
     enabled: true                       # Optional: Enable/disable service at boot
+    handler: "systemd"                  # Optional: systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
 ```
+
+#### Handler Field
+
+The `handler` field allows you to explicitly specify which service manager to use:
+
+- `systemd`: Use systemd (most modern Linux distributions)
+- `sysv`: Use SysV init (older Linux systems)
+- `openrc`: Use OpenRC (Gentoo, Alpine Linux)
+- `launchctl`: Use launchctl (macOS)
+- `windows`: Use Windows Service Control Manager
+
+If the `handler` field is not specified:
+- **Linux**: Defaults to systemd, then attempts to auto-detect (sysv, openrc)
+- **macOS**: Uses launchctl
+- **Windows**: Uses Windows Service Control Manager
 
 #### States
 
@@ -173,16 +191,38 @@ The Service module manages system services across different init systems and ope
 - `restarted`: Restart the service
 - `reloaded`: Reload service configuration (restart if not supported)
 
+#### SSH and Remote Execution
+
+The Service module executes all commands through the connector system (SSH, WinRM, or local). Commands are executed in a login shell (`bash -l -c`) on Unix systems to ensure proper environment variables (PATH, etc.) are available, which is essential for systemctl and other service management commands to work correctly over SSH.
+
 #### Examples
 
 ```yaml
-# Start and enable a service
+# Start and enable a service (auto-detect handler)
 - name: start-web-server
   module: service
   config:
     name: nginx
     state: started
     enabled: true
+
+# Explicitly use systemd
+- name: start-web-server-systemd
+  module: service
+  config:
+    name: nginx
+    state: started
+    enabled: true
+    handler: systemd
+
+# Use SysV init on older systems
+- name: start-legacy-service
+  module: service
+  config:
+    name: apache2
+    state: started
+    enabled: true
+    handler: sysv
 
 # Stop and disable a service
 - name: stop-unnecessary-service

@@ -1,0 +1,70 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: service-management-example
+  version: "1.0.0"
+  description: Example of service management with different handlers
+
+targets:
+  - all
+
+steps:
+  # Example 1: Auto-detect service manager (defaults to systemd on Linux)
+  - name: ensure-nginx-running-auto
+    module: service
+    config:
+      name: nginx
+      state: started
+      enabled: true
+
+  # Example 2: Explicitly use systemd
+  - name: ensure-nginx-running-systemd
+    module: service
+    config:
+      name: nginx
+      state: started
+      enabled: true
+      handler: systemd
+
+  # Example 3: Explicitly use SysV init
+  - name: ensure-apache-running-sysv
+    module: service
+    config:
+      name: apache2
+      state: started
+      enabled: true
+      handler: sysv
+
+  # Example 4: Explicitly use OpenRC
+  - name: ensure-postgresql-running-openrc
+    module: service
+    config:
+      name: postgresql
+      state: started
+      enabled: true
+      handler: openrc
+
+  # Example 5: Service restart
+  - name: restart-nginx
+    module: service
+    config:
+      name: nginx
+      state: restarted
+      handler: systemd
+
+  # Example 6: Service reload
+  - name: reload-nginx
+    module: service
+    config:
+      name: nginx
+      state: reloaded
+      handler: systemd
+
+  # Example 7: Disable a service
+  - name: disable-service
+    module: service
+    config:
+      name: httpd
+      state: stopped
+      enabled: false
+      handler: systemd
