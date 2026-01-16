@@ -220,5 +220,10 @@ func NewSSHManager(logger logger.Logger) connector.Manager {
 
 // NewSSHManagerWithConfig creates a new SSH connection manager with custom config
 func NewSSHManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) connector.Manager {
-	return NewConnectionManagerWithConfig(logger, timeout, keepAlive)
+	return NewConnectionManagerWithConfigAndInteractive(logger, timeout, keepAlive, true) // Default to interactive
+}
+
+// NewSSHManagerWithConfigAndInteractive creates a new SSH connection manager with custom config and interactive flag
+func NewSSHManagerWithConfigAndInteractive(logger logger.Logger, timeout, keepAlive time.Duration, interactive bool) connector.Manager {
+	return NewConnectionManagerWithConfigAndInteractive(logger, timeout, keepAlive, interactive)
 }

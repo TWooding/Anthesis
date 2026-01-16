@@ -73,6 +73,7 @@ func (c *Container) Initialize(cfgFile string, verbose bool, inventoriesFile str
 		cfg.MaxParallel,
 		sshTimeout,
 		keepAliveDuration,
+		true, // CLI mode: allow interactive prompts
 	)
 
 	return nil

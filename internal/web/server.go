@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-contrib/sessions"
@@ -33,15 +35,17 @@ var templateFS embed.FS
 
 // Server represents the web server
 type Server struct {
-	router           *gin.Engine
-	logger           logger.Logger
-	port             string
-	db               *sql.DB
-	executor         *executor.Executor
-	inventoryManager *inventory.MultiInventoryManager
-	scheduler        *Scheduler
-	server           *http.Server
-	handlers         *handlers.Handlers
+	router            *gin.Engine
+	logger            logger.Logger
+	port              string
+	db                *sql.DB
+	executor          *executor.Executor
+	inventoryManager  *inventory.MultiInventoryManager
+	scheduler         *Scheduler
+	server            *http.Server
+	handlers          *handlers.Handlers
+	runningExecutions map[int64]context.CancelFunc
+	runningMutex      sync.Mutex
 }
 
 // NewServer creates a new web server instance
@@ -75,7 +79,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	if !sshKeepAlive {
 		keepAliveDuration = 0
 	}
-	exec := executor.NewWithConfig(logger, inventoryManager, maxParallel, sshTimeout, keepAliveDuration)
+	exec := executor.NewWithConfig(logger, inventoryManager, maxParallel, sshTimeout, keepAliveDuration, false) // Webserver mode: non-interactive
 
 	// Initialize database
 	db, err := sql.Open("sqlite", "./anthesis.db")
@@ -85,18 +89,25 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	}
 
 	server := &Server{
-		router:           r,
-		logger:           logger,
-		port:             port,
-		db:               db,
-		executor:         exec,
-		inventoryManager: inventoryManager,
+		router:            r,
+		logger:            logger,
+		port:              port,
+		db:                db,
+		executor:          exec,
+		inventoryManager:  inventoryManager,
+		runningExecutions: make(map[int64]context.CancelFunc),
 	}
 
 	// Initialize database tables
 	if err := database.InitDB(db, logger); err != nil {
 		logger.Error("Failed to initialize database", "error", err)
 		panic(err) // In production, handle this better
+	}
+
+	// Clean up stale executions from previous server shutdowns
+	if err := server.cleanupStaleExecutions(); err != nil {
+		logger.Warn("Failed to cleanup stale executions", "error", err)
+		// Continue anyway
 	}
 
 	// Initialize handlers
@@ -475,6 +486,7 @@ func (s *Server) UpdateHost(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
+		ID           string `json:"id"`
 		Address      string `json:"address" binding:"required"`
 		Port         int    `json:"port"`
 		User         string `json:"user"`
@@ -496,8 +508,14 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		req.Port = 22
 	}
 
-	_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Status, id)
+	// Use the new ID if provided, otherwise keep the old one
+	updateID := id
+	if req.ID != "" {
+		updateID = req.ID
+	}
+
+	_, err := s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		updateID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -549,11 +567,16 @@ func (s *Server) GetExecutions(c *gin.Context) {
 	var executions []gin.H
 	for rows.Next() {
 		var id, playbookId int
-		var playbookName, status, startedAt, finishedAt, results string
+		var playbookName, status, startedAt, results string
+		var finishedAt sql.NullString
 		err := rows.Scan(&id, &playbookId, &playbookName, &status, &startedAt, &finishedAt, &results)
 		if err != nil {
 			s.logger.Error("Failed to scan execution row", "error", err)
 			continue
+		}
+		finishedAtStr := ""
+		if finishedAt.Valid {
+			finishedAtStr = finishedAt.String
 		}
 		executions = append(executions, gin.H{
 			"id":            id,
@@ -561,7 +584,7 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			"playbook_name": playbookName,
 			"status":        status,
 			"started_at":    startedAt,
-			"finished_at":   finishedAt,
+			"finished_at":   finishedAtStr,
 			"results":       results,
 		})
 	}
@@ -573,6 +596,25 @@ func (s *Server) GetExecutions(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"executions": executions})
+}
+
+// cleanupStaleExecutions marks executions that were running when the server shut down as failed
+func (s *Server) cleanupStaleExecutions() error {
+	// Mark ALL running executions as failed since the server restart means the goroutines are gone
+	result, err := s.db.Exec(`
+		UPDATE executions 
+		SET status = 'failed', finished_at = ?, results = ?
+		WHERE status = 'running'
+	`, time.Now(), `{"error": "Execution interrupted by server restart"}`)
+
+	if err != nil {
+		return fmt.Errorf("failed to cleanup stale executions: %w", err)
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	s.logger.Info("Cleaned up stale executions on server restart", "count", rowsAffected)
+
+	return nil
 }
 
 // clearExecutions deletes all execution records
@@ -626,6 +668,7 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 	if err != nil {
 		s.logger.Error("Failed to check running executions", "error", err)
 	}
+	s.logger.Debug("Checked for running executions", "playbook_id", id, "running_count", runningCount)
 	if runningCount > 0 {
 		// Return existing running execution info
 		var existingExecID int64
@@ -669,11 +712,26 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
+		// Store cancel function for potential stopping
+		s.runningMutex.Lock()
+		s.runningExecutions[executionID] = cancel
+		s.runningMutex.Unlock()
+
+		// Clean up when done
+		defer func() {
+			s.runningMutex.Lock()
+			delete(s.runningExecutions, executionID)
+			s.runningMutex.Unlock()
+		}()
+
 		execResult, err := s.executor.Apply(ctx, pb)
 		status := "completed"
 		if err != nil {
 			status = "failed"
 			s.logger.Error("Playbook execution failed", "error", err)
+		} else if ctx.Err() == context.Canceled {
+			status = "stopped"
+			s.logger.Info("Playbook execution stopped", "execution_id", executionID)
 		} else if execResult.Failed > 0 {
 			// Mark as failed if any host failed, depending on policy.
 			// Currently Apply returns nil err even if hosts fail, unless execution error.
@@ -698,6 +756,46 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		"playbook_id":  id,
 		"execution_id": executionID,
 	})
+}
+
+// StopExecution stops a running playbook execution
+func (s *Server) StopExecution(c *gin.Context) {
+	idStr := c.Param("id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid execution ID"})
+		return
+	}
+
+	// Check if execution is running
+	s.runningMutex.Lock()
+	cancel, exists := s.runningExecutions[id]
+	s.runningMutex.Unlock()
+
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Execution not found or not running"})
+		return
+	}
+
+	// Cancel the execution
+	cancel()
+
+	// Remove from running executions map
+	s.runningMutex.Lock()
+	delete(s.runningExecutions, id)
+	s.runningMutex.Unlock()
+
+	// Update status to stopped immediately (in case the goroutine hasn't finished yet)
+	_, err = s.db.Exec("UPDATE executions SET status = ?, finished_at = ? WHERE id = ? AND status = 'running'",
+		"stopped", time.Now(), id)
+	if err != nil {
+		s.logger.Error("Failed to update execution status to stopped", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to stop execution"})
+		return
+	}
+
+	s.logger.Info("Execution stopped", "execution_id", id)
+	c.JSON(http.StatusOK, gin.H{"message": "Execution stopped successfully"})
 }
 
 // PlanPlaybook generates an execution plan for a playbook

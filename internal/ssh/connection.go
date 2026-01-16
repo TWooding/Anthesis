@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -37,6 +36,7 @@ type ConnectionManager struct {
 	logger      logger.Logger
 	timeout     time.Duration
 	keepAlive   time.Duration
+	interactive bool
 }
 
 // ConnectionConfig holds SSH connection configuration
@@ -67,11 +67,17 @@ func NewConnectionManager(logger logger.Logger) *ConnectionManager {
 
 // NewConnectionManagerWithConfig creates a new SSH connection manager with custom config
 func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) *ConnectionManager {
+	return NewConnectionManagerWithConfigAndInteractive(logger, timeout, keepAlive, true) // Default to interactive for backward compatibility
+}
+
+// NewConnectionManagerWithConfigAndInteractive creates a new SSH connection manager with custom config and interactive flag
+func NewConnectionManagerWithConfigAndInteractive(logger logger.Logger, timeout, keepAlive time.Duration, interactive bool) *ConnectionManager {
 	manager := &ConnectionManager{
 		connections: make(map[string]*Connection),
 		logger:      logger,
 		timeout:     timeout,
 		keepAlive:   keepAlive,
+		interactive: interactive,
 	}
 
 	// Initialize and start the signal handler
@@ -128,8 +134,8 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	// Password authentication
 	if config.Password != "" {
 		authMethods = append(authMethods, ssh.Password(config.Password))
-	} else {
-		// Add password auth that prompts user when no password is provided
+	} else if cm.interactive {
+		// Only add interactive password prompt when interactive mode is enabled
 		authMethods = append(authMethods, ssh.PasswordCallback(func() (string, error) {
 			fmt.Printf("SSH Password for %s@%s: ", config.User, config.Host)
 
@@ -426,7 +432,7 @@ func (cm *ConnectionManager) CleanupConnections() {
 // readPasswordFromTerminal reads a password from the terminal without echoing
 func readPasswordFromTerminal() (string, error) {
 	// Get the file descriptor for stdin
-	fd := int(syscall.Stdin)
+	fd := int(os.Stdin.Fd())
 
 	// Read the password without echoing to the screen
 	password, err := term.ReadPassword(fd)

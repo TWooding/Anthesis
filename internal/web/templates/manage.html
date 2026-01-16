@@ -400,7 +400,7 @@
                         editingHostId = id;
                         document.getElementById('host-modal-title').textContent = 'Edit Host';
                         document.getElementById('host-id').value = host.id;
-                        document.getElementById('host-id').readOnly = true;
+                        document.getElementById('host-id').readOnly = false;
                         document.getElementById('host-address').value = host.address;
                         document.getElementById('host-port').value = host.port;
                         document.getElementById('host-user').value = host.user;
@@ -633,6 +633,7 @@
                         item.className = 'execution-item';
                         const statusClass = exec.status.toLowerCase();
                         const resultsHtml = exec.results ? `<div class="execution-results">${exec.results}</div>` : '';
+                        const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${exec.id})">Stop</button>` : '';
                         item.innerHTML = `
                             <h3>Execution #${exec.id}</h3>
                             <p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'} (ID: ${exec.playbook_id})</p>
@@ -642,6 +643,7 @@
                                 <p><strong>Finished:</strong> ${exec.finished_at || 'N/A'}</p>
                             </div>
                             ${resultsHtml}
+                            ${stopButton}
                         `;
                         list.appendChild(item);
                     });
@@ -650,6 +652,25 @@
                     console.error('Error loading executions:', error);
                     document.getElementById('execution-list').innerHTML = '<p>Error loading executions.</p>';
                 });
+        }
+
+        function stopExecution(id) {
+            if (confirm('Are you sure you want to stop this execution?')) {
+                fetch(`/api/v1/executions/${id}/stop`, { method: 'POST' })
+                    .then(response => response.json())
+                    .then(result => {
+                        if (result.error) {
+                            alert('Error: ' + result.error);
+                        } else {
+                            alert('Execution stopped successfully');
+                            loadExecutions(); // Refresh the list
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error stopping execution:', error);
+                        alert('Error stopping execution');
+                    });
+            }
         }
 
         function clearHistory() {

@@ -72,15 +72,15 @@ type HostPlan struct {
 
 // New creates a new Executor
 func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executor {
-	return NewWithConfig(logger, invMgr, 10, 30*time.Second, 300*time.Second) // Default values
+	return NewWithConfig(logger, invMgr, 10, 30*time.Second, 300*time.Second, true) // Default to interactive
 }
 
-func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager, maxParallel int, sshTimeout, sshKeepAlive time.Duration) *Executor {
+func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager, maxParallel int, sshTimeout, sshKeepAlive time.Duration, interactive bool) *Executor {
 	// Initialize connector managers for different protocols
 	connManagers := make(map[connector.ConnectionType]connector.Manager)
 
 	// Create SSH connection manager
-	sshManager := ssh.NewSSHManagerWithConfig(logger, sshTimeout, sshKeepAlive)
+	sshManager := ssh.NewSSHManagerWithConfigAndInteractive(logger, sshTimeout, sshKeepAlive, interactive)
 	connManagers[connector.ConnectionTypeSSH] = sshManager
 
 	// Create WinRM connection manager
