@@ -16,7 +16,7 @@ func (d *DebugModule) Version() string {
 	return "1.0.0"
 }
 
-func (d *DebugModule) Apply(ctx context.Context, config interface{}) (*ApplyResult, error) {
+func (d *DebugModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("invalid configuration type")
@@ -34,14 +34,14 @@ func (d *DebugModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 	}, nil
 }
 
-func (d *DebugModule) Plan(ctx context.Context, config interface{}) (*PlanResult, error) {
+func (d *DebugModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	return &PlanResult{
 		WillChange: false,
 		Changes:    []string{"Debug module will output message"},
 	}, nil
 }
 
-func (d *DebugModule) Validate(config interface{}) error {
+func (d *DebugModule) Validate(config any) error {
 	_, ok := config.(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("configuration must be a map")

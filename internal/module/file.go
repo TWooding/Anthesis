@@ -2,15 +2,22 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/ssh"
+)
+
+const (
+	DefaultDirMode  os.FileMode = 0755
+	DefaultFileMode os.FileMode = 0644
 )
 
 // FileModule handles file operations (create, copy, remove, permissions)
@@ -50,7 +57,7 @@ func (f *FileModule) Version() string {
 	return "1.0.0"
 }
 
-func (f *FileModule) Validate(config interface{}) error {
+func (f *FileModule) Validate(config any) error {
 	cfg, ok := config.(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("configuration must be a map")
@@ -67,14 +74,7 @@ func (f *FileModule) Validate(config interface{}) error {
 	}
 
 	validStates := []string{"present", "absent", "directory", "file"}
-	valid := false
-	for _, validState := range validStates {
-		if state == validState {
-			valid = true
-			break
-		}
-	}
-	if !valid {
+	if !slices.Contains(validStates, state) {
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 	}
 
@@ -90,7 +90,7 @@ func (f *FileModule) Validate(config interface{}) error {
 	return nil
 }
 
-func (f *FileModule) Plan(ctx context.Context, config interface{}) (*PlanResult, error) {
+func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (f *FileModule) Plan(ctx context.Context, config interface{}) (*PlanResult,
 	}, nil
 }
 
-func (f *FileModule) Apply(ctx context.Context, config interface{}) (*ApplyResult, error) {
+func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -186,15 +186,25 @@ func (f *FileModule) Apply(ctx context.Context, config interface{}) (*ApplyResul
 	}, nil
 }
 
-func (f *FileModule) parseConfig(config interface{}) (*FileConfig, error) {
+func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 	cfg := &FileConfig{}
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("configuration must be a map")
 	}
 
-	cfg.Path = configMap["path"].(string)
-	cfg.State = configMap["state"].(string)
+	// Safe type assertions with validation
+	path, ok := configMap["path"].(string)
+	if !ok || path == "" {
+		return nil, errors.New("path is required and must be a string")
+	}
+	cfg.Path = path
+
+	state, ok := configMap["state"].(string)
+	if !ok || state == "" {
+		return nil, errors.New("state is required and must be a string")
+	}
+	cfg.State = state
 
 	if mode, ok := configMap["mode"].(string); ok {
 		cfg.Mode = mode
@@ -237,7 +247,7 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, cfg *FileConfig) (bo
 	if !fileExists {
 		// Create directory structure
 		dir := filepath.Dir(cfg.Path)
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, DefaultDirMode); err != nil {
 			return false, fmt.Errorf("failed to create directory %s: %w", dir, err)
 		}
 		changed = true
@@ -245,7 +255,7 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, cfg *FileConfig) (bo
 
 	if cfg.Content != "" {
 		// Write content to file
-		err := os.WriteFile(cfg.Path, []byte(cfg.Content), 0644)
+		err := os.WriteFile(cfg.Path, []byte(cfg.Content), DefaultFileMode)
 		if err != nil {
 			return false, fmt.Errorf("failed to write file %s: %w", cfg.Path, err)
 		}
@@ -257,7 +267,7 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, cfg *FileConfig) (bo
 			return false, fmt.Errorf("failed to read source file %s: %w", cfg.Source, err)
 		}
 
-		err = os.WriteFile(cfg.Path, sourceData, 0644)
+		err = os.WriteFile(cfg.Path, sourceData, DefaultFileMode)
 		if err != nil {
 			return false, fmt.Errorf("failed to copy file to %s: %w", cfg.Path, err)
 		}
@@ -297,7 +307,7 @@ func (f *FileModule) ensureDirectoryPresent(ctx context.Context, cfg *FileConfig
 			if err != nil {
 				return false, fmt.Errorf("failed to remove file %s: %w", cfg.Path, err)
 			}
-			err = os.MkdirAll(cfg.Path, 0755)
+			err = os.MkdirAll(cfg.Path, DefaultDirMode)
 			if err != nil {
 				return false, fmt.Errorf("failed to create directory %s: %w", cfg.Path, err)
 			}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -282,22 +283,12 @@ func (h *Host) MatchesSelector(selector *Selector) bool {
 	switch selector.Operator {
 	case "=":
 		if isGroup {
-			for _, g := range h.Groups {
-				if g == selector.Value {
-					return true
-				}
-			}
-			return false
+			return slices.Contains(h.Groups, selector.Value)
 		}
 		return hostValue == selector.Value
 	case "!=":
 		if isGroup {
-			for _, g := range h.Groups {
-				if g == selector.Value {
-					return false
-				}
-			}
-			return true
+			return !slices.Contains(h.Groups, selector.Value)
 		}
 		return hostValue != selector.Value
 	default:

@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"database/sql"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -23,13 +25,15 @@ import (
 	"github.com/twooding/anthesis/internal/web/routes"
 )
 
+//go:embed templates/*.html
+var templateFS embed.FS
+
 // Server represents the web server
 type Server struct {
 	router           *gin.Engine
 	logger           logger.Logger
 	port             string
 	db               *sql.DB
-	templates        string
 	executor         *executor.Executor
 	inventoryManager *inventory.MultiInventoryManager
 	scheduler        *Scheduler
@@ -82,7 +86,6 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 		logger:           logger,
 		port:             port,
 		db:               db,
-		templates:        "./internal/web/templates/*",
 		executor:         exec,
 		inventoryManager: inventoryManager,
 	}
@@ -108,8 +111,9 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 		panic(err) // In production, handle this better
 	}
 
-	// Load HTML templates
-	r.LoadHTMLGlob(server.templates)
+	// Load HTML templates from embedded filesystem
+	tmpl := template.Must(template.New("").ParseFS(templateFS, "templates/*.html"))
+	r.SetHTMLTemplate(tmpl)
 
 	// Setup routes
 	routes.SetupRoutes(r, server)

@@ -41,7 +41,7 @@ func (s *ShellModule) Version() string {
 	return "1.0.0"
 }
 
-func (s *ShellModule) Validate(config interface{}) error {
+func (s *ShellModule) Validate(config any) error {
 	cfg, ok := config.(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("configuration must be a map")
@@ -55,7 +55,7 @@ func (s *ShellModule) Validate(config interface{}) error {
 	return nil
 }
 
-func (s *ShellModule) Plan(ctx context.Context, config interface{}) (*PlanResult, error) {
+func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -89,7 +89,7 @@ func (s *ShellModule) Plan(ctx context.Context, config interface{}) (*PlanResult
 	}, nil
 }
 
-func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResult, error) {
+func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ func (s *ShellModule) Apply(ctx context.Context, config interface{}) (*ApplyResu
 	}, nil
 }
 
-func (s *ShellModule) parseConfig(config interface{}) (*ShellConfig, error) {
+func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
 	cfg := &ShellConfig{}
 	configMap, ok := config.(map[string]interface{})
 	if !ok {

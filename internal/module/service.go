@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/logger"
@@ -40,7 +41,7 @@ func (s *ServiceModule) Version() string {
 	return "1.0.0"
 }
 
-func (s *ServiceModule) Validate(config interface{}) error {
+func (s *ServiceModule) Validate(config any) error {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("configuration must be a map")
@@ -57,21 +58,14 @@ func (s *ServiceModule) Validate(config interface{}) error {
 	}
 
 	validStates := []string{"started", "stopped", "restarted", "reloaded"}
-	valid := false
-	for _, validState := range validStates {
-		if state == validState {
-			valid = true
-			break
-		}
-	}
-	if !valid {
+	if !slices.Contains(validStates, state) {
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 	}
 
 	return nil
 }
 
-func (s *ServiceModule) Plan(ctx context.Context, config interface{}) (*PlanResult, error) {
+func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -105,7 +99,7 @@ func (s *ServiceModule) Plan(ctx context.Context, config interface{}) (*PlanResu
 	}, nil
 }
 
-func (s *ServiceModule) Apply(ctx context.Context, config interface{}) (*ApplyResult, error) {
+func (s *ServiceModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -162,7 +156,7 @@ func (s *ServiceModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 	}, nil
 }
 
-func (s *ServiceModule) parseConfig(config interface{}) (*ServiceConfig, error) {
+func (s *ServiceModule) parseConfig(config any) (*ServiceConfig, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("configuration must be a map")

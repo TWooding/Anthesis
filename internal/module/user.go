@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"os/user"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,7 +58,7 @@ func (u *UserModule) Version() string {
 	return "1.0.0"
 }
 
-func (u *UserModule) Validate(config interface{}) error {
+func (u *UserModule) Validate(config any) error {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("configuration must be a map")
@@ -75,14 +76,7 @@ func (u *UserModule) Validate(config interface{}) error {
 			return fmt.Errorf("state must be a string")
 		}
 		validStates := []string{"present", "absent"}
-		valid := false
-		for _, validState := range validStates {
-			if stateStr == validState {
-				valid = true
-				break
-			}
-		}
-		if !valid {
+		if !slices.Contains(validStates, stateStr) {
 			return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 		}
 	}
@@ -90,7 +84,7 @@ func (u *UserModule) Validate(config interface{}) error {
 	return nil
 }
 
-func (u *UserModule) Plan(ctx context.Context, config interface{}) (*PlanResult, error) {
+func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	cfg, err := u.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -136,7 +130,7 @@ func (u *UserModule) Plan(ctx context.Context, config interface{}) (*PlanResult,
 	}, nil
 }
 
-func (u *UserModule) Apply(ctx context.Context, config interface{}) (*ApplyResult, error) {
+func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
@@ -200,7 +194,7 @@ func (u *UserModule) Apply(ctx context.Context, config interface{}) (*ApplyResul
 	}, nil
 }
 
-func (u *UserModule) parseConfig(config interface{}) (*UserConfig, error) {
+func (u *UserModule) parseConfig(config any) (*UserConfig, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)

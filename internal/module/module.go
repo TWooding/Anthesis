@@ -15,13 +15,13 @@ type Module interface {
 	Version() string
 
 	// Apply executes the module with the given configuration
-	Apply(ctx context.Context, config interface{}) (*ApplyResult, error)
+	Apply(ctx context.Context, config any) (*ApplyResult, error)
 
 	// Plan generates an execution plan for the module
-	Plan(ctx context.Context, config interface{}) (*PlanResult, error)
+	Plan(ctx context.Context, config any) (*PlanResult, error)
 
 	// Validate validates the module configuration
-	Validate(config interface{}) error
+	Validate(config any) error
 }
 
 // ApplyResult contains the result of a module execution

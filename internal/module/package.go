@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,12 +41,7 @@ type PackagesConfig struct {
 var validPackageManagers = []string{"auto", "apt", "yum", "dnf", "pacman", "brew", "chocolatey", "winget"}
 
 func isValidPackageManager(pm string) bool {
-	for _, v := range validPackageManagers {
-		if pm == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(validPackageManagers, pm)
 }
 
 // NewPackageModule creates a new package module
@@ -65,7 +61,7 @@ func (p *PackageModule) Version() string {
 	return "1.0.0"
 }
 
-func (p *PackageModule) Validate(config interface{}) error {
+func (p *PackageModule) Validate(config any) error {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("configuration must be a map")
@@ -118,14 +114,7 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 	}
 
 	validStates := []string{"present", "absent", "latest"}
-	valid := false
-	for _, validState := range validStates {
-		if state == validState {
-			valid = true
-			break
-		}
-	}
-	if !valid {
+	if !slices.Contains(validStates, state) {
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 	}
 
@@ -142,7 +131,7 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 	return nil
 }
 
-func (p *PackageModule) Plan(ctx context.Context, config interface{}) (*PlanResult, error) {
+func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	configMap := config.(map[string]interface{})
 	changes := []string{}
 	willChange := true
@@ -188,7 +177,7 @@ func (p *PackageModule) Plan(ctx context.Context, config interface{}) (*PlanResu
 	}, nil
 }
 
-func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyResult, error) {
+func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
@@ -245,23 +234,11 @@ func (p *PackageModule) Apply(ctx context.Context, config interface{}) (*ApplyRe
 				return nil, fmt.Errorf("failed to detect package manager: %w", err)
 			}
 
-			if strings.Contains(detectResult.Stdout, "apt-get") {
-				packageManager = "apt"
-			} else if strings.Contains(detectResult.Stdout, "yum") {
-				packageManager = "yum"
-			} else if strings.Contains(detectResult.Stdout, "dnf") {
-				packageManager = "dnf"
-			} else if strings.Contains(detectResult.Stdout, "pacman") {
-				packageManager = "pacman"
-			} else if strings.Contains(detectResult.Stdout, "brew") {
-				packageManager = "brew"
-			} else if strings.Contains(detectResult.Stdout, "choco") {
-				packageManager = "chocolatey"
-			} else if strings.Contains(detectResult.Stdout, "winget") {
-				packageManager = "winget"
-			} else {
+			detectedPM := detectPackageManagerFromOutput(detectResult.Stdout)
+			if detectedPM == "" {
 				return nil, fmt.Errorf("no supported package manager found on host %s", hostID)
 			}
+			packageManager = detectedPM
 		} else {
 			packageManager = specifiedPM
 		}
@@ -570,6 +547,26 @@ func (p *PackageModule) handleLocalPackage(ctx context.Context, packageManager, 
 	}
 
 	return false, nil
+}
+
+// detectPackageManagerFromOutput detects package manager from command output
+func detectPackageManagerFromOutput(output string) string {
+	pmMap := map[string]string{
+		"apt-get": "apt",
+		"yum":     "yum",
+		"dnf":     "dnf",
+		"pacman":  "pacman",
+		"brew":    "brew",
+		"choco":   "chocolatey",
+		"winget":  "winget",
+	}
+
+	for key, pm := range pmMap {
+		if strings.Contains(output, key) {
+			return pm
+		}
+	}
+	return ""
 }
 
 // handleRemotePackage handles package operations on a remote host
