@@ -64,15 +64,12 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 	defer cm.mutex.Unlock()
 
 	// Check if we already have a connection
-	if conn, exists := cm.connections[key]; exists {
+	if conn, exists := cm.connections[key]; exists && conn != nil {
 		conn.mutex.RLock()
-		if conn != nil {
-			conn.lastUsed = time.Now()
-			conn.mutex.RUnlock()
-			cm.logger.Debug("Reusing existing WinRM connection", "key", key)
-			return conn, nil
-		}
+		conn.lastUsed = time.Now()
 		conn.mutex.RUnlock()
+		cm.logger.Debug("Reusing existing WinRM connection", "key", key)
+		return conn, nil
 	}
 
 	// Create new connection
