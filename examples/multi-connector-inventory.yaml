@@ -1,0 +1,100 @@
+---
+# Multi-Connector Inventory Example
+# This demonstrates using different connector types for different hosts
+
+metadata:
+  name: multi-connector-inventory
+  description: Example inventory showing SSH, WinRM, and local connectors
+
+hosts:
+  # Linux server using SSH with key authentication
+  - id: linux-web-01
+    address: 192.168.1.100
+    port: 22
+    user: ubuntu
+    connector_type: ssh
+    auth_method: ssh_key
+    key_file: ~/.ssh/id_rsa
+    groups:
+      - webservers
+      - linux
+
+  # Linux server using SSH with password authentication
+  - id: linux-db-01
+    address: 192.168.1.101
+    port: 22
+    user: admin
+    connector_type: ssh
+    auth_method: password
+    password: "changeme"  # Not recommended - use SSH keys instead
+    sudo_password: "changeme"
+    groups:
+      - databases
+      - linux
+
+  # Windows server using WinRM over HTTPS
+  - id: windows-app-01
+    address: 192.168.1.200
+    port: 5986
+    user: Administrator
+    connector_type: winrm
+    password: "ComplexP@ssw0rd"
+    metadata:
+      winrm_use_https: "true"
+      winrm_insecure: "false"  # Validate SSL certificate
+    groups:
+      - appservers
+      - windows
+
+  # Windows server using WinRM over HTTP (less secure)
+  - id: windows-app-02
+    address: 192.168.1.201
+    port: 5985
+    user: Administrator
+    connector_type: winrm
+    password: "ComplexP@ssw0rd"
+    metadata:
+      winrm_use_https: "false"
+      winrm_insecure: "true"
+    groups:
+      - appservers
+      - windows
+
+  # Localhost using local connector (no SSH/WinRM)
+  - id: localhost
+    address: localhost
+    connector_type: local
+    groups:
+      - local
+
+groups:
+  - name: webservers
+    hosts:
+      - linux-web-01
+      
+  - name: databases
+    hosts:
+      - linux-db-01
+      
+  - name: appservers
+    hosts:
+      - windows-app-01
+      - windows-app-02
+      
+  - name: linux
+    hosts:
+      - linux-web-01
+      - linux-db-01
+    vars:
+      ansible_os_family: Debian
+      
+  - name: windows
+    hosts:
+      - windows-app-01
+      - windows-app-02
+    vars:
+      ansible_os_family: Windows
+      
+  - name: local
+    hosts:
+      - localhost

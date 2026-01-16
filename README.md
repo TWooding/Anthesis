@@ -10,6 +10,8 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 - **High Performance**: Built with Go for fast, concurrent execution
 - **Strong Typing**: Built-in type system for variables and return values
 - **Modern Architecture**: Designed for cloud-native environments
+- **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
+- **Connection Pooling**: Efficient session reuse across multiple operations
 - **Developer Experience**: First-class IDE support with LSP
 - **Modular Design**: Composable modules for better reusability
 - **Declarative State**: Move from imperative tasks to declarative resource definitions
@@ -64,8 +66,8 @@ Anthesis follows a modular architecture with clear separation of concerns:
          └───────────────────────┼───────────────────────┘
                                  │
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Inventory     │    │      SSH        │    │    Logger       │
-│  Management     │    │  Connections    │    │   (Zap)         │
+│   Inventory     │    │   Connectors    │    │    Logger       │
+│  Management     │    │ (SSH/WinRM/Loc) │    │   (Zap)         │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
          │                       │                       │
          └───────────────────────┼───────────────────────┘
@@ -125,7 +127,7 @@ type Module interface {
 
 ### Inventory
 
-Inventory management with support for static hosts and planned dynamic discovery:
+Inventory management with support for static hosts, multiple connector types, and planned dynamic discovery:
 
 ```yaml
 apiVersion: anthesis/v1
@@ -134,19 +136,33 @@ metadata:
   name: production
   description: "Production environment"
 
-static_hosts:
+hosts:
   - id: web-01
     address: 192.168.1.10
     port: 22
     user: admin
-    auth_method: key
+    connector_type: ssh  # SSH for Linux
+    auth_method: ssh_key
     key_file: ~/.ssh/id_rsa
+    groups:
+      - webservers
+  
+  - id: app-01
+    address: 192.168.1.20
+    port: 5986
+    user: Administrator
+    connector_type: winrm  # WinRM for Windows
+    password: "SecurePass"
+    groups:
+      - appservers
 
 groups:
-  webservers:
-    selector: "role=web"
+  - name: webservers
     vars:
       nginx_port: 80
+  - name: appservers
+    vars:
+      iis_port: 8080
 ```
 
 ### Scheduled Jobs
@@ -260,6 +276,7 @@ For comprehensive documentation, see the [docs/](docs/) directory.
 - **[Web API Documentation](docs/api.md)**: Complete RESTful API reference
 - **[Modules Documentation](docs/modules.md)**: Detailed module reference
 - **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management
+- **[Connector Architecture](docs/connector-architecture.md)**: Multi-protocol connector system (SSH, WinRM, local)
 - **[SSH Connectivity](docs/ssh-connectivity.md)**: SSH connection and authentication guide
 - **[Infrastructure](docs/infrastructure.md)**: Internal architecture and implementation details
 

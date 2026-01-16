@@ -12,9 +12,10 @@ metadata:
     environment: test
     team: platform
 
-static_hosts:
-  - id: server-01
+hosts:
+  - hostname: server-01
     address: 10.0.0.1
+    connector_type: ssh
     port: 22
     user: admin
     auth_method: key
@@ -42,18 +43,24 @@ groups:
       mysql_port: 3306
       backup_enabled: false
 
-static_hosts:
-  - id: web-01
+hosts:
+  - hostname: web-01
     address: 10.0.0.10
+    connector_type: ssh
     port: 22
     user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
     groups: [webservers]
     vars:
       role: web
-  - id: db-01
+  - hostname: db-01
     address: 10.0.0.20
+    connector_type: ssh
     port: 22
     user: admin
+    auth_method: key
+    key_file: ~/.ssh/id_rsa
     groups: [databases]
     vars:
       role: db

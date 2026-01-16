@@ -2,15 +2,18 @@
 
 This document describes how Anthesis handles SSH connectivity for remote infrastructure management.
 
+> **Note**: SSH is one of several connectors supported by Anthesis. See [Connector Architecture](connector-architecture.md) for information about WinRM, local execution, and the overall connector system.
+
 ## SSH Connection Manager
 
 Anthesis includes a sophisticated SSH connection manager that provides:
 
-- **Connection Pooling**: Reuse SSH connections across multiple operations
+- **Connection Pooling**: Reuse SSH connections across multiple operations within a playbook run
 - **Automatic Reconnection**: Handle connection failures gracefully
 - **Multiple Authentication Methods**: Support for passwords, SSH keys, and SSH agent
 - **Cross-Platform Support**: Works on Windows, macOS, and Linux
 - **Security**: Implements best practices for SSH connectivity
+- **Protocol Abstraction**: Implements the generic connector interface for seamless integration
 
 ## Configuration
 
@@ -31,15 +34,16 @@ connections:
 ```yaml
 # Individual host SSH configuration
 hosts:
-  web-server-1:
+  - id: web-server-1
     address: "10.0.1.10"
     port: 22
     user: "ubuntu"
-    ssh:
-      private_key_path: "~/.ssh/id_rsa"
-      use_agent: true
-      timeout: 30
+    connector_type: ssh  # Optional - SSH is default
+    auth_method: ssh_key
+    key_file: "~/.ssh/id_rsa"
 ```
+
+**New in Connector Architecture**: The `connector_type` field allows you to specify which protocol to use. Set to `ssh` for SSH connectivity (this is the default if omitted).
 
 ## Authentication Methods
 
@@ -47,37 +51,36 @@ hosts:
 
 ```yaml
 hosts:
-  production-server:
+  - id: production-server
     address: "prod.example.com"
     user: "deploy"
-    ssh:
-      private_key_path: "/path/to/private/key"
-      # or provide key data directly
-      private_key_data: |
-        -----BEGIN OPENSSH PRIVATE KEY-----
-        ...
-        -----END OPENSSH PRIVATE KEY-----
+    connector_type: ssh
+    auth_method: ssh_key
+    key_file: "/path/to/private/key"
 ```
 
 ### 2. SSH Agent Authentication
 
 ```yaml
 hosts:
-  development-server:
+  - id: development-server
     address: "dev.example.com"
     user: "developer"
-    ssh:
-      use_agent: true             # Use SSH agent for authentication
+    connector_type: ssh
+    auth_method: agent  # Use SSH agent for authentication
 ```
 
 ### 3. Password Authentication
 
-Anthesis supports two ways of handling password authentication:
+Anthesis supports password authentication for SSH:
 
 ```yaml
-# Option 1: Explicitly providing a password (not recommended for production)
+# Explicitly providing a password (not recommended for production)
 hosts:
-  legacy-server:
+  - id: legacy-server
+    connector_type: ssh
+    auth_method: password
+    password: "your-password-here"  # Consider using environment variables
     address: "legacy.example.com"
     user: "admin"
     password: "secure_password"  # Not recommended - use vault integration in production

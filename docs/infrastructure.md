@@ -12,7 +12,8 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 - **CLI Application**: Full-featured command-line interface with `apply` and `inventories` commands, and a `version` flag
 - **Module System**: Extensible module architecture with Apply/Plan/Validate lifecycle
 - **Inventory Management**: Multi-inventory support with static hosts (dynamic cloud discovery planned)
-- **SSH Connectivity**: Secure remote execution with connection pooling
+- **Connector Architecture**: Protocol-agnostic connection layer supporting SSH, WinRM, and local execution
+- **Connection Pooling**: Persistent connections with session reuse across module executions
 - **Parallel Execution**: Concurrent task execution across multiple targets
 - **Structured Logging**: Production-ready logging with Zap
 - **Configuration Management**: YAML-based configuration with Viper
@@ -46,38 +47,86 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 - **Built-in Modules**: File, package, service, shell, and debug modules
 - **Extensible Architecture**: Easy to add new modules
 
+### Connector Architecture ✅ IMPLEMENTED
+
+**Current Capabilities:**
+- **Protocol Abstraction**: Generic `Connection` and `Manager` interfaces for any protocol
+- **SSH Connector**: Full implementation with connection pooling and session reuse
+- **WinRM Connector**: Stub implementation ready for Windows management
+- **Local Connector**: Direct localhost execution without network overhead
+- **Session Reuse**: Connections pooled and reused across multiple module executions
+- **Multi-Protocol Support**: Single playbook can target both Linux (SSH) and Windows (WinRM) hosts
+
+**Architecture:**
+```
+┌─────────────────┐
+│    Modules      │  Depend on connector.Manager interface
+└────────┬────────┘
+         │
+┌────────▼────────┐
+│   Connector     │  Protocol-agnostic abstraction
+│   Interface     │
+└────────┬────────┘
+         │
+    ┌────┴─────┬──────────┬─────────┐
+    │          │          │         │
+┌───▼───┐  ┌──▼────┐  ┌──▼───┐  ┌─▼────┐
+│  SSH  │  │ WinRM │  │Local │  │Future│
+└───────┘  └───────┘  └──────┘  └──────┘
+```
+
+See [Connector Architecture](connector-architecture.md) for detailed information.
+
 ### Inventory Management ✅ IMPLEMENTED
 
 **Current Capabilities:**
 - **Multi-Inventory Support**: Multiple inventory files with YAML document separators
-- **Static Inventory**: Direct host definitions with SSH authentication
+- **Static Inventory**: Direct host definitions with multiple connector types
 - **Dynamic Discovery**: Planned cloud provider integration (AWS EC2, Kubernetes)
 - **Host Groups**: Logical grouping with selectors and variables
-- **Authentication Methods**: SSH key and password authentication
+- **Connector Selection**: Per-host connector type specification (SSH, WinRM, local)
+- **Authentication Methods**: SSH key, password, and agent authentication
 
-**Example Inventory:**
+**Example Multi-Protocol Inventory:**
 ```yaml
 ---
 apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: production
-  description: "Production environment"
+  description: "Production environment with mixed OS"
 
-static_hosts:
+hosts:
   - id: web-01
     address: 192.168.1.10
     port: 22
     user: admin
-    auth_method: key
+    connector_type: ssh  # Linux server
+    auth_method: ssh_key
     key_file: ~/.ssh/id_rsa
+    groups:
+      - webservers
+      - linux
+  
+  - id: app-01
+    address: 192.168.1.20
+    port: 5986
+    user: Administrator
+    connector_type: winrm  # Windows server
+    password: "SecurePassword"
+    metadata:
+      winrm_use_https: "true"
+    groups:
+      - appservers
+      - windows
 
 groups:
-  webservers:
-    selector:
-      - "role=web"
+  - name: webservers
     vars:
       nginx_port: 80
+  - name: appservers
+    vars:
+      iis_port: 8080
 ```
 
 ### State Management 🚧 PARTIALLY IMPLEMENTED
