@@ -76,7 +76,9 @@ func init() {
 }
 
 func runInventoriesListAll(cmd *cobra.Command) error {
-	inventoryNames := multiInventoryMgr.ListInventories()
+	invMgr := appContainer.InventoryManager()
+
+	inventoryNames := invMgr.ListInventories()
 
 	if len(inventoryNames) == 0 {
 		fmt.Println("No inventories loaded. Use --inventories <file> flag to load the inventories.")
@@ -87,7 +89,7 @@ func runInventoriesListAll(cmd *cobra.Command) error {
 	fmt.Println("==================")
 
 	for _, name := range inventoryNames {
-		config, exists := multiInventoryMgr.GetInventoryConfig(name)
+		config, exists := invMgr.GetInventoryConfig(name)
 		if !exists {
 			continue
 		}
@@ -106,7 +108,7 @@ func runInventoriesListAll(cmd *cobra.Command) error {
 		}
 
 		// Count hosts and groups
-		inventory, _ := multiInventoryMgr.GetInventory(name)
+		inventory, _ := invMgr.GetInventory(name)
 		hosts := inventory.GetHosts()
 		fmt.Printf("  Hosts: %d\n", len(hosts))
 		fmt.Printf("  Groups: %d\n", len(config.Groups))
@@ -117,17 +119,19 @@ func runInventoriesListAll(cmd *cobra.Command) error {
 }
 
 func runInventoriesList(cmd *cobra.Command, inventoryName string) error {
+	invMgr := appContainer.InventoryManager()
+
 	if inventoryName == "" {
 		// List all inventories briefly
 		return runInventoriesListAll(cmd)
 	}
 
-	inventory, exists := multiInventoryMgr.GetInventory(inventoryName)
+	inventory, exists := invMgr.GetInventory(inventoryName)
 	if !exists {
 		return fmt.Errorf("inventory '%s' not found. Use --inventories <file> flag", inventoryName)
 	}
 
-	config, _ := multiInventoryMgr.GetInventoryConfig(inventoryName)
+	config, _ := invMgr.GetInventoryConfig(inventoryName)
 
 	fmt.Printf("Hosts in inventory: %s\n", inventoryName)
 	if config.Metadata.Description != "" {
@@ -153,13 +157,16 @@ func runInventoriesList(cmd *cobra.Command, inventoryName string) error {
 }
 
 func runInventoriesDiscover(cmd *cobra.Command, inventoryName string) error {
+	log := appContainer.Logger()
+	invMgr := appContainer.InventoryManager()
+
 	if inventoryName == "" {
 		// Run discovery on all inventories
 		log.Info("Running discovery on all inventories")
-		return multiInventoryMgr.DiscoverAll(cmd.Context())
+		return invMgr.DiscoverAll(cmd.Context())
 	}
 
-	inventory, exists := multiInventoryMgr.GetInventory(inventoryName)
+	inventory, exists := invMgr.GetInventory(inventoryName)
 	if !exists {
 		return fmt.Errorf("inventory '%s' not found", inventoryName)
 	}
@@ -169,16 +176,18 @@ func runInventoriesDiscover(cmd *cobra.Command, inventoryName string) error {
 }
 
 func runInventoriesGroups(cmd *cobra.Command, inventoryName string) error {
+	invMgr := appContainer.InventoryManager()
+
 	if inventoryName == "" {
 		return fmt.Errorf("inventory name is required. Use: anthesis inventories groups <inventory-name>")
 	}
 
-	inventory, exists := multiInventoryMgr.GetInventory(inventoryName)
+	inventory, exists := invMgr.GetInventory(inventoryName)
 	if !exists {
 		return fmt.Errorf("inventory '%s' not found", inventoryName)
 	}
 
-	config, _ := multiInventoryMgr.GetInventoryConfig(inventoryName)
+	config, _ := invMgr.GetInventoryConfig(inventoryName)
 
 	fmt.Printf("Groups in inventory: %s\n", inventoryName)
 	fmt.Println("=" + fmt.Sprintf("%*s", len(inventoryName)+20, ""))

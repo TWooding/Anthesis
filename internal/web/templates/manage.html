@@ -281,8 +281,14 @@
                     <input type="text" id="host-user">
                 </div>
                 <div class="form-group">
-                    <label for="host-password">Password:</label>
+                    <label for="host-password">SSH Password (optional):</label>
                     <input type="password" id="host-password">
+                    <small style="color: #666;">For SSH password authentication. Leave empty if using SSH keys.</small>
+                </div>
+                <div class="form-group">
+                    <label for="host-sudo-password">Sudo Password (optional):</label>
+                    <input type="password" id="host-sudo-password">
+                    <small style="color: #666;">Password for sudo operations. Required if NOPASSWD sudo is not configured.</small>
                 </div>
                 <div class="form-group">
                     <label for="host-key-file">Key File:</label>
@@ -412,6 +418,7 @@
                 port: parseInt(document.getElementById('host-port').value),
                 user: document.getElementById('host-user').value,
                 password: document.getElementById('host-password').value,
+                sudo_password: document.getElementById('host-sudo-password').value,
                 key_file: document.getElementById('host-key-file').value,
                 auth_method: document.getElementById('host-auth-method').value,
                 groups: document.getElementById('host-groups').value

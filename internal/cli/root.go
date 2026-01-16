@@ -5,19 +5,19 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-	"github.com/twooding/anthesis/internal/inventory"
-	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/container"
 )
 
+// CLI flags
 var (
-	cfgFile           string
-	verbose           bool
-	inventoriesFile   string
-	log               logger.Logger
-	multiInventoryMgr *inventory.MultiInventoryManager
-	versionFlag       bool
+	cfgFile         string
+	verbose         bool
+	inventoriesFile string
+	versionFlag     bool
 )
+
+// Global container instance
+var appContainer *container.Container
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
@@ -33,33 +33,19 @@ with better performance, developer experience, and cloud-native architecture.`,
 		}
 		cmd.Usage()
 	},
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		// Get log level from config, default to info
-		logLevel := viper.GetString("log_level")
-		if logLevel == "" {
-			logLevel = "info"
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// Initialize the container with configuration
+		appContainer = container.New()
+		if err := appContainer.Initialize(cfgFile, verbose, inventoriesFile); err != nil {
+			return fmt.Errorf("failed to initialize application: %w", err)
 		}
 
-		// Override with verbose flag if set
-		if verbose {
-			logLevel = "debug"
+		// Log config file if used
+		if cfgUsed := appContainer.Config().ConfigFileUsed(); cfgUsed != "" {
+			fmt.Println("Using config file:", cfgUsed)
 		}
 
-		// Initialize logger
-		log = logger.NewWithLevel(logLevel)
-
-		// Initialize inventory manager
-		multiInventoryMgr = inventory.NewMultiInventoryManager(log)
-
-		// Load inventories if file is specified
-		if inventoriesFile != "" {
-			if err := multiInventoryMgr.LoadInventoriesFromFile(inventoriesFile); err != nil {
-				log.Warn("Failed to load inventories file", "file", inventoriesFile, "error", err)
-			} else {
-				inventoryNames := multiInventoryMgr.ListInventories()
-				log.Debug("Loaded inventories", "count", len(inventoryNames), "inventories", inventoryNames)
-			}
-		}
+		return nil
 	},
 }
 
@@ -69,8 +55,6 @@ func Execute(ctx context.Context) error {
 }
 
 func init() {
-	cobra.OnInitialize(initConfig)
-
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.anthesis.yaml)")
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
@@ -78,29 +62,4 @@ func init() {
 
 	// Version flag
 	rootCmd.Flags().BoolVarP(&versionFlag, "version", "V", false, "Print version information")
-
-	// Bind flags to viper
-	viper.BindPFlag("verbose", rootCmd.PersistentFlags().Lookup("verbose"))
-	viper.BindPFlag("inventories", rootCmd.PersistentFlags().Lookup("inventories"))
-}
-
-// initConfig reads in config file and ENV variables if set
-func initConfig() {
-	if cfgFile != "" {
-		// Use config file from the flag
-		viper.SetConfigFile(cfgFile)
-	} else {
-		// Search config in home directory with name ".anthesis" (without extension)
-		viper.AddConfigPath("$HOME")
-		viper.AddConfigPath(".")
-		viper.SetConfigType("yaml")
-		viper.SetConfigName(".anthesis")
-	}
-
-	viper.AutomaticEnv() // read in environment variables that match
-
-	// If a config file is found, read it in
-	if err := viper.ReadInConfig(); err == nil {
-		fmt.Println("Using config file:", viper.ConfigFileUsed())
-	}
 }

@@ -40,16 +40,17 @@ func (i *Inventory) SetMetadata(metadata *Metadata) {
 
 // Host represents a target host in the inventory
 type Host struct {
-	ID         string            `json:"id" yaml:"id"`
-	Address    string            `json:"address" yaml:"address"`
-	Port       int               `json:"port,omitempty" yaml:"port,omitempty"`
-	User       string            `json:"user,omitempty" yaml:"user,omitempty"`
-	Password   string            `json:"password,omitempty" yaml:"password,omitempty"`
-	KeyFile    string            `json:"key_file,omitempty" yaml:"key_file,omitempty"`
-	AuthMethod string            `json:"auth_method,omitempty" yaml:"auth_method,omitempty"` // ssh_key, password, agent
-	Groups     []string          `json:"groups" yaml:"groups"`
-	Metadata   map[string]string `json:"metadata" yaml:"metadata"`
-	Tags       map[string]string `json:"tags" yaml:"tags"`
+	ID           string            `json:"id" yaml:"id"`
+	Address      string            `json:"address" yaml:"address"`
+	Port         int               `json:"port,omitempty" yaml:"port,omitempty"`
+	User         string            `json:"user,omitempty" yaml:"user,omitempty"`
+	Password     string            `json:"password,omitempty" yaml:"password,omitempty"`
+	SudoPassword string            `json:"sudo_password,omitempty" yaml:"sudo_password,omitempty"`
+	KeyFile      string            `json:"key_file,omitempty" yaml:"key_file,omitempty"`
+	AuthMethod   string            `json:"auth_method,omitempty" yaml:"auth_method,omitempty"` // ssh_key, password, agent
+	Groups       []string          `json:"groups" yaml:"groups"`
+	Metadata     map[string]string `json:"metadata" yaml:"metadata"`
+	Tags         map[string]string `json:"tags" yaml:"tags"`
 }
 
 // UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields
@@ -75,6 +76,9 @@ func (h *Host) UnmarshalYAML(value *yaml.Node) error {
 	}
 	if password, ok := raw["password"].(string); ok {
 		h.Password = password
+	}
+	if sudoPassword, ok := raw["sudo_password"].(string); ok {
+		h.SudoPassword = sudoPassword
 	}
 	if keyFile, ok := raw["key_file"].(string); ok {
 		h.KeyFile = keyFile
@@ -710,4 +714,13 @@ func (m *MultiInventoryManager) GetAllHosts() []*Host {
 		inv.mutex.RUnlock()
 	}
 	return allHosts
+}
+
+// ReplaceInventory replaces an existing inventory or adds a new one
+func (m *MultiInventoryManager) ReplaceInventory(name string, inv *Inventory) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	m.inventories[name] = inv
+	m.logger.Debug("Replaced inventory", "name", name)
 }

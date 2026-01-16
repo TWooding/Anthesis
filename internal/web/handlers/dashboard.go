@@ -53,16 +53,10 @@ func (h *DashboardHandlers) GetStats() models.DashboardStats {
 		playbooksCount = 0
 	}
 
-	// Count hosts
-	err = h.db.QueryRow("SELECT COUNT(*) FROM hosts").Scan(&hostsCount)
-	if err != nil {
-		h.logger.Error("Failed to count hosts", "error", err)
-		hostsCount = 0
-	}
-
-	// Add YAML hosts count
-	yamlHosts := h.inventoryManager.GetAllHosts()
-	hostsCount += len(yamlHosts)
+	// Count unique hosts from all sources
+	// Database hosts are now loaded into inventory manager, so GetAllHosts() includes them
+	allHosts := h.inventoryManager.GetAllHosts()
+	hostsCount = len(allHosts)
 
 	// Count executions
 	err = h.db.QueryRow("SELECT COUNT(*) FROM executions").Scan(&executionsCount)

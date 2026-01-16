@@ -1,0 +1,99 @@
+package container
+
+import (
+	"time"
+
+	"github.com/twooding/anthesis/internal/config"
+	"github.com/twooding/anthesis/internal/executor"
+	"github.com/twooding/anthesis/internal/inventory"
+	"github.com/twooding/anthesis/internal/logger"
+)
+
+// Container manages application dependencies
+type Container struct {
+	config   *config.Service
+	logger   logger.Logger
+	invMgr   *inventory.MultiInventoryManager
+	executor *executor.Executor
+}
+
+// New creates a new dependency injection container
+func New() *Container {
+	return &Container{}
+}
+
+// Initialize initializes the container with configuration
+func (c *Container) Initialize(cfgFile string, verbose bool, inventoriesFile string) error {
+	// Initialize config service
+	c.config = config.NewService()
+	if err := c.config.Load(cfgFile); err != nil {
+		return err
+	}
+
+	// Override with flags
+	if verbose {
+		c.config.SetVerbose(true)
+	}
+	if inventoriesFile != "" {
+		c.config.SetInventoriesFile(inventoriesFile)
+	}
+
+	// Validate configuration
+	if err := c.config.Validate(); err != nil {
+		return err
+	}
+
+	// Initialize logger
+	c.logger = logger.NewWithLevel(c.config.GetLogLevel())
+
+	// Initialize inventory manager
+	c.invMgr = inventory.NewMultiInventoryManager(c.logger)
+
+	// Load inventories if file is specified
+	cfg := c.config.Get()
+	if cfg.InventoriesFile != "" {
+		if err := c.invMgr.LoadInventoriesFromFile(cfg.InventoriesFile); err != nil {
+			c.logger.Warn("Failed to load inventories file", "file", cfg.InventoriesFile, "error", err)
+		} else {
+			inventoryNames := c.invMgr.ListInventories()
+			c.logger.Debug("Loaded inventories", "count", len(inventoryNames), "inventories", inventoryNames)
+		}
+	}
+
+	// Initialize executor
+	sshTimeout := time.Duration(cfg.SSHTimeout) * time.Second
+	keepAliveDuration := time.Duration(0)
+	if cfg.SSHKeepAlive {
+		keepAliveDuration = time.Duration(cfg.KeepAliveDuration) * time.Second
+	}
+
+	c.executor = executor.NewWithConfig(
+		c.logger,
+		c.invMgr,
+		cfg.MaxParallel,
+		sshTimeout,
+		keepAliveDuration,
+	)
+
+	return nil
+}
+
+// Config returns the configuration service
+func (c *Container) Config() *config.Service {
+	return c.config
+}
+
+// Logger returns the logger
+func (c *Container) Logger() logger.Logger {
+	return c.logger
+}
+
+// InventoryManager returns the inventory manager
+func (c *Container) InventoryManager() *inventory.MultiInventoryManager {
+	return c.invMgr
+}
+
+// Executor returns the executor
+func (c *Container) Executor() *executor.Executor {
+	return c.executor
+}

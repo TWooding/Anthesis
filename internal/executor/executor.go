@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,12 +18,14 @@ import (
 
 // Executor manages the execution of playbooks
 type Executor struct {
-	logger      logger.Logger
-	registry    *module.Registry
-	maxParallel int
-	invMgr      *inventory.MultiInventoryManager
-	sshManager  *ssh.ConnectionManager
-	variables   map[string]interface{} // Registered variables from previous steps
+	logger              logger.Logger
+	registry            *module.Registry
+	maxParallel         int
+	invMgr              *inventory.MultiInventoryManager
+	sshManager          *ssh.ConnectionManager
+	targetResolver      *TargetResolver
+	conditionEvaluator  *ConditionEvaluator
+	variableSubstitutor *VariableSubstitutor
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -80,12 +81,14 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 	registry.Register("user", module.NewUserModule(sshManager, logger))
 
 	exec := &Executor{
-		logger:      logger,
-		registry:    registry,
-		maxParallel: maxParallel,
-		invMgr:      invMgr,
-		sshManager:  sshManager,
-		variables:   make(map[string]interface{}),
+		logger:              logger,
+		registry:            registry,
+		maxParallel:         maxParallel,
+		invMgr:              invMgr,
+		sshManager:          sshManager,
+		targetResolver:      NewTargetResolver(invMgr, logger),
+		conditionEvaluator:  NewConditionEvaluator(logger),
+		variableSubstitutor: NewVariableSubstitutor(logger),
 	}
 
 	logger.Debug("Created executor", "maxParallel", maxParallel, "sshTimeout", sshTimeout, "sshKeepAlive", sshKeepAlive)
@@ -94,179 +97,11 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 }
 
 // ResolveTargets resolves a target string to a list of hosts using the inventory manager.
+// Deprecated: Use TargetResolver.Resolve instead
 func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
-	var allHosts []*inventory.Host
-
-	// Resolve each target in the playbook
-	for _, target := range pb.Targets {
-		// target is very dynamic, it can be an inventory group, a host ID, or a specific host
-
-		// If target is an inventory name, get all hosts in that inventory (First Priority)
-		if inv, ok := invMgr.GetInventory(target); ok {
-			// Get all hosts in this inventory
-			hosts := inv.GetAllHosts()
-			allHosts = append(allHosts, hosts...)
-			continue
-		}
-
-		// If target is a group, get all hosts in that group (Second Priority)
-		for _, invName := range invMgr.ListInventories() {
-			inv, _ := invMgr.GetInventory(invName)
-
-			// Try as group
-			if group, ok := inv.GetGroup(target); ok {
-				hosts, err := inv.GetHostsByGroup(group.Name)
-				if err == nil && len(hosts) > 0 {
-					allHosts = append(allHosts, hosts...)
-					continue
-				}
-			}
-		}
-		// If target is a specific host ID, get that host (Third Priority)
-		for _, invName := range invMgr.ListInventories() {
-			inv, _ := invMgr.GetInventory(invName)
-
-			if host, ok := inv.GetHost(target); ok {
-				allHosts = append(allHosts, host)
-				continue
-			}
-
-		}
-
-		// Special case: localhost
-		if target == "localhost" {
-			allHosts = append(allHosts, &inventory.Host{
-				ID:      "localhost",
-				Address: "127.0.0.1",
-				Port:    22,
-				User:    "",
-			})
-		}
-	}
-
-	if len(allHosts) == 0 {
-		return nil, fmt.Errorf("no valid targets found in playbook")
-	}
-
-	return allHosts, nil
-}
-
-// evaluateCondition evaluates a simple condition expression against registered variables
-func (e *Executor) evaluateCondition(condition string) (bool, error) {
-	if condition == "" {
-		return true, nil
-	}
-
-	// Simple condition evaluator supporting: var.field == value, var.field != value, var.field contains value
-	parts := strings.Fields(condition)
-	if len(parts) < 3 {
-		return false, fmt.Errorf("invalid condition format: %s", condition)
-	}
-
-	varField := parts[0]
-	operator := parts[1]
-	value := strings.Join(parts[2:], " ")
-
-	// Remove quotes from value if present
-	value = strings.Trim(value, `"'`)
-
-	// Parse var.field
-	fieldParts := strings.Split(varField, ".")
-	if len(fieldParts) != 2 {
-		return false, fmt.Errorf("invalid variable reference: %s", varField)
-	}
-	varName := fieldParts[0]
-	field := fieldParts[1]
-
-	// Get the variable
-	varData, exists := e.variables[varName]
-	if !exists {
-		return false, fmt.Errorf("variable %s not found", varName)
-	}
-
-	// For now, assume varData is a map[string]interface{} like ApplyResult.Details
-	details, ok := varData.(map[string]interface{})
-	if !ok {
-		return false, fmt.Errorf("variable %s is not a valid result", varName)
-	}
-
-	actualValue, exists := details[field]
-	if !exists {
-		return false, fmt.Errorf("field %s not found in variable %s", field, varName)
-	}
-
-	// Convert actualValue to string for comparison
-	var actualStr string
-	switch v := actualValue.(type) {
-	case string:
-		actualStr = v
-	case int:
-		actualStr = strconv.Itoa(v)
-	case bool:
-		actualStr = strconv.FormatBool(v)
-	default:
-		actualStr = fmt.Sprintf("%v", v)
-	}
-
-	switch operator {
-	case "==":
-		return actualStr == value, nil
-	case "!=":
-		return actualStr != value, nil
-	case "contains":
-		return strings.Contains(actualStr, value), nil
-	default:
-		return false, fmt.Errorf("unsupported operator: %s", operator)
-	}
-}
-
-// substituteVariables substitutes {{var.field}} in config values
-func (e *Executor) substituteVariables(config map[string]interface{}) map[string]interface{} {
-	result := make(map[string]interface{})
-	for k, v := range config {
-		switch val := v.(type) {
-		case string:
-			result[k] = e.substituteInString(val)
-		case map[string]interface{}:
-			result[k] = e.substituteVariables(val)
-		default:
-			result[k] = v
-		}
-	}
-	return result
-}
-
-func (e *Executor) substituteInString(s string) string {
-	// Simple substitution for {{var.field}}
-	for {
-		start := strings.Index(s, "{{")
-		if start == -1 {
-			break
-		}
-		end := strings.Index(s[start:], "}}")
-		if end == -1 {
-			break
-		}
-		end += start + 2
-		varRef := s[start+2 : end-2]
-		parts := strings.Split(varRef, ".")
-		if len(parts) == 2 {
-			varName := parts[0]
-			field := parts[1]
-			if varData, exists := e.variables[varName]; exists {
-				if details, ok := varData.(map[string]interface{}); ok {
-					if value, exists := details[field]; exists {
-						replacement := fmt.Sprintf("%v", value)
-						s = strings.Replace(s, s[start:end], replacement, 1)
-						continue
-					}
-				}
-			}
-		}
-		// If not found, leave as is
-		break
-	}
-	return s
+	logger := logger.New()
+	resolver := NewTargetResolver(invMgr, logger)
+	return resolver.Resolve(pb)
 }
 
 // Plan generates an execution plan for the playbook
@@ -277,7 +112,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	}
 
 	// Resolve targets to show which hosts will be affected
-	hosts, err := ResolveTargets(pb, e.invMgr)
+	hosts, err := e.targetResolver.Resolve(pb)
 	if err != nil {
 		e.logger.Warn("Failed to resolve targets for plan", "error", err)
 		hosts = []*inventory.Host{} // Continue with empty list
@@ -293,7 +128,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
 			e.logger.Error("Module not found", "module", moduleConfig.Module, "error", err)
-			return nil, fmt.Errorf("module %s not found: %w", moduleConfig.Module, err)
+			return nil, fmt.Errorf("%w: %s", ErrModuleNotFound, moduleConfig.Module)
 		}
 
 		// Generate plan for this module
@@ -358,17 +193,17 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 // executeModules executes modules respecting dependencies
 func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult) error {
 	// Resolve targets from the playbook
-	hosts, err := ResolveTargets(pb, e.invMgr)
+	hosts, err := e.targetResolver.Resolve(pb)
 	if err != nil {
 		e.logger.Error("Failed to resolve targets", "playbook", pb.Metadata.Name, "error", err)
-		return err
+		return fmt.Errorf("%w: %v", ErrNoTargets, err)
 	}
 
 	// Execute each step using the resolved targets
 	for _, step := range pb.Steps {
 		// Check condition
 		if step.When != "" {
-			conditionMet, err := e.evaluateCondition(step.When)
+			conditionMet, err := e.conditionEvaluator.Evaluate(step.When)
 			if err != nil {
 				e.logger.Error("Failed to evaluate condition", "condition", step.When, "error", err)
 				return fmt.Errorf("failed to evaluate condition '%s': %w", step.When, err)
@@ -385,12 +220,13 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 
 		if !moduleResult.Success {
 			e.logger.Error("Module execution failed", "module", step.Module, "error", moduleResult.Error)
-			return fmt.Errorf("module %s failed: %w", step.Module, moduleResult.Error)
+			return fmt.Errorf("%w: %s - %v", ErrExecutionFailed, step.Module, moduleResult.Error)
 		}
 
 		// Register result if specified
 		if step.Register != "" && moduleResult.Details != nil {
-			e.variables[step.Register] = moduleResult.Details
+			e.conditionEvaluator.RegisterVariable(step.Register, moduleResult.Details)
+			e.variableSubstitutor.RegisterVariable(step.Register, moduleResult.Details)
 			e.logger.Debug("Registered result variable", "name", step.Register)
 		}
 	}
@@ -411,13 +247,13 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		return ModuleResult{
 			ModuleName: moduleConfig.Module,
 			Success:    false,
-			Error:      fmt.Errorf("module not found: %w", err),
+			Error:      fmt.Errorf("%w: %s", ErrModuleNotFound, moduleConfig.Module),
 			Duration:   time.Since(startTime),
 		}
 	}
 
 	// Substitute variables in config
-	substitutedConfig := e.substituteVariables(moduleConfig.Config)
+	substitutedConfig := e.variableSubstitutor.Substitute(moduleConfig.Config)
 
 	// Validate module configuration
 	if err := mod.Validate(substitutedConfig); err != nil {
@@ -425,7 +261,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		return ModuleResult{
 			ModuleName: moduleConfig.Module,
 			Success:    false,
-			Error:      fmt.Errorf("configuration validation failed: %w", err),
+			Error:      fmt.Errorf("%w: %v", ErrValidationFailed, err),
 			Duration:   time.Since(startTime),
 		}
 	}
@@ -532,6 +368,12 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		configMapCopy["_host"] = host.ID
 		configMapCopy["_host_address"] = host.Address
 		configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", host.User, host.Address, host.Port)
+		// For sudo operations, prefer SudoPassword if set, otherwise fall back to Password for backward compatibility
+		sudoPass := host.SudoPassword
+		if sudoPass == "" {
+			sudoPass = host.Password
+		}
+		configMapCopy["_host_password"] = sudoPass
 
 		// Apply the module with the updated config
 		e.logger.Debug("Applying module", "module", moduleConfig.Module, "host", host.ID)

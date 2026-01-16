@@ -187,6 +187,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 	hostID, hostExists := configMap["_host"].(string)
 	_, addressExists := configMap["_host_address"].(string)
 	hostKey, hostKeyExists := configMap["_host_key"].(string)
+	hostPassword, _ := configMap["_host_password"].(string) // Get sudo password if available
 
 	// Determine if this is a remote operation
 	isRemote := hostExists && addressExists && hostID != "localhost"
@@ -282,7 +283,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 			var err error
 
 			if isRemote {
-				pkgChanged, err = p.handleRemotePackage(ctx, packageManager, name, state, hostID)
+				pkgChanged, err = p.handleRemotePackageWithPassword(ctx, packageManager, name, state, hostID, hostPassword)
 			} else {
 				pkgChanged, err = p.handleLocalPackage(ctx, packageManager, name, state)
 			}
@@ -312,7 +313,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		var err error
 
 		if isRemote {
-			pkgChanged, err = p.handleRemotePackage(ctx, packageManager, name, state, hostID)
+			pkgChanged, err = p.handleRemotePackageWithPassword(ctx, packageManager, name, state, hostID, hostPassword)
 		} else {
 			pkgChanged, err = p.handleLocalPackage(ctx, packageManager, name, state)
 		}
@@ -571,6 +572,11 @@ func detectPackageManagerFromOutput(output string) string {
 
 // handleRemotePackage handles package operations on a remote host
 func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager, name, state, hostID string) (bool, error) {
+	return p.handleRemotePackageWithPassword(ctx, packageManager, name, state, hostID, "")
+}
+
+// handleRemotePackageWithPassword handles package operations on a remote host with sudo password
+func (p *PackageModule) handleRemotePackageWithPassword(ctx context.Context, packageManager, name, state, hostID, sudoPassword string) (bool, error) {
 	// Get SSH connection
 	conn, err := p.sshManager.GetConnection(hostID)
 	if err != nil {
@@ -588,27 +594,20 @@ func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager,
 		sudoNoPasswdAvailable = strings.Contains(sudoCheckResult.Stdout, "sudo_nopasswd_available")
 	}
 
-	// Prepare sudo prefix
+	// Prepare sudo prefix and password handling
 	sudoPrefix := "sudo"
+	var passwordPrefix string
 	if !sudoNoPasswdAvailable {
-		// If NOPASSWD sudo is not available, use the SUDO_ASKPASS approach
-		setupAskpassCmd := `
-		cat > /tmp/ssh_askpass.sh << 'EOF'
-		#!/bin/sh
-		echo ""
-		EOF
-		chmod +x /tmp/ssh_askpass.sh
-		`
-		setupCtx, setupCancel := context.WithTimeout(ctx, 5*time.Second)
-		defer setupCancel()
-
-		_, err := conn.ExecuteCommand(setupCtx, setupAskpassCmd)
-		if err != nil {
-			return false, fmt.Errorf("failed to set up askpass script: %w", err)
+		// If NOPASSWD sudo is not available, check if we have a password
+		if sudoPassword == "" {
+			return false, fmt.Errorf("sudo password required but not provided. Please configure NOPASSWD sudo or provide a password for the host")
 		}
 
-		// Use SUDO_ASKPASS to handle password prompts
-		sudoPrefix = "SUDO_ASKPASS=/tmp/ssh_askpass.sh sudo -A"
+		// Use echo with -S flag to pipe password to sudo via stdin
+		// This is more reliable than SUDO_ASKPASS
+		escapedPassword := strings.ReplaceAll(sudoPassword, "'", "'\\''")
+		passwordPrefix = fmt.Sprintf("echo '%s' | ", escapedPassword)
+		sudoPrefix = "sudo -S"
 	} // Check if package is installed
 	isInstalled := false
 	switch packageManager {
@@ -639,13 +638,29 @@ func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager,
 		var installCmd string
 		switch packageManager {
 		case "apt":
-			installCmd = fmt.Sprintf("%s apt-get install -y %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				installCmd = fmt.Sprintf("%s%s apt-get install -y %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				installCmd = fmt.Sprintf("apt-get install -y %s", name)
+			}
 		case "yum":
-			installCmd = fmt.Sprintf("%s yum install -y %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				installCmd = fmt.Sprintf("%s%s yum install -y %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				installCmd = fmt.Sprintf("yum install -y %s", name)
+			}
 		case "dnf":
-			installCmd = fmt.Sprintf("%s dnf install -y %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				installCmd = fmt.Sprintf("%s%s dnf install -y %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				installCmd = fmt.Sprintf("dnf install -y %s", name)
+			}
 		case "pacman":
-			installCmd = fmt.Sprintf("%s pacman -S --noconfirm %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				installCmd = fmt.Sprintf("%s%s pacman -S --noconfirm %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				installCmd = fmt.Sprintf("pacman -S --noconfirm %s", name)
+			}
 		case "brew":
 			installCmd = fmt.Sprintf("brew install %s", name)
 		case "chocolatey":
@@ -684,13 +699,29 @@ func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager,
 		var removeCmd string
 		switch packageManager {
 		case "apt":
-			removeCmd = fmt.Sprintf("%s apt-get remove -y %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				removeCmd = fmt.Sprintf("%s%s apt-get remove -y %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				removeCmd = fmt.Sprintf("apt-get remove -y %s", name)
+			}
 		case "yum":
-			removeCmd = fmt.Sprintf("%s yum remove -y %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				removeCmd = fmt.Sprintf("%s%s yum remove -y %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				removeCmd = fmt.Sprintf("yum remove -y %s", name)
+			}
 		case "dnf":
-			removeCmd = fmt.Sprintf("%s dnf remove -y %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				removeCmd = fmt.Sprintf("%s%s dnf remove -y %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				removeCmd = fmt.Sprintf("dnf remove -y %s", name)
+			}
 		case "pacman":
-			removeCmd = fmt.Sprintf("%s pacman -R --noconfirm %s", sudoPrefix, name)
+			if sudoPrefix != "" {
+				removeCmd = fmt.Sprintf("%s%s pacman -R --noconfirm %s", passwordPrefix, sudoPrefix, name)
+			} else {
+				removeCmd = fmt.Sprintf("pacman -R --noconfirm %s", name)
+			}
 		case "brew":
 			removeCmd = fmt.Sprintf("brew uninstall %s", name)
 		case "chocolatey":
@@ -731,13 +762,13 @@ func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager,
 			// Install if not already installed
 			switch packageManager {
 			case "apt":
-				upgradeCmd = fmt.Sprintf("%s apt-get install -y %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s apt-get install -y %s", passwordPrefix, sudoPrefix, name)
 			case "yum":
-				upgradeCmd = fmt.Sprintf("%s yum install -y %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s yum install -y %s", passwordPrefix, sudoPrefix, name)
 			case "dnf":
-				upgradeCmd = fmt.Sprintf("%s dnf install -y %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s dnf install -y %s", passwordPrefix, sudoPrefix, name)
 			case "pacman":
-				upgradeCmd = fmt.Sprintf("%s pacman -S --noconfirm %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s pacman -S --noconfirm %s", passwordPrefix, sudoPrefix, name)
 			case "brew":
 				upgradeCmd = fmt.Sprintf("brew install %s", name)
 			case "chocolatey":
@@ -749,13 +780,13 @@ func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager,
 			// Upgrade if already installed
 			switch packageManager {
 			case "apt":
-				upgradeCmd = fmt.Sprintf("%s apt-get upgrade -y %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s apt-get upgrade -y %s", passwordPrefix, sudoPrefix, name)
 			case "yum":
-				upgradeCmd = fmt.Sprintf("%s yum update -y %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s yum update -y %s", passwordPrefix, sudoPrefix, name)
 			case "dnf":
-				upgradeCmd = fmt.Sprintf("%s dnf update -y %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s dnf update -y %s", passwordPrefix, sudoPrefix, name)
 			case "pacman":
-				upgradeCmd = fmt.Sprintf("%s pacman -S --noconfirm %s", sudoPrefix, name)
+				upgradeCmd = fmt.Sprintf("%s%s pacman -S --noconfirm %s", passwordPrefix, sudoPrefix, name)
 			case "brew":
 				upgradeCmd = fmt.Sprintf("brew upgrade %s", name)
 			case "chocolatey":

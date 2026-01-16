@@ -48,6 +48,7 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		port INTEGER DEFAULT 22,
 		user TEXT,
 		password TEXT,
+		sudo_password TEXT,
 		key_file TEXT,
 		auth_method TEXT,
 		groups TEXT,
@@ -59,6 +60,13 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	_, err = db.Exec(createHostsTableSQL)
 	if err != nil {
 		return err
+	}
+
+	// Migration: Add sudo_password column if it doesn't exist (for existing databases)
+	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN sudo_password TEXT`)
+	if err != nil {
+		// Column might already exist, which is fine
+		logger.Debug("sudo_password column may already exist", "error", err)
 	}
 
 	// Create executions table

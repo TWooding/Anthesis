@@ -3,12 +3,8 @@ package cli
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-
-	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
@@ -27,12 +23,13 @@ var planOnly bool
 
 func init() {
 	rootCmd.AddCommand(applyCmd)
-
 	applyCmd.Flags().BoolVar(&planOnly, "plan", false, "show execution plan without applying changes")
-	applyCmd.Flags().StringVar(&inventoriesFile, "inventory", "", "specify inventory file to use")
 }
 
 func runApply(ctx context.Context, playbookPath string) error {
+	log := appContainer.Logger()
+	executor := appContainer.Executor()
+
 	log.Info("Loading playbook", "path", playbookPath)
 
 	// Load playbook
@@ -47,28 +44,9 @@ func runApply(ctx context.Context, playbookPath string) error {
 		log.Info("Description", "text", pb.Metadata.Description)
 	}
 
-	// Create executor with inventory manager
-	maxParallel := viper.GetInt("max_parallel")
-	if maxParallel <= 0 {
-		maxParallel = 10 // default
-	}
-
-	// Get SSH config
-	sshTimeout := viper.GetDuration("connection.ssh.timeout") * time.Second
-	if sshTimeout <= 0 {
-		sshTimeout = 30 * time.Second
-	}
-	sshKeepAlive := viper.GetBool("connection.ssh.keep_alive")
-	keepAliveDuration := 300 * time.Second // default 5 minutes
-	if !sshKeepAlive {
-		keepAliveDuration = 0
-	}
-
-	exec := executor.NewWithConfig(log, multiInventoryMgr, maxParallel, sshTimeout, keepAliveDuration)
-
 	if planOnly {
 		// Generate and display plan
-		plan, err := exec.Plan(ctx, pb)
+		plan, err := executor.Plan(ctx, pb)
 		if err != nil {
 			log.Error("Failed to generate plan", "error", err)
 			return err
@@ -84,7 +62,7 @@ func runApply(ctx context.Context, playbookPath string) error {
 	}
 
 	// Execute playbook
-	result, err := exec.Apply(ctx, pb)
+	result, err := executor.Apply(ctx, pb)
 	if err != nil {
 		log.Error("Playbook execution failed", "error", err, "changed", result.Changed, "failed", result.Failed)
 		return err
@@ -92,5 +70,4 @@ func runApply(ctx context.Context, playbookPath string) error {
 	log.Info("Playbook applied successfully", "changed", result.Changed, "failed", result.Failed, "duration", result.Duration)
 
 	return nil
-
 }

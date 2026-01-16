@@ -100,7 +100,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager)
 
 	// Initialize scheduler
-	scheduler, err := NewScheduler(server.db, logger, exec)
+	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager)
 	if err != nil {
 		logger.Error("Failed to create scheduler", "error", err)
 		panic(err) // In production, handle this better
@@ -331,89 +331,55 @@ func (s *Server) GetInventory(c *gin.Context) {
 		}
 	}
 
-	var hosts []gin.H
-
-	// Add hosts from inventory manager (YAML)
-	allHosts := s.inventoryManager.GetAllHosts()
-	for _, host := range allHosts {
-		if selector != nil && !host.MatchesSelector(selector) {
-			continue
-		}
-		// Convert metadata to JSON string
-		metadataBytes, _ := json.Marshal(host.Metadata)
-		metadataStr := string(metadataBytes)
-
-		hosts = append(hosts, gin.H{
-			"id":          host.ID,
-			"address":     host.Address,
-			"port":        host.Port,
-			"user":        host.User,
-			"key_file":    host.KeyFile,
-			"auth_method": host.AuthMethod,
-			"groups":      strings.Join(host.Groups, ","),
-			"metadata":    metadataStr,
-			"status":      "unknown", // YAML hosts don't have dynamic status
-			"source":      "yaml",
-		})
+	// Load database hosts into inventory first
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts", "error", err)
 	}
 
-	// Add hosts from database
-	rows, err := s.db.Query("SELECT id, address, port, user, key_file, auth_method, groups, metadata, status FROM hosts ORDER BY id")
-	if err != nil {
-		s.logger.Error("Failed to query hosts from DB", "error", err)
-		// Continue with YAML hosts only
-	} else {
-		defer rows.Close()
-		for rows.Next() {
-			var id, address, user, keyFile, authMethod, groupsStr, metadataStr, status string
-			var port int
-			err := rows.Scan(&id, &address, &port, &user, &keyFile, &authMethod, &groupsStr, &metadataStr, &status)
-			if err != nil {
-				s.logger.Error("Failed to scan host row", "error", err)
+	var hosts []gin.H
+	seenHosts := make(map[string]bool) // Track host IDs to avoid duplicates
+
+	// Get all hosts from all inventories
+	for _, invName := range s.inventoryManager.ListInventories() {
+		inv, exists := s.inventoryManager.GetInventory(invName)
+		if !exists {
+			continue
+		}
+
+		invHosts := inv.GetHosts()
+		for _, host := range invHosts {
+			// Skip if we've already added this host ID
+			if seenHosts[host.ID] {
 				continue
 			}
+			seenHosts[host.ID] = true
 
-			// Parse groups and metadata
-			var groups []string
-			if groupsStr != "" {
-				groups = strings.Split(groupsStr, ",")
-			}
-			var metadata map[string]string
-			if metadataStr != "" {
-				json.Unmarshal([]byte(metadataStr), &metadata)
-			}
-
-			host := &inventory.Host{
-				ID:         id,
-				Address:    address,
-				Port:       port,
-				User:       user,
-				KeyFile:    keyFile,
-				AuthMethod: authMethod,
-				Groups:     groups,
-				Metadata:   metadata,
-			}
-
-			// Apply selector filter
 			if selector != nil && !host.MatchesSelector(selector) {
 				continue
 			}
 
+			// Convert metadata to JSON string
+			metadataBytes, _ := json.Marshal(host.Metadata)
+			metadataStr := string(metadataBytes)
+
+			// Determine source based on inventory name
+			source := "yaml"
+			if invName == "database" {
+				source = "db"
+			}
+
 			hosts = append(hosts, gin.H{
-				"id":          id,
-				"address":     address,
-				"port":        port,
-				"user":        user,
-				"key_file":    keyFile,
-				"auth_method": authMethod,
-				"groups":      groupsStr,
+				"id":          host.ID,
+				"address":     host.Address,
+				"port":        host.Port,
+				"user":        host.User,
+				"key_file":    host.KeyFile,
+				"auth_method": host.AuthMethod,
+				"groups":      strings.Join(host.Groups, ","),
 				"metadata":    metadataStr,
-				"status":      status,
-				"source":      "db",
+				"status":      "unknown",
+				"source":      source,
 			})
-		}
-		if err = rows.Err(); err != nil {
-			s.logger.Error("Error iterating host rows", "error", err)
 		}
 	}
 
@@ -423,15 +389,16 @@ func (s *Server) GetInventory(c *gin.Context) {
 // addHost adds a new host to the inventory
 func (s *Server) AddHost(c *gin.Context) {
 	var req struct {
-		ID         string `json:"id" binding:"required"`
-		Address    string `json:"address" binding:"required"`
-		Port       int    `json:"port"`
-		User       string `json:"user"`
-		Password   string `json:"password"`
-		KeyFile    string `json:"key_file"`
-		AuthMethod string `json:"auth_method"`
-		Groups     string `json:"groups"`
-		Metadata   string `json:"metadata"`
+		ID           string `json:"id" binding:"required"`
+		Address      string `json:"address" binding:"required"`
+		Port         int    `json:"port"`
+		User         string `json:"user"`
+		Password     string `json:"password"`
+		SudoPassword string `json:"sudo_password"`
+		KeyFile      string `json:"key_file"`
+		AuthMethod   string `json:"auth_method"`
+		Groups       string `json:"groups"`
+		Metadata     string `json:"metadata"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -443,13 +410,24 @@ func (s *Server) AddHost(c *gin.Context) {
 		req.Port = 22
 	}
 
-	// Check if host already exists
+	// Check if host exists in YAML inventories (before checking database)
+	yamlHosts := s.inventoryManager.GetAllHosts()
+	for _, host := range yamlHosts {
+		if host.ID == req.ID {
+			c.JSON(http.StatusConflict, gin.H{
+				"error": fmt.Sprintf("Host with ID '%s' already exists in YAML inventory. Please use a different ID or edit the YAML file directly.", req.ID),
+			})
+			return
+		}
+	}
+
+	// Check if host already exists in database
 	var existingID string
 	err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", req.ID).Scan(&existingID)
 	if err == nil {
 		// Host exists, update it (UPSERT pattern for idempotency)
-		_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.ID)
+		_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.ID)
 		if err != nil {
 			s.logger.Error("Failed to update host", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -461,9 +439,9 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	// Host doesn't exist, create new one
-	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, key_file, auth_method, groups, metadata)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.ID, req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata)
+	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.ID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata)
 	if err != nil {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
@@ -479,15 +457,16 @@ func (s *Server) UpdateHost(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
-		Address    string `json:"address" binding:"required"`
-		Port       int    `json:"port"`
-		User       string `json:"user"`
-		Password   string `json:"password"`
-		KeyFile    string `json:"key_file"`
-		AuthMethod string `json:"auth_method"`
-		Groups     string `json:"groups"`
-		Metadata   string `json:"metadata"`
-		Status     string `json:"status"`
+		Address      string `json:"address" binding:"required"`
+		Port         int    `json:"port"`
+		User         string `json:"user"`
+		Password     string `json:"password"`
+		SudoPassword string `json:"sudo_password"`
+		KeyFile      string `json:"key_file"`
+		AuthMethod   string `json:"auth_method"`
+		Groups       string `json:"groups"`
+		Metadata     string `json:"metadata"`
+		Status       string `json:"status"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -499,8 +478,8 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		req.Port = 22
 	}
 
-	_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		req.Address, req.Port, req.User, req.Password, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Status, id)
+	_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -603,6 +582,13 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 	if err != nil {
 		s.logger.Error("Failed to load playbook", "error", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook content"})
+		return
+	}
+
+	// Load database hosts into inventory before execution
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
 		return
 	}
 
@@ -893,6 +879,116 @@ func (s *Server) Start() error {
 
 	s.logger.Info("Starting web server", "port", s.port)
 	return s.server.ListenAndServe()
+}
+
+// loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
+func (s *Server) loadDatabaseHostsIntoInventory() error {
+	rows, err := s.db.Query("SELECT id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata FROM hosts")
+	if err != nil {
+		return fmt.Errorf("failed to query hosts from database: %w", err)
+	}
+	defer rows.Close()
+
+	// Get or create a "database" inventory
+	dbInventory, exists := s.inventoryManager.GetInventory("database")
+	if !exists {
+		// Create a new inventory for database hosts
+		dbInventory = inventory.NewInventory(s.logger)
+		dbInventory.SetMetadata(&inventory.Metadata{
+			Name:        "database",
+			Description: "Hosts loaded from database",
+			Version:     "1.0.0",
+		})
+
+		// Add the inventory to the manager by creating a config and adding it
+		config := &inventory.InventoryConfig{
+			APIVersion: "v1",
+			Kind:       "Inventory",
+			Metadata: inventory.Metadata{
+				Name:        "database",
+				Description: "Hosts loaded from database",
+				Version:     "1.0.0",
+			},
+			StaticHosts: []inventory.Host{},
+		}
+		if err := s.inventoryManager.AddInventoryConfig(config); err != nil {
+			return fmt.Errorf("failed to create database inventory: %w", err)
+		}
+		dbInventory, exists = s.inventoryManager.GetInventory("database")
+		if !exists {
+			return fmt.Errorf("failed to retrieve database inventory after creation")
+		}
+	}
+
+	// Clear existing hosts from database inventory and re-add them
+	// This ensures we have the latest data
+	dbInventory = inventory.NewInventory(s.logger)
+	dbInventory.SetMetadata(&inventory.Metadata{
+		Name:        "database",
+		Description: "Hosts loaded from database",
+		Version:     "1.0.0",
+	})
+
+	for rows.Next() {
+		var id, address, user, password, keyFile, authMethod, groupsStr, metadataStr string
+		var sudoPassword sql.NullString
+		var port int
+		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr)
+		if err != nil {
+			s.logger.Error("Failed to scan host row", "error", err)
+			continue
+		}
+
+		// Parse groups
+		var groups []string
+		if groupsStr != "" {
+			groups = strings.Split(groupsStr, ",")
+			// Trim whitespace from each group
+			for i, g := range groups {
+				groups[i] = strings.TrimSpace(g)
+			}
+		}
+
+		// Parse metadata
+		var metadata map[string]string
+		if metadataStr != "" {
+			if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
+				s.logger.Error("Failed to parse metadata", "host_id", id, "error", err)
+				metadata = make(map[string]string)
+			}
+		}
+
+		// Extract sudo password if valid
+		sudoPass := ""
+		if sudoPassword.Valid {
+			sudoPass = sudoPassword.String
+		}
+
+		host := &inventory.Host{
+			ID:           id,
+			Address:      address,
+			Port:         port,
+			User:         user,
+			Password:     password,
+			SudoPassword: sudoPass,
+			KeyFile:      keyFile,
+			AuthMethod:   authMethod,
+			Groups:       groups,
+			Metadata:     metadata,
+		}
+
+		dbInventory.AddHost(host)
+	}
+
+	if err = rows.Err(); err != nil {
+		return fmt.Errorf("error iterating host rows: %w", err)
+	}
+
+	// Replace the database inventory in the manager
+	s.inventoryManager.ReplaceInventory("database", dbInventory)
+
+	s.logger.Debug("Loaded database hosts into inventory", "count", len(dbInventory.GetHosts()))
+	return nil
 }
 
 // Stop stops the web server

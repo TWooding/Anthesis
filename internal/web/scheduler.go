@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 	"github.com/twooding/anthesis/internal/executor"
+	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
 )
@@ -31,26 +33,28 @@ type ScheduledJob struct {
 
 // Scheduler manages scheduled playbook executions
 type Scheduler struct {
-	scheduler gocron.Scheduler
-	db        *sql.DB
-	logger    logger.Logger
-	executor  *executor.Executor
-	jobs      map[int]uuid.UUID // job ID to gocron job UUID mapping
+	scheduler        gocron.Scheduler
+	db               *sql.DB
+	logger           logger.Logger
+	executor         *executor.Executor
+	inventoryManager *inventory.MultiInventoryManager
+	jobs             map[int]uuid.UUID // job ID to gocron job UUID mapping
 }
 
 // NewScheduler creates a new scheduler instance
-func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor) (*Scheduler, error) {
+func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager) (*Scheduler, error) {
 	s, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create scheduler: %w", err)
 	}
 
 	scheduler := &Scheduler{
-		scheduler: s,
-		db:        db,
-		logger:    logger,
-		executor:  executor,
-		jobs:      make(map[int]uuid.UUID),
+		scheduler:        s,
+		db:               db,
+		logger:           logger,
+		executor:         executor,
+		inventoryManager: inventoryManager,
+		jobs:             make(map[int]uuid.UUID),
 	}
 
 	// Start the scheduler
@@ -168,6 +172,13 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 	s.logger.Info("Executing scheduled job", "job_id", jobID, "playbook_id", playbookID)
 
 	now := time.Now()
+
+	// Load database hosts into inventory before execution
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "job_id", jobID, "error", err)
+		s.updateJobStatus(jobID, "failed", &now)
+		return
+	}
 
 	// Get playbook content
 	var content string
@@ -416,6 +427,84 @@ func (s *Scheduler) DeleteScheduledJob(id int) error {
 	// Delete from database
 	_, err := s.db.Exec("DELETE FROM scheduled_jobs WHERE id = ?", id)
 	return err
+}
+
+// loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
+func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
+	rows, err := s.db.Query("SELECT id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata FROM hosts")
+	if err != nil {
+		return fmt.Errorf("failed to query hosts from database: %w", err)
+	}
+	defer rows.Close()
+
+	// Create a new inventory for database hosts
+	dbInventory := inventory.NewInventory(s.logger)
+	dbInventory.SetMetadata(&inventory.Metadata{
+		Name:        "database",
+		Description: "Hosts loaded from database",
+		Version:     "1.0.0",
+	})
+
+	for rows.Next() {
+		var id, address, user, password, keyFile, authMethod, groupsStr, metadataStr string
+		var sudoPassword sql.NullString
+		var port int
+		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr)
+		if err != nil {
+			s.logger.Error("Failed to scan host row", "error", err)
+			continue
+		}
+
+		// Parse groups
+		var groups []string
+		if groupsStr != "" {
+			groups = strings.Split(groupsStr, ",")
+			// Trim whitespace from each group
+			for i, g := range groups {
+				groups[i] = strings.TrimSpace(g)
+			}
+		}
+
+		// Parse metadata
+		var metadata map[string]string
+		if metadataStr != "" {
+			if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
+				s.logger.Error("Failed to parse metadata", "host_id", id, "error", err)
+				metadata = make(map[string]string)
+			}
+		}
+
+		// Extract sudo password if valid
+		sudoPass := ""
+		if sudoPassword.Valid {
+			sudoPass = sudoPassword.String
+		}
+
+		host := &inventory.Host{
+			ID:           id,
+			Address:      address,
+			Port:         port,
+			User:         user,
+			Password:     password,
+			SudoPassword: sudoPass,
+			KeyFile:      keyFile,
+			AuthMethod:   authMethod,
+			Groups:       groups,
+			Metadata:     metadata,
+		}
+
+		dbInventory.AddHost(host)
+	}
+
+	if err = rows.Err(); err != nil {
+		return fmt.Errorf("error iterating host rows: %w", err)
+	}
+
+	// Replace the database inventory in the manager
+	s.inventoryManager.ReplaceInventory("database", dbInventory)
+
+	s.logger.Debug("Loaded database hosts into inventory for scheduled job", "count", len(dbInventory.GetHosts()))
+	return nil
 }
 
 // Stop stops the scheduler gracefully

@@ -25,9 +25,12 @@ func init() {
 }
 
 func runWeb(ctx context.Context) error {
+	log := appContainer.Logger()
+	invMgr := appContainer.InventoryManager()
+
 	log.Info("Starting Anthesis Web UI", "port", webPort)
 
-	server := web.NewServer(log, webPort, multiInventoryMgr)
+	server := web.NewServer(log, webPort, invMgr)
 
 	// Start server in a goroutine
 	go func() {
