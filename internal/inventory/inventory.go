@@ -66,6 +66,9 @@ func (h *Host) UnmarshalYAML(value *yaml.Node) error {
 	if id, ok := raw["id"].(string); ok {
 		h.ID = id
 	}
+	if hostname, ok := raw["hostname"].(string); ok {
+		h.ID = hostname
+	}
 	if address, ok := raw["address"].(string); ok {
 		h.Address = address
 	}
@@ -172,7 +175,7 @@ type InventoryConfig struct {
 	Metadata     Metadata               `yaml:"metadata" json:"metadata"`
 	Environments map[string]Environment `yaml:"environments,omitempty" json:"environments,omitempty"`
 	Groups       map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
-	StaticHosts  []Host                 `yaml:"static_hosts,omitempty" json:"static_hosts,omitempty"`
+	Hosts        []Host                 `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 }
 
 // Inventory manages hosts and groups
@@ -569,12 +572,12 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 	inventory := NewInventory(m.logger)
 	inventory.metadata = &config.Metadata
 
-	// Add static hosts
-	for _, host := range config.StaticHosts {
+	// Add hosts
+	for _, host := range config.Hosts {
 		inventory.AddHost(&host)
 	}
 
-	m.logger.Debug("Added static hosts", "inventory", name, "count", len(config.StaticHosts))
+	m.logger.Debug("Added hosts", "inventory", name, "count", len(config.Hosts))
 
 	// Initialize groups from configuration
 	for groupName, groupConfig := range config.Groups {

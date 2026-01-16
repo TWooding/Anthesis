@@ -909,7 +909,7 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 				Description: "Hosts loaded from database",
 				Version:     "1.0.0",
 			},
-			StaticHosts: []inventory.Host{},
+			Hosts: []inventory.Host{},
 		}
 		if err := s.inventoryManager.AddInventoryConfig(config); err != nil {
 			return fmt.Errorf("failed to create database inventory: %w", err)

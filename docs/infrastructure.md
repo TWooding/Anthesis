@@ -328,9 +328,9 @@ type Inventory struct {
     APIVersion string                 `yaml:"apiVersion"`
     Kind       string                 `yaml:"kind"`
     Metadata   InventoryMetadata     `yaml:"metadata"`
-    StaticHosts []Host               `yaml:"static_hosts,omitempty"`
+    Hosts      []Host                 `yaml:"hosts,omitempty"`
     Environments map[string]Environment `yaml:"environments,omitempty"`
-    Groups     map[string]Group      `yaml:"groups,omitempty"`
+    Groups     map[string]Group       `yaml:"groups,omitempty"`
 }
 ```
 
