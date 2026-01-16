@@ -1,5 +1,3 @@
-apiVersion: anthesis/v1
-kind: Playbook
 metadata:
   name: webserver-setup
   version: "1.0.0"

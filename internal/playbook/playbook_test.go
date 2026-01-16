@@ -34,6 +34,21 @@ steps:
 			wantErr: false,
 		},
 		{
+			name: "valid minimal playbook without apiVersion and kind",
+			yaml: `
+metadata:
+  name: test-playbook
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - module: debug
+    config:
+      message: "test"
+`,
+			wantErr: false,
+		},
+		{
 			name: "valid full playbook",
 			yaml: `
 apiVersion: anthesis/v1
@@ -76,8 +91,7 @@ steps:
     config:
       message: "test"
 `,
-			wantErr: true,
-			errMsg:  "apiVersion is required",
+			wantErr: false,
 		},
 		{
 			name: "missing kind",
@@ -93,8 +107,7 @@ steps:
     config:
       message: "test"
 `,
-			wantErr: true,
-			errMsg:  "kind must be 'Playbook'",
+			wantErr: false,
 		},
 		{
 			name: "invalid kind",
@@ -242,8 +255,12 @@ steps:
 			} else {
 				require.NoError(t, err)
 				assert.NotNil(t, pb)
-				assert.Equal(t, "anthesis/v1", pb.APIVersion)
-				assert.Equal(t, "Playbook", pb.Kind)
+				if pb.APIVersion != "" {
+					assert.Equal(t, "anthesis/v1", pb.APIVersion)
+				}
+				if pb.Kind != "" {
+					assert.Equal(t, "Playbook", pb.Kind)
+				}
 				assert.NotEmpty(t, pb.Metadata.Name)
 				assert.NotEmpty(t, pb.Metadata.Version)
 				assert.NotEmpty(t, pb.Targets)

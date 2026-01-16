@@ -1,0 +1,37 @@
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: test-inventory
+  version: "1.0.0"
+  description: Test inventory for mixed file
+
+hosts:
+  - id: localhost
+    address: 127.0.0.1
+    port: 22
+    user: test
+    connector_type: local
+
+groups:
+  - name: test
+    hosts:
+      - localhost
+
+---
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-playbook
+  version: "1.0.0"
+  description: Test playbook in mixed file
+
+targets:
+  - test
+
+parallel: 2
+
+steps:
+  - name: debug
+    module: debug
+    config:
+      message: "Hello from mixed file"

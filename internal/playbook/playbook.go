@@ -1,6 +1,7 @@
 package playbook
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 
@@ -9,11 +10,11 @@ import (
 
 // Playbook represents the main configuration structure
 type Playbook struct {
-	Name       string   `yaml:"name" validate:"required"`
-	APIVersion string   `yaml:"apiVersion" validate:"required"`
-	Kind       string   `yaml:"kind" validate:"required,eq=Playbook"`
+	APIVersion string   `yaml:"apiVersion,omitempty"`
+	Kind       string   `yaml:"kind,omitempty"`
 	Metadata   Metadata `yaml:"metadata" validate:"required"`
 	Targets    []string `yaml:"targets" validate:"required,dive,required"`
+	Parallel   int      `yaml:"parallel,omitempty"`
 	Steps      []Step   `yaml:"steps" validate:"required,dive"`
 }
 
@@ -49,7 +50,8 @@ func LoadFromFile(filename string) (*Playbook, error) {
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
 	var pb Playbook
-	if err := yaml.Unmarshal(data, &pb); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err := decoder.Decode(&pb); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 
@@ -62,10 +64,10 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 
 // Validate validates the playbook structure
 func (p *Playbook) Validate() error {
-	if p.APIVersion == "" {
-		return fmt.Errorf("apiVersion is required")
+	if p.APIVersion != "" && p.APIVersion != "anthesis/v1" {
+		return fmt.Errorf("unsupported apiVersion: %s", p.APIVersion)
 	}
-	if p.Kind != "Playbook" {
+	if p.Kind != "" && p.Kind != "Playbook" {
 		return fmt.Errorf("kind must be 'Playbook', got '%s'", p.Kind)
 	}
 	if p.Metadata.Name == "" {
