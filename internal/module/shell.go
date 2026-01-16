@@ -17,12 +17,13 @@ type ShellModule struct {
 
 // ShellConfig represents configuration for shell command execution
 type ShellConfig struct {
-	Command     string            `yaml:"command" json:"command"`
-	Chdir       string            `yaml:"chdir,omitempty" json:"chdir,omitempty"`
-	Creates     string            `yaml:"creates,omitempty" json:"creates,omitempty"`
-	Removes     string            `yaml:"removes,omitempty" json:"removes,omitempty"`
-	Environment map[string]string `yaml:"environment,omitempty" json:"environment,omitempty"`
-	RunAs       string            `yaml:"run_as,omitempty" json:"run_as,omitempty"`
+	Command      string            `yaml:"command" json:"command"`
+	Chdir        string            `yaml:"chdir,omitempty" json:"chdir,omitempty"`
+	Creates      string            `yaml:"creates,omitempty" json:"creates,omitempty"`
+	Removes      string            `yaml:"removes,omitempty" json:"removes,omitempty"`
+	Environment  map[string]string `yaml:"environment,omitempty" json:"environment,omitempty"`
+	RunAs        string            `yaml:"run_as,omitempty" json:"run_as,omitempty"`
+	SudoPassword string            `yaml:"-" json:"-"`
 }
 
 // NewShellModule creates a new shell module
@@ -183,15 +184,33 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 			return nil, fmt.Errorf("run_as is not supported on Windows yet")
 		} else {
 			// Unix-like systems: use sudo -u
-			cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, cmd)
+			// Wrap the command in sh -c to support shell builtins like cd and compound commands
+			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
+			wrappedCmd := fmt.Sprintf("/bin/sh -c '%s'", escapedCmd)
+
+			if cfg.SudoPassword != "" {
+				// Escape single quotes in password for safe echo
+				safePass := strings.ReplaceAll(cfg.SudoPassword, "'", "'\\''")
+				// Use -S to read password from stdin
+				// -k ensures sudo ignores cached credentials and asks for password
+				cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
+			} else {
+				cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
+			}
 		}
 	}
 
 	// Execute the command
-	s.logger.Debug("Executing command", "command", cmd)
+	// Redact password from logs if present
+	logCommand := cmd
+	if cfg.SudoPassword != "" {
+		logCommand = strings.ReplaceAll(cmd, cfg.SudoPassword, "******")
+	}
+	s.logger.Debug("Executing command", "command", logCommand)
+
 	result, err := conn.ExecuteCommand(ctx, cmd)
 	if err != nil {
-		s.logger.Error("Command execution failed", "command", cmd, "error", err)
+		s.logger.Error("Command execution failed", "command", logCommand, "error", err)
 		return nil, fmt.Errorf("failed to execute command: %w", err)
 	}
 
@@ -242,6 +261,11 @@ func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
 
 	if runAs, ok := configMap["run_as"].(string); ok {
 		cfg.RunAs = runAs
+	}
+
+	// Internal fields
+	if sudoPass, ok := configMap["_host_password"].(string); ok {
+		cfg.SudoPassword = sudoPass
 	}
 
 	if env, ok := configMap["environment"].(map[string]interface{}); ok {
