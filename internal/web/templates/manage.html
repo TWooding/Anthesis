@@ -292,7 +292,13 @@
                 </div>
                 <div class="form-group">
                     <label for="host-key-file">Key File:</label>
-                    <input type="text" id="host-key-file">
+                    <div style="display: flex; gap: 0.5rem;">
+                         <select id="host-key-file-select" onchange="document.getElementById('host-key-file').value = this.value" style="flex: 1;">
+                            <option value="">Select a key...</option>
+                        </select>
+                         <button type="button" class="btn" style="padding: 0.5rem;" onclick="loadSSHKeys()" title="Refresh Keys">🔄</button>
+                    </div>
+                    <input type="text" id="host-key-file" placeholder="Or enter path manually" style="margin-top: 0.5rem;">
                 </div>
                 <div class="form-group">
                     <label for="host-auth-method">Auth Method:</label>
@@ -350,10 +356,36 @@
             document.getElementById('host-form').reset();
             document.getElementById('host-id').readOnly = false;
             document.getElementById('host-modal').style.display = 'block';
+            loadSSHKeys();
+        }
+
+        function loadSSHKeys() {
+            fetch('/api/v1/ssh-keys')
+                .then(response => response.json())
+                .then(data => {
+                    const select = document.getElementById('host-key-file-select');
+                    // Save current selection if valid
+                    const currentVal = document.getElementById('host-key-file').value;
+                    
+                    select.innerHTML = '<option value="">Select a key...</option>';
+                    
+                    data.keys.forEach(key => {
+                        const opt = document.createElement('option');
+                        opt.value = key;
+                        // Show only filename for brevity, but value is full path
+                        opt.textContent = key.split(/[\\/]/).pop(); 
+                        select.appendChild(opt);
+                    });
+                    
+                    // If current text matches an option, select it
+                    // Or if specific logic needed, add here.
+                })
+                .catch(err => console.error("Failed to load keys", err));
         }
 
         function showEditHostModal(id) {
             // Find the host in the current list
+            loadSSHKeys();
             const selector = document.getElementById('selector-filter').value.trim();
             const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
             fetch(url)
@@ -456,6 +488,7 @@
                             <p>${pb.description}</p>
                             <button class="btn" onclick="showEditPlaybookModal(${pb.id})">Edit</button>
                             <button class="btn btn-danger" onclick="deletePlaybook(${pb.id})">Delete</button>
+                            <button class="btn" style="background-color: #ffc107; color: black;" onclick="planPlaybook(${pb.id})">Plan</button>
                             <button class="btn" onclick="executePlaybook(${pb.id})">Execute</button>
                         `;
                         list.appendChild(item);
@@ -539,6 +572,28 @@
                     alert('Error executing playbook');
                 });
             }
+        }
+
+        function planPlaybook(id) {
+            document.getElementById('plan-results-content').textContent = 'Generating plan...';
+            document.getElementById('plan-modal').style.display = 'block';
+
+            fetch(`/api/v1/playbooks/${id}/plan`, { 
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            })
+            .then(response => response.json())
+            .then(result => {
+                if (result.error) {
+                    document.getElementById('plan-results-content').textContent = 'Error: ' + result.error;
+                } else {
+                    document.getElementById('plan-results-content').textContent = result.plan;
+                }
+            })
+            .catch(error => {
+                console.error('Error generating plan:', error);
+                document.getElementById('plan-results-content').textContent = 'Error generating plan';
+            });
         }
 
         function deleteHost(id) {

@@ -49,6 +49,8 @@ func SetupRoutes(router *gin.Engine, s interface{}) {
 		protectedAPI.GET("/executions", s.(interface{ GetExecutions(*gin.Context) }).GetExecutions)
 		protectedAPI.DELETE("/executions", s.(interface{ ClearExecutions(*gin.Context) }).ClearExecutions)
 		protectedAPI.POST("/playbooks/:id/execute", s.(interface{ ExecutePlaybook(*gin.Context) }).ExecutePlaybook)
+		protectedAPI.POST("/playbooks/:id/plan", s.(interface{ PlanPlaybook(*gin.Context) }).PlanPlaybook)
+		protectedAPI.GET("/ssh-keys", s.(interface{ ListSSHKeys(*gin.Context) }).ListSSHKeys)
 		protectedAPI.GET("/stats", s.(interface{ GetStatsHandler(*gin.Context) }).GetStatsHandler)
 		protectedAPI.GET("/scheduled-jobs", s.(interface{ ListScheduledJobs(*gin.Context) }).ListScheduledJobs)
 		protectedAPI.POST("/scheduled-jobs", s.(interface{ CreateScheduledJob(*gin.Context) }).CreateScheduledJob)

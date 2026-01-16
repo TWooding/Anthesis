@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -695,6 +698,93 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		"playbook_id":  id,
 		"execution_id": executionID,
 	})
+}
+
+// PlanPlaybook generates an execution plan for a playbook
+func (s *Server) PlanPlaybook(c *gin.Context) {
+	id := c.Param("id")
+
+	// Get playbook content from database
+	var content string
+	err := s.db.QueryRow("SELECT content FROM playbooks WHERE id = ?", id).Scan(&content)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
+			return
+		}
+		s.logger.Error("Failed to retrieve playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+		return
+	}
+
+	// Load playbook from content
+	pb, err := playbook.LoadFromBytes([]byte(content))
+	if err != nil {
+		s.logger.Error("Failed to load playbook", "error", err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook content"})
+		return
+	}
+
+	// Load database hosts into inventory before execution
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
+		return
+	}
+
+	ctx := c.Request.Context()
+	plan, err := s.executor.Plan(ctx, pb)
+	if err != nil {
+		s.logger.Error("Failed to generate plan", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate plan: " + err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Plan generated successfully",
+		"plan":    plan.String(),
+	})
+}
+
+// ListSSHKeys returns a list of available SSH keys in the user's home directory
+func (s *Server) ListSSHKeys(c *gin.Context) {
+	var sshDir string
+	if runtime.GOOS == "windows" {
+		sshDir = filepath.Join(os.Getenv("USERPROFILE"), ".ssh")
+	} else {
+		if home := os.Getenv("HOME"); home != "" {
+			sshDir = filepath.Join(home, ".ssh")
+		}
+	}
+
+	if sshDir == "" {
+		c.JSON(http.StatusOK, gin.H{"keys": []string{}})
+		return
+	}
+
+	files, err := os.ReadDir(sshDir)
+	if err != nil {
+		s.logger.Warn("Failed to read SSH directory", "dir", sshDir, "error", err)
+		c.JSON(http.StatusOK, gin.H{"keys": []string{}})
+		return
+	}
+
+	var keys []string
+	for _, file := range files {
+		if file.IsDir() {
+			continue
+		}
+		// Basic filter for potential public keys or known extensions to ignore?
+		// Usually private keys have no extension, or .pem, .ppk (putty)
+		// Let's just list everything that DOESN'T end in .pub or known known_hosts/config
+		name := file.Name()
+		if strings.HasSuffix(name, ".pub") || name == "known_hosts" || name == "config" || name == "authorized_keys" {
+			continue
+		}
+		keys = append(keys, filepath.Join(sshDir, name))
+	}
+
+	c.JSON(http.StatusOK, gin.H{"keys": keys})
 }
 
 // managePlaybooks serves the playbooks management page
