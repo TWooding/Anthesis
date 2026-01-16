@@ -316,6 +316,19 @@
         </div>
     </div>
 
+    <div id="plan-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h3 id="plan-modal-title">Execution Plan</h3>
+            <div id="plan-results">
+                 <pre id="plan-results-content" style="background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; max-height: 400px; overflow-y: auto; white-space: pre-wrap; font-family: monospace;"></pre>
+            </div>
+            <div style="margin-top: 15px; text-align: right;">
+                 <button class="btn" style="background-color: #6c757d;" onclick="closeModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         let editingPlaybookId = null;
         let editingHostId = null;
@@ -415,6 +428,7 @@
         function closeModal() {
             document.getElementById('playbook-modal').style.display = 'none';
             document.getElementById('host-modal').style.display = 'none';
+            document.getElementById('plan-modal').style.display = 'none';
         }
 
         document.getElementById('playbook-form').addEventListener('submit', function(e) {
