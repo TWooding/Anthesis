@@ -4,7 +4,7 @@ This document describes the built-in modules available in Anthesis for cross-pla
 
 ## Core Modules
 
-### File Module (`anthesis.io/file`)
+### File Module (`file`)
 
 The File module handles file and directory operations across different operating systems.
 
@@ -14,16 +14,17 @@ The File module handles file and directory operations across different operating
 - name: create-config-file
   module: file
   target: webservers
-  path: /etc/myapp/config.yml        # Required: File/directory path
-  state: file                       # Required: present, absent, directory, file
-  mode: "644"                      # Optional: File permissions (octal)
-  owner: root                       # Optional: File owner (Unix only)
-  group: root                       # Optional: File group (Unix only)
-  content: "# Configuration content"# Optional: File content
-  source: /local/path/to/file        # Optional: Copy from local file
-  backup: true                      # Optional: Backup existing file
-  recursive: true                   # Optional: Create parent directories
-  force: false                      # Optional: Force overwrite
+  config:
+    path: /etc/myapp/config.yml        # Required: File/directory path
+    state: file                        # Required: present, absent, directory, file
+    mode: "644"                        # Optional: File permissions (octal)
+    owner: root                        # Optional: File owner (Unix only)
+    group: root                        # Optional: File group (Unix only)
+    content: "# Configuration content" # Optional: File content
+    source: /local/path/to/file        # Optional: Copy from local file
+    backup: true                       # Optional: Backup existing file
+    recursive: true                    # Optional: Create parent directories
+    force: false                       # Optional: Force overwrite
 ```
 
 #### States
@@ -35,7 +36,6 @@ The File module handles file and directory operations across different operating
 #### Examples
 
 ```yaml
-
 # Create a directory
 - name: create-app-directory
   module: file
@@ -44,7 +44,6 @@ The File module handles file and directory operations across different operating
     path: /opt/myapp
     state: directory
     mode: "755"
-
 
 # Create a configuration file
 - name: deploy-config
@@ -68,7 +67,7 @@ The File module handles file and directory operations across different operating
     recursive: true
 ```
 
-### Package Module (`anthesis.io/package`)
+### Package Module (`package`)
 
 The Package module manages software packages across different package managers and operating systems.
 
@@ -144,7 +143,7 @@ The Package module manages software packages across different package managers a
     version: "16.14.0"
 ```
 
-### Service Module (`anthesis.io/service`)
+### Service Module (`service`)
 
 The Service module manages system services across different init systems and operating systems.
 
@@ -241,7 +240,7 @@ The Service module executes all commands through the connector system (SSH, WinR
     state: restarted
 ```
 
-### Shell Module (`anthesis.io/shell`)
+### Shell Module (`shell`)
 
 The Shell module executes shell commands on remote hosts.
 
@@ -309,7 +308,7 @@ Anthesis automatically handles path differences between operating systems:
 ```yaml
 # Works on both Unix and Windows
 - name: create-app-directory
-  type: anthesis.io/file
+  module: file
   config:
     path: "/opt/myapp"              # Unix: /opt/myapp, Windows: C:\opt\myapp
     state: directory
@@ -325,7 +324,7 @@ File permissions are handled differently across platforms:
 ```yaml
 # Unix-style permissions
 - name: set-unix-permissions
-  type: anthesis.io/file
+  module: file
   targets: "{{ groups.unix }}"
   config:
     path: "/etc/myapp/secret.key"
@@ -335,7 +334,7 @@ File permissions are handled differently across platforms:
 
 # Cross-platform approach
 - name: set-basic-permissions
-  type: anthesis.io/file
+  module: file
   config:
     path: "/etc/myapp/config.yml"
     mode: "644"                     # Read/write for owner, read for others
@@ -384,13 +383,13 @@ Use the `depends_on` field to manage module dependencies:
 
 ```yaml
 - name: install-web-server
-  type: anthesis.io/package
+  module: package
   config:
     name: nginx
     state: present
 
 - name: configure-web-server
-  type: anthesis.io/file
+  module: file
   depends_on: [install-web-server]
   config:
     path: "/etc/nginx/nginx.conf"
@@ -398,7 +397,7 @@ Use the `depends_on` field to manage module dependencies:
     content: "# Nginx configuration"
 
 - name: start-web-server
-  type: anthesis.io/service
+  module: service
   depends_on: [configure-web-server]
   config:
     name: nginx
@@ -412,7 +411,7 @@ Always backup important configuration files:
 
 ```yaml
 - name: update-ssh-config
-  type: anthesis.io/file
+  module: file
   config:
     path: "/etc/ssh/sshd_config"
     state: file
@@ -426,7 +425,7 @@ Check service states before making changes:
 
 ```yaml
 - name: restart-if-config-changed
-  type: anthesis.io/service
+  module: service
   config:
     name: nginx
     state: restarted
@@ -441,7 +440,7 @@ Always set appropriate permissions for sensitive files:
 
 ```yaml
 - name: secure-private-key
-  type: anthesis.io/file
+  module: file
   config:
     path: "/etc/ssl/private/server.key"
     state: file
@@ -456,7 +455,7 @@ Be cautious when managing critical services:
 
 ```yaml
 - name: secure-ssh-restart
-  type: anthesis.io/service
+  module: service
   config:
     name: ssh
     state: restarted
@@ -470,7 +469,7 @@ Only install packages from trusted sources:
 
 ```yaml
 - name: install-security-tools
-  type: anthesis.io/package
+  module: package
   config:
     packages:
       - name: fail2ban
@@ -478,7 +477,7 @@ Only install packages from trusted sources:
     update_cache: true
 ```
 
-### User Module (`anthesis.io/user`)
+### User Module (`user`)
 
 The User module manages user accounts across different operating systems. It can create, modify, and delete user accounts with various attributes.
 

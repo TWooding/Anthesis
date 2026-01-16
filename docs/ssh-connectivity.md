@@ -128,7 +128,7 @@ Anthesis supports secure file transfer using SCP:
 
 ```yaml
 - name: deploy-application
-  type: anthesis.io/file
+  module: file
   config:
     source: "/local/path/to/app.jar"
     path: "/opt/myapp/app.jar"
@@ -350,7 +350,7 @@ steps:
 ### Multi-Platform Playbook
 
 ```yaml
-apiVersion: anthesis.io/v1
+apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: multi-platform-ssh

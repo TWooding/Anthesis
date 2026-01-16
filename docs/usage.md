@@ -50,7 +50,7 @@ sudo mv anthesis /usr/local/bin/
 ### Verify Installation
 
 ```bash
-anthesis version
+anthesis --version
 # Output: Anthesis v1.0.0 -- next-generation infrastructure automation
 ```
 
