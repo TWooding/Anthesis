@@ -737,6 +737,20 @@ func (m *MultiInventoryManager) GetHostCount() int {
 	return count
 }
 
+// GetHost retrieves a host by ID from any inventory
+func (m *MultiInventoryManager) GetHost(hostID string) (*Host, error) {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	for _, inv := range m.inventories {
+		host, found := inv.GetHost(hostID)
+		if found {
+			return host, nil
+		}
+	}
+	return nil, fmt.Errorf("host %s not found in any inventory", hostID)
+}
+
 // ReplaceInventory replaces an existing inventory or adds a new one
 func (m *MultiInventoryManager) ReplaceInventory(name string, inv *Inventory) {
 	m.mutex.Lock()

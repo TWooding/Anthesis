@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,26 +136,36 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		return nil, err
 	}
 
+	hostID, ok := config.(map[string]interface{})["_host"].(string)
+	if !ok {
+		return nil, fmt.Errorf("host information not available in config")
+	}
+
+	conn, err := f.connManager.GetConnection(hostID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+	}
+
 	changed := false
 	var message strings.Builder
 
 	switch cfg.State {
 	case "present", "file":
-		changed, err = f.ensureFilePresent(ctx, cfg)
+		changed, err = f.ensureFilePresent(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
 		message.WriteString(fmt.Sprintf("File %s ensured present", cfg.Path))
 
 	case "directory":
-		changed, err = f.ensureDirectoryPresent(ctx, cfg)
+		changed, err = f.ensureDirectoryPresent(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
 		message.WriteString(fmt.Sprintf("Directory %s ensured present", cfg.Path))
 
 	case "absent":
-		changed, err = f.ensureAbsent(ctx, cfg)
+		changed, err = f.ensureAbsent(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -165,7 +174,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	// Set permissions and ownership
 	if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" {
-		permChanged, err := f.setPermissions(ctx, cfg)
+		permChanged, err := f.setPermissions(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -234,138 +243,111 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 	return cfg, nil
 }
 
-func (f *FileModule) ensureFilePresent(ctx context.Context, cfg *FileConfig) (bool, error) {
-	// For now, we'll implement local file operations
-	// In a real implementation, this would use SSH for remote operations
+func (f *FileModule) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	// Check if file exists
+	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
+	res, _ := conn.ExecuteCommand(ctx, cmd) // Ignore error, check exit code
+	fileExists := res != nil && res.ExitCode == 0
 
 	changed := false
-
-	// Check if file exists
-	_, err := os.Stat(cfg.Path)
-	fileExists := err == nil
 
 	if !fileExists {
 		// Create directory structure
 		dir := filepath.Dir(cfg.Path)
-		if err := os.MkdirAll(dir, DefaultDirMode); err != nil {
+		cmd := fmt.Sprintf("mkdir -p '%s'", dir)
+		if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 			return false, fmt.Errorf("failed to create directory %s: %w", dir, err)
 		}
-		changed = true
+
+		// Create empty file if no content/source
+		if cfg.Content == "" && cfg.Source == "" {
+			cmd := fmt.Sprintf("touch '%s'", cfg.Path)
+			if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+				return false, fmt.Errorf("failed to execute touch %s: %w", cfg.Path, err)
+			}
+			changed = true
+		}
 	}
 
 	if cfg.Content != "" {
-		// Write content to file
-		err := os.WriteFile(cfg.Path, []byte(cfg.Content), DefaultFileMode)
-		if err != nil {
-			return false, fmt.Errorf("failed to write file %s: %w", cfg.Path, err)
+		// Use echo to write content
+		cmd := fmt.Sprintf("echo -n '%s' > '%s'", cfg.Content, cfg.Path)
+		if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+			return false, fmt.Errorf("failed to write file content to %s: %w", cfg.Path, err)
 		}
 		changed = true
 	} else if cfg.Source != "" {
-		// Copy from source
-		sourceData, err := os.ReadFile(cfg.Source)
-		if err != nil {
-			return false, fmt.Errorf("failed to read source file %s: %w", cfg.Source, err)
-		}
-
-		err = os.WriteFile(cfg.Path, sourceData, DefaultFileMode)
-		if err != nil {
-			return false, fmt.Errorf("failed to copy file to %s: %w", cfg.Path, err)
-		}
-		changed = true
-	} else if !fileExists {
-		// Create empty file
-		file, err := os.Create(cfg.Path)
-		if err != nil {
-			return false, fmt.Errorf("failed to create file %s: %w", cfg.Path, err)
-		}
-		file.Close()
-		changed = true
+		return false, fmt.Errorf("copying from source is not supported for remote connections yet")
 	}
 
 	return changed, nil
 }
 
-func (f *FileModule) ensureDirectoryPresent(ctx context.Context, cfg *FileConfig) (bool, error) {
+func (f *FileModule) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if directory exists
-	info, err := os.Stat(cfg.Path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// Create directory
-			err := os.MkdirAll(cfg.Path, 0755)
-			if err != nil {
-				return false, fmt.Errorf("failed to create directory %s: %w", cfg.Path, err)
-			}
-			return true, nil
-		}
-		return false, fmt.Errorf("failed to stat %s: %w", cfg.Path, err)
-	}
+	cmd := fmt.Sprintf("test -d '%s'", cfg.Path)
+	res, _ := conn.ExecuteCommand(ctx, cmd)
+	dirExists := res != nil && res.ExitCode == 0
 
-	if !info.IsDir() {
-		if cfg.Force {
-			// Remove file and create directory
-			err := os.Remove(cfg.Path)
-			if err != nil {
-				return false, fmt.Errorf("failed to remove file %s: %w", cfg.Path, err)
-			}
-			err = os.MkdirAll(cfg.Path, DefaultDirMode)
-			if err != nil {
-				return false, fmt.Errorf("failed to create directory %s: %w", cfg.Path, err)
-			}
-			return true, nil
+	if !dirExists {
+		cmd := fmt.Sprintf("mkdir -p '%s'", cfg.Path)
+		if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || res.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create directory %s", cfg.Path)
 		}
-		return false, fmt.Errorf("path %s exists but is not a directory", cfg.Path)
+		return true, nil
 	}
-
 	return false, nil
 }
 
-func (f *FileModule) ensureAbsent(ctx context.Context, cfg *FileConfig) (bool, error) {
+func (f *FileModule) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if path exists
-	_, err := os.Stat(cfg.Path)
-	if os.IsNotExist(err) {
-		return false, nil // Already absent
-	}
-	if err != nil {
-		return false, fmt.Errorf("failed to stat %s: %w", cfg.Path, err)
+	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
+	res, _ := conn.ExecuteCommand(ctx, cmd)
+	exists := res != nil && res.ExitCode == 0
+
+	if !exists {
+		return false, nil
 	}
 
-	// Remove the path
+	// Remove
+	rmCmd := "rm"
 	if cfg.Recursive {
-		err = os.RemoveAll(cfg.Path)
-	} else {
-		err = os.Remove(cfg.Path)
+		rmCmd = "rm -r"
 	}
+	fullCmd := fmt.Sprintf("%s '%s'", rmCmd, cfg.Path)
 
-	if err != nil {
-		return false, fmt.Errorf("failed to remove %s: %w", cfg.Path, err)
+	if res, err := conn.ExecuteCommand(ctx, fullCmd); err != nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("failed to remove %s", cfg.Path)
 	}
 
 	return true, nil
 }
 
-func (f *FileModule) setPermissions(ctx context.Context, cfg *FileConfig) (bool, error) {
+func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	changed := false
 
 	// Set file mode (permissions)
 	if cfg.Mode != "" {
-		mode, err := strconv.ParseUint(cfg.Mode, 8, 32)
-		if err != nil {
-			return false, fmt.Errorf("invalid mode %s: %w", cfg.Mode, err)
+		cmd := fmt.Sprintf("chmod %s '%s'", cfg.Mode, cfg.Path)
+		res, err := conn.ExecuteCommand(ctx, cmd)
+		if err == nil && res.ExitCode == 0 {
+			changed = true
+		} else {
+			f.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
 		}
-
-		err = os.Chmod(cfg.Path, os.FileMode(mode))
-		if err != nil {
-			return false, fmt.Errorf("failed to set mode %s on %s: %w", cfg.Mode, cfg.Path, err)
-		}
-		changed = true
 	}
 
 	// Set ownership (Unix only)
-	if (cfg.Owner != "" || cfg.Group != "") && runtime.GOOS != "windows" {
-		changed = true
-		// Note: In a real implementation, you would use os.Chown or system calls
-		// For cross-platform compatibility, we'll skip actual ownership changes here
-		// and just mark as changed for demonstration
+	if cfg.Owner != "" || cfg.Group != "" {
+		ownerDetail := cfg.Owner
+		if cfg.Group != "" {
+			ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
+		}
+		cmd := fmt.Sprintf("chown %s '%s'", ownerDetail, cfg.Path)
+		res, err := conn.ExecuteCommand(ctx, cmd)
+		if err == nil && res.ExitCode == 0 {
+			changed = true
+		}
 	}
 
 	return changed, nil

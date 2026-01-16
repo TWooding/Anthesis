@@ -86,16 +86,18 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 	localManager := connector.NewLocalManager(logger)
 	connManagers[connector.ConnectionTypeLocal] = localManager
 
+	// Create composite manager to route requests to appropriate connection manager
+	compositeManager := NewCompositeManager(invMgr, connManagers)
+
 	registry := module.NewRegistry()
 
-	// INFO: Register Modules with SSH manager as default connector
-	// Modules will use the appropriate connector at runtime
+	// Register Modules with composite manager
 	registry.Register("debug", &module.DebugModule{})
-	registry.Register("file", module.NewFileModule(sshManager, logger))
-	registry.Register("package", module.NewPackageModule(sshManager, logger))
-	registry.Register("service", module.NewServiceModule(sshManager, logger))
-	registry.Register("shell", module.NewShellModule(sshManager, logger))
-	registry.Register("user", module.NewUserModule(sshManager, logger))
+	registry.Register("file", module.NewFileModule(compositeManager, logger))
+	registry.Register("package", module.NewPackageModule(compositeManager, logger))
+	registry.Register("service", module.NewServiceModule(compositeManager, logger))
+	registry.Register("shell", module.NewShellModule(compositeManager, logger))
+	registry.Register("user", module.NewUserModule(compositeManager, logger))
 
 	exec := &Executor{
 		logger:              logger,

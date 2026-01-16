@@ -1,8 +1,11 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os/exec"
+	"runtime"
 	"time"
 
 	"github.com/twooding/anthesis/internal/logger"
@@ -115,10 +118,40 @@ func (m *LocalManager) Type() ConnectionType {
 // ExecuteCommand executes a command locally
 func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*CommandResult, error) {
 	c.logger.Debug("Executing local command", "command", command)
+	startTime := time.Now()
 
-	// For local execution, we would use os/exec package
-	// This is a simplified implementation
-	return nil, fmt.Errorf("local command execution not yet implemented")
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "powershell", "-Command", command)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	duration := time.Since(startTime)
+	exitCode := 0
+
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+			// Don't return error here if it's just a non-zero exit code,
+			// let the caller handle it via ExitCode field
+			err = nil
+		} else {
+			return nil, fmt.Errorf("failed to execute local command: %w", err)
+		}
+	}
+
+	return &CommandResult{
+		ExitCode: exitCode,
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
+		Duration: duration,
+	}, nil
 }
 
 // Close is a no-op for local connections
