@@ -54,9 +54,15 @@ func (h *DashboardHandlers) GetStats() models.DashboardStats {
 	}
 
 	// Count unique hosts from all sources
-	// Database hosts are now loaded into inventory manager, so GetAllHosts() includes them
-	allHosts := h.inventoryManager.GetAllHosts()
-	hostsCount = len(allHosts)
+	// Database hosts are now loaded into inventory manager, so GetHostCount() includes them
+	// Use type assertion to check if the manager has GetHostCount method
+	if manager, ok := h.inventoryManager.(interface{ GetHostCount() int }); ok {
+		hostsCount = manager.GetHostCount()
+	} else {
+		// Fallback for interface that might not have the method yet (though we just added it)
+		allHosts := h.inventoryManager.GetAllHosts()
+		hostsCount = len(allHosts)
+	}
 
 	// Count executions
 	err = h.db.QueryRow("SELECT COUNT(*) FROM executions").Scan(&executionsCount)

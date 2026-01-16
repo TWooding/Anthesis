@@ -723,6 +723,20 @@ func (m *MultiInventoryManager) GetAllHosts() []*Host {
 	return allHosts
 }
 
+// GetHostCount returns the total number of hosts across all inventories
+func (m *MultiInventoryManager) GetHostCount() int {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	count := 0
+	for _, inv := range m.inventories {
+		inv.mutex.RLock()
+		count += len(inv.hosts)
+		inv.mutex.RUnlock()
+	}
+	return count
+}
+
 // ReplaceInventory replaces an existing inventory or adds a new one
 func (m *MultiInventoryManager) ReplaceInventory(name string, inv *Inventory) {
 	m.mutex.Lock()

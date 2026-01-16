@@ -99,6 +99,12 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	// Initialize handlers
 	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager)
 
+	// Load hosts from database initially
+	if err := server.loadDatabaseHostsIntoInventory(); err != nil {
+		logger.Error("Failed to load initial database hosts", "error", err)
+		// We continue, as database might be empty or we might want to use file inventory only
+	}
+
 	// Initialize scheduler
 	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager)
 	if err != nil {
@@ -331,10 +337,8 @@ func (s *Server) GetInventory(c *gin.Context) {
 		}
 	}
 
-	// Load database hosts into inventory first
-	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
-		s.logger.Error("Failed to load database hosts", "error", err)
-	}
+	// Hosts are already loaded in memory by the inventory manager
+	// We only reload on write operations (Add/Update/Delete)
 
 	var hosts []gin.H
 	seenHosts := make(map[string]bool) // Track host IDs to avoid duplicates
@@ -434,6 +438,12 @@ func (s *Server) AddHost(c *gin.Context) {
 			return
 		}
 		s.logger.Info("Host updated (idempotent operation)", "id", req.ID)
+
+		// Reload inventory from database to reflect changes
+		if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+			s.logger.Error("Failed to reload database hosts", "error", err)
+		}
+
 		c.JSON(http.StatusOK, gin.H{"message": "Host updated successfully", "id": req.ID})
 		return
 	}
@@ -446,6 +456,11 @@ func (s *Server) AddHost(c *gin.Context) {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
 		return
+	}
+
+	// Reload inventory from database to reflect changes
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts", "error", err)
 	}
 
 	s.logger.Info("Host added successfully", "id", req.ID)
@@ -486,6 +501,11 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		return
 	}
 
+	// Reload inventory from database to reflect changes
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts", "error", err)
+	}
+
 	c.JSON(http.StatusOK, gin.H{"message": "Host updated successfully"})
 }
 
@@ -498,6 +518,11 @@ func (s *Server) DeleteHost(c *gin.Context) {
 		s.logger.Error("Failed to delete host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete host"})
 		return
+	}
+
+	// Reload inventory from database to reflect changes
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts", "error", err)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Host deleted successfully"})
@@ -623,12 +648,35 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 
 	// Execute playbook asynchronously
 	go func() {
-		ctx := context.Background()
+		// Safety: Recover from panics in goroutine
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Error("Panic in playbook execution goroutine", "panic", r)
+				// Try to update status if possible
+				_, _ = s.db.Exec("UPDATE executions SET status = ?, finished_at = ? WHERE id = ? AND status = 'running'",
+					"failed", time.Now(), executionID)
+			}
+		}()
+
+		// Set a timeout for the execution to prevent goroutine leaks
+		timeout := viper.GetDuration("playbook.timeout")
+		if timeout == 0 {
+			timeout = 1 * time.Hour // Default timeout
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+
 		execResult, err := s.executor.Apply(ctx, pb)
 		status := "completed"
 		if err != nil {
 			status = "failed"
 			s.logger.Error("Playbook execution failed", "error", err)
+		} else if execResult.Failed > 0 {
+			// Mark as failed if any host failed, depending on policy.
+			// Currently Apply returns nil err even if hosts fail, unless execution error.
+			// But let's keep "completed" if it finished running, even with failures.
+			// Or maybe "failed" is better?
+			// Let's stick to "completed" meaning "ran to completion" vs "crashed/error".
 		}
 
 		// Serialize results
