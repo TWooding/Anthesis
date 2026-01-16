@@ -3,12 +3,8 @@ package module
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
@@ -194,25 +190,14 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 
 	p.logger.Debug("Applying package module", "remote", isRemote, "host", hostID)
 
-	changed := false
-	var results []string
-	var packageManager string
+	// Get connection
+	var conn connector.Connection
+	var err error
 
-	// Check for specified package manager
-	specifiedPM, hasPM := configMap["package_manager"].(string)
-	if !hasPM || specifiedPM == "" {
-		specifiedPM = "auto"
-	}
-
-	// Set up package manager
 	if isRemote {
 		if p.connManager == nil {
 			return nil, fmt.Errorf("connection manager not initialized for remote operation in PackageModule.Apply")
 		}
-
-		// Get connection
-		var conn connector.Connection
-		var err error
 
 		if hostKeyExists {
 			// Use the full connection key if available
@@ -223,37 +208,40 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 			p.logger.Debug("Looking for connection", "hostID", hostID)
 			conn, err = p.connManager.GetConnection(hostID)
 		}
+	} else {
+		// Use local connection
+		localMgr := connector.NewLocalManager(p.logger)
+		conn, err = localMgr.GetConnection("localhost")
+	}
 
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection: %w", err)
+	}
+
+	// Prepare escalation config
+	escConfig := connector.EscalationConfig{
+		Method:   "sudo",
+		Password: hostPassword,
+	}
+
+	changed := false
+	var results []string
+	var packageManager string
+
+	// Check for specified package manager
+	specifiedPM, hasPM := configMap["package_manager"].(string)
+	if !hasPM || specifiedPM == "" {
+		specifiedPM = "auto"
+	}
+
+	if specifiedPM == "auto" {
+		// Detect package manager using connection
+		packageManager, err = p.detectPackageManager(ctx, conn)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get connection: %w", err)
-		}
-
-		if specifiedPM == "auto" {
-			// Detect package manager on remote host
-			detectResult, err := conn.ExecuteCommand(ctx, "which apt-get || which yum || which dnf || which pacman || which brew || which choco || which winget")
-			if err != nil {
-				return nil, fmt.Errorf("failed to detect package manager: %w", err)
-			}
-
-			detectedPM := detectPackageManagerFromOutput(detectResult.Stdout)
-			if detectedPM == "" {
-				return nil, fmt.Errorf("no supported package manager found on host %s", hostID)
-			}
-			packageManager = detectedPM
-		} else {
-			packageManager = specifiedPM
+			return nil, fmt.Errorf("failed to detect package manager: %w", err)
 		}
 	} else {
-		if specifiedPM == "auto" {
-			// Detect local package manager
-			var err error
-			packageManager, err = p.detectPackageManager()
-			if err != nil {
-				return nil, fmt.Errorf("failed to detect package manager: %w", err)
-			}
-		} else {
-			packageManager = specifiedPM
-		}
+		packageManager = specifiedPM
 	}
 
 	if packages, exists := configMap["packages"]; exists {
@@ -279,15 +267,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 				state = stateVal
 			}
 
-			pkgChanged := false
-			var err error
-
-			if isRemote {
-				pkgChanged, err = p.handleRemotePackageWithPassword(ctx, packageManager, name, state, hostID, hostPassword)
-			} else {
-				pkgChanged, err = p.handleLocalPackage(ctx, packageManager, name, state)
-			}
-
+			pkgChanged, err := p.handlePackage(ctx, conn, packageManager, name, state, escConfig)
 			if err != nil {
 				return nil, err
 			}
@@ -309,15 +289,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 			state = stateVal
 		}
 
-		pkgChanged := false
-		var err error
-
-		if isRemote {
-			pkgChanged, err = p.handleRemotePackageWithPassword(ctx, packageManager, name, state, hostID, hostPassword)
-		} else {
-			pkgChanged, err = p.handleLocalPackage(ctx, packageManager, name, state)
-		}
-
+		pkgChanged, err := p.handlePackage(ctx, conn, packageManager, name, state, escConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -345,218 +317,53 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 	}, nil
 }
 
-func (p *PackageModule) detectPackageManager() (string, error) {
-	switch runtime.GOOS {
-	case "linux":
-		// Check for various Linux package managers
-		if _, err := exec.LookPath("apt-get"); err == nil {
-			return "apt", nil
+// detectPackageManager detects package manager on the target
+func (p *PackageModule) detectPackageManager(ctx context.Context, conn connector.Connection) (string, error) {
+	// Simple multi-command check.
+	// For Unix-like (SSH/Local Linux/Mac) "which" is standard.
+	// For Windows, "Get-Command" or just checking functionality is needed.
+	// Since we don't know the OS, we can try multiple things or assume Unix for SSH.
+	// For Local execution, we can check runtime.GOOS inside this logic IF we knew it was local.
+	// But we treat conn abstractly.
+
+	// Command to check for Unix package managers
+	unixCmd := "which apt-get || which yum || which dnf || which pacman || which zypper || which brew"
+
+	// Try checking Unix PMs first
+	res, err := conn.ExecuteCommand(ctx, unixCmd)
+	if err == nil && res.ExitCode == 0 {
+		pm := detectPackageManagerFromOutput(res.Stdout)
+		if pm != "" {
+			return pm, nil
 		}
-		if _, err := exec.LookPath("yum"); err == nil {
-			return "yum", nil
-		}
-		if _, err := exec.LookPath("dnf"); err == nil {
-			return "dnf", nil
-		}
-		if _, err := exec.LookPath("pacman"); err == nil {
-			return "pacman", nil
-		}
-		if _, err := exec.LookPath("zypper"); err == nil {
-			return "zypper", nil
-		}
-		return "", fmt.Errorf("no supported package manager found")
-	case "darwin":
-		if _, err := exec.LookPath("brew"); err == nil {
-			return "brew", nil
-		}
-		return "", fmt.Errorf("homebrew not found")
-	case "windows":
-		if _, err := exec.LookPath("choco"); err == nil {
-			return "chocolatey", nil
-		}
-		if _, err := exec.LookPath("winget"); err == nil {
-			return "winget", nil
-		}
-		return "", fmt.Errorf("no supported package manager found (chocolatey or winget)")
-	default:
-		return "", fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
 	}
+
+	// Check for Windows PMs (winget, choco).
+	// Currently WinRM stub doesn't execute, but Local Windows would.
+	// And SSH to Windows is possible.
+	// We can try a powershell friendly command or just "which" if maybe supported?
+	// On Windows Local, factory uses PowerShell.
+	// "Get-Command choco"
+
+	winCmd := "Get-Command choco -ErrorAction SilentlyContinue; Get-Command winget -ErrorAction SilentlyContinue"
+	// We run this separately. If conn is bash, this might be invalid syntax or fail.
+	// But 'Get-Command' command not found is a failure.
+
+	res, err = conn.ExecuteCommand(ctx, winCmd)
+	if err == nil && res.ExitCode == 0 {
+		return detectPackageManagerFromOutput(res.Stdout), nil
+	}
+
+	return "", fmt.Errorf("no supported package manager found")
 }
 
-func (p *PackageModule) isPackageInstalled(packageManager, packageName string) (bool, error) {
-	var cmd *exec.Cmd
-
-	switch packageManager {
-	case "apt":
-		cmd = exec.Command("dpkg", "-l", packageName)
-	case "yum", "dnf":
-		cmd = exec.Command(packageManager, "list", "installed", packageName)
-	case "pacman":
-		cmd = exec.Command("pacman", "-Q", packageName)
-	case "zypper":
-		cmd = exec.Command("zypper", "search", "--installed-only", packageName)
-	case "brew":
-		cmd = exec.Command("brew", "list", packageName)
-	case "chocolatey":
-		cmd = exec.Command("choco", "list", "--local-only", packageName)
-	case "winget":
-		cmd = exec.Command("winget", "list", packageName)
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
-	}
-
-	err := cmd.Run()
-	return err == nil, nil
-}
-
-func (p *PackageModule) installPackage(packageManager, packageName string) (bool, error) {
-	var cmd *exec.Cmd
-
-	switch packageManager {
-	case "apt":
-		cmd = exec.Command("apt-get", "install", "-y", packageName)
-	case "yum":
-		cmd = exec.Command("yum", "install", "-y", packageName)
-	case "dnf":
-		cmd = exec.Command("dnf", "install", "-y", packageName)
-	case "pacman":
-		cmd = exec.Command("pacman", "-S", "--noconfirm", packageName)
-	case "zypper":
-		cmd = exec.Command("zypper", "install", "-y", packageName)
-	case "brew":
-		cmd = exec.Command("brew", "install", packageName)
-	case "chocolatey":
-		cmd = exec.Command("choco", "install", packageName, "-y", "--no-progress")
-	case "winget":
-		cmd = exec.Command("winget", "install", packageName, "--silent", "--accept-package-agreements", "--accept-source-agreements")
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
-	}
-
-	// Set up environment for sudo if needed (Unix systems)
-	if runtime.GOOS != "windows" && os.Getuid() != 0 {
-		cmd = exec.Command("sudo", append([]string{cmd.Path}, cmd.Args[1:]...)...)
-	}
-
-	err := cmd.Run()
-	if err != nil {
-		return false, fmt.Errorf("failed to install package %s: %w", packageName, err)
-	}
-
-	return true, nil
-}
-
-func (p *PackageModule) removePackage(packageManager, packageName string) (bool, error) {
-	var cmd *exec.Cmd
-
-	switch packageManager {
-	case "apt":
-		cmd = exec.Command("apt-get", "remove", "-y", packageName)
-	case "yum":
-		cmd = exec.Command("yum", "remove", "-y", packageName)
-	case "dnf":
-		cmd = exec.Command("dnf", "remove", "-y", packageName)
-	case "pacman":
-		cmd = exec.Command("pacman", "-R", "--noconfirm", packageName)
-	case "zypper":
-		cmd = exec.Command("zypper", "remove", "-y", packageName)
-	case "brew":
-		cmd = exec.Command("brew", "uninstall", packageName)
-	case "chocolatey":
-		cmd = exec.Command("choco", "uninstall", packageName, "-y", "--no-progress")
-	case "winget":
-		cmd = exec.Command("winget", "uninstall", packageName, "--force", "--accept-source-agreements")
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
-	}
-
-	// Set up environment for sudo if needed (Unix systems)
-	if runtime.GOOS != "windows" && os.Getuid() != 0 {
-		cmd = exec.Command("sudo", append([]string{cmd.Path}, cmd.Args[1:]...)...)
-	}
-
-	err := cmd.Run()
-	if err != nil {
-		return false, fmt.Errorf("failed to remove package %s: %w", packageName, err)
-	}
-
-	return true, nil
-}
-
-func (p *PackageModule) upgradePackage(packageManager, packageName string) (bool, error) {
-	var cmd *exec.Cmd
-
-	switch packageManager {
-	case "apt":
-		cmd = exec.Command("apt-get", "upgrade", "-y", packageName)
-	case "yum":
-		cmd = exec.Command("yum", "update", "-y", packageName)
-	case "dnf":
-		cmd = exec.Command("dnf", "update", "-y", packageName)
-	case "pacman":
-		cmd = exec.Command("pacman", "-S", "--noconfirm", packageName)
-	case "zypper":
-		cmd = exec.Command("zypper", "update", "-y", packageName)
-	case "brew":
-		cmd = exec.Command("brew", "upgrade", packageName)
-	case "chocolatey":
-		cmd = exec.Command("choco", "upgrade", packageName, "-y")
-	case "winget":
-		cmd = exec.Command("winget", "upgrade", packageName)
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
-	}
-
-	// Set up environment for sudo if needed (Unix systems)
-	if runtime.GOOS != "windows" && os.Getuid() != 0 {
-		cmd = exec.Command("sudo", append([]string{cmd.Path}, cmd.Args[1:]...)...)
-	}
-
-	err := cmd.Run()
-	if err != nil {
-		// Upgrade might fail if package is already latest, which is not necessarily an error
-		return false, nil
-	}
-
-	return true, nil
-}
-
-// handleLocalPackage handles package operations on the local system
-func (p *PackageModule) handleLocalPackage(ctx context.Context, packageManager, name, state string) (bool, error) {
-	// Check if package is installed
-	installed, err := p.isPackageInstalled(packageManager, name)
-	if err != nil {
-		return false, fmt.Errorf("failed to check if package %s is installed: %w", name, err)
-	}
-
-	switch state {
-	case "present":
-		if !installed {
-			return p.installPackage(packageManager, name)
-		}
-		return false, nil
-	case "absent":
-		if installed {
-			return p.removePackage(packageManager, name)
-		}
-		return false, nil
-	case "latest":
-		if !installed {
-			return p.installPackage(packageManager, name)
-		}
-		return p.upgradePackage(packageManager, name)
-	}
-
-	return false, nil
-}
-
-// detectPackageManagerFromOutput detects package manager from command output
 func detectPackageManagerFromOutput(output string) string {
 	pmMap := map[string]string{
 		"apt-get": "apt",
 		"yum":     "yum",
 		"dnf":     "dnf",
 		"pacman":  "pacman",
+		"zypper":  "zypper",
 		"brew":    "brew",
 		"choco":   "chocolatey",
 		"winget":  "winget",
@@ -570,273 +377,180 @@ func detectPackageManagerFromOutput(output string) string {
 	return ""
 }
 
-// handleRemotePackage handles package operations on a remote host
-func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager, name, state, hostID string) (bool, error) {
-	return p.handleRemotePackageWithPassword(ctx, packageManager, name, state, hostID, "")
+func (p *PackageModule) handlePackage(ctx context.Context, conn connector.Connection, packageManager, name, state string, escConfig connector.EscalationConfig) (bool, error) {
+	// Check if package is installed
+	installed, err := p.isPackageInstalled(ctx, conn, packageManager, name)
+	if err != nil {
+		return false, fmt.Errorf("failed to check package status: %w", err)
+	}
+
+	switch state {
+	case "present":
+		if !installed {
+			return p.installPackage(ctx, conn, packageManager, name, escConfig)
+		}
+		return false, nil // Already present
+	case "absent":
+		if installed {
+			return p.removePackage(ctx, conn, packageManager, name, escConfig)
+		}
+		return false, nil // Already absent
+	case "latest":
+		if !installed {
+			return p.installPackage(ctx, conn, packageManager, name, escConfig)
+		}
+		return p.upgradePackage(ctx, conn, packageManager, name, escConfig)
+	}
+
+	return false, nil
 }
 
-// handleRemotePackageWithPassword handles package operations on a remote host with sudo password
-func (p *PackageModule) handleRemotePackageWithPassword(ctx context.Context, packageManager, name, state, hostID, sudoPassword string) (bool, error) {
-	// Get connection
-	conn, err := p.connManager.GetConnection(hostID)
-	if err != nil {
-		p.logger.Debug("Connection lookup failed", "hostID", hostID, "error", err)
-		return false, fmt.Errorf("failed to get connection: %w", err)
-	}
+func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.Connection, packageManager, packageName string) (bool, error) {
+	var cmd string
 
-	// First check if NOPASSWD sudo is available
-	sudoNoPasswdAvailable := false
-	sudoCheckCtx, sudoCancel := context.WithTimeout(ctx, 5*time.Second)
-	defer sudoCancel()
-
-	sudoCheckResult, err := conn.ExecuteCommand(sudoCheckCtx, "sudo -n true 2>/dev/null && echo 'sudo_nopasswd_available' || echo 'sudo_nopasswd_unavailable'")
-	if err == nil {
-		sudoNoPasswdAvailable = strings.Contains(sudoCheckResult.Stdout, "sudo_nopasswd_available")
-	}
-
-	// Prepare sudo prefix and password handling
-	sudoPrefix := "sudo"
-	var passwordPrefix string
-	if !sudoNoPasswdAvailable {
-		// If NOPASSWD sudo is not available, check if we have a password
-		if sudoPassword == "" {
-			return false, fmt.Errorf("sudo password required but not provided. Please configure NOPASSWD sudo or provide a password for the host")
-		}
-
-		// Use echo with -S flag to pipe password to sudo via stdin
-		// This is more reliable than SUDO_ASKPASS
-		escapedPassword := strings.ReplaceAll(sudoPassword, "'", "'\\''")
-		passwordPrefix = fmt.Sprintf("echo '%s' | ", escapedPassword)
-		sudoPrefix = "sudo -S"
-	} // Check if package is installed
-	isInstalled := false
 	switch packageManager {
 	case "apt":
-		cmdResult, _ := conn.ExecuteCommand(ctx, fmt.Sprintf("dpkg-query -W -f='${Status}' %s 2>/dev/null | grep -c 'ok installed'", name))
-		isInstalled = cmdResult.ExitCode == 0 && strings.TrimSpace(cmdResult.Stdout) == "1"
+		cmd = fmt.Sprintf("dpkg-query -W -f='${Status}' %s 2>/dev/null | grep -c 'ok installed'", packageName)
 	case "yum", "dnf":
-		cmdResult, _ := conn.ExecuteCommand(ctx, fmt.Sprintf("rpm -q %s", name))
-		isInstalled = cmdResult.ExitCode == 0
+		cmd = fmt.Sprintf("rpm -q %s", packageName)
 	case "pacman":
-		cmdResult, _ := conn.ExecuteCommand(ctx, fmt.Sprintf("pacman -Q %s", name))
-		isInstalled = cmdResult.ExitCode == 0
+		cmd = fmt.Sprintf("pacman -Q %s", packageName)
+	case "zypper":
+		cmd = fmt.Sprintf("zypper search --installed-only %s", packageName)
 	case "brew":
-		cmdResult, _ := conn.ExecuteCommand(ctx, fmt.Sprintf("brew list %s", name))
-		isInstalled = cmdResult.ExitCode == 0
+		cmd = fmt.Sprintf("brew list %s", packageName)
 	case "chocolatey":
-		cmdResult, _ := conn.ExecuteCommand(ctx, fmt.Sprintf("choco list --local-only %s", name))
-		isInstalled = cmdResult.ExitCode == 0 && !strings.Contains(cmdResult.Stdout, "0 packages installed")
+		cmd = fmt.Sprintf("choco list --local-only %s", packageName)
 	case "winget":
-		cmdResult, _ := conn.ExecuteCommand(ctx, fmt.Sprintf("winget list %s", name))
-		isInstalled = cmdResult.ExitCode == 0 && strings.Contains(cmdResult.Stdout, name)
+		cmd = fmt.Sprintf("winget list %s", packageName)
+	default:
+		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
 	}
 
-	// Install/remove package as needed
-	pkgChanged := false
-	if state == "present" && !isInstalled {
-		// Install the package
-		var installCmd string
-		switch packageManager {
-		case "apt":
-			if sudoPrefix != "" {
-				installCmd = fmt.Sprintf("%s%s apt-get install -y %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				installCmd = fmt.Sprintf("apt-get install -y %s", name)
-			}
-		case "yum":
-			if sudoPrefix != "" {
-				installCmd = fmt.Sprintf("%s%s yum install -y %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				installCmd = fmt.Sprintf("yum install -y %s", name)
-			}
-		case "dnf":
-			if sudoPrefix != "" {
-				installCmd = fmt.Sprintf("%s%s dnf install -y %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				installCmd = fmt.Sprintf("dnf install -y %s", name)
-			}
-		case "pacman":
-			if sudoPrefix != "" {
-				installCmd = fmt.Sprintf("%s%s pacman -S --noconfirm %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				installCmd = fmt.Sprintf("pacman -S --noconfirm %s", name)
-			}
-		case "brew":
-			installCmd = fmt.Sprintf("brew install %s", name)
-		case "chocolatey":
-			installCmd = fmt.Sprintf("choco install %s -y --no-progress", name)
-		case "winget":
-			installCmd = fmt.Sprintf("winget install %s --silent --accept-package-agreements --accept-source-agreements", name)
-		}
-
-		// Create a context with timeout for the installation command
-		installCtx, installCancel := context.WithTimeout(ctx, 5*time.Minute)
-		defer installCancel()
-
-		cmdResult, err := conn.ExecuteCommand(installCtx, installCmd)
-		if err != nil {
-			if installCtx.Err() == context.DeadlineExceeded {
-				return false, fmt.Errorf("package installation timed out after 5 minutes: %s", name)
-			}
-			return false, fmt.Errorf("failed to install package %s: %w", name, err)
-		}
-
-		// Check command execution status
-		if cmdResult.ExitCode != 0 {
-			// Check for common errors in stderr
-			errorMsg := cmdResult.Stderr
-			if errorMsg == "" {
-				errorMsg = "Unknown error (exit code: " + fmt.Sprintf("%d", cmdResult.ExitCode) + ")"
-			}
-
-			return false, fmt.Errorf("package installation failed: %s (exit code: %d)",
-				strings.TrimSpace(errorMsg), cmdResult.ExitCode)
-		}
-
-		pkgChanged = true
-	} else if state == "absent" && isInstalled {
-		// Remove the package
-		var removeCmd string
-		switch packageManager {
-		case "apt":
-			if sudoPrefix != "" {
-				removeCmd = fmt.Sprintf("%s%s apt-get remove -y %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				removeCmd = fmt.Sprintf("apt-get remove -y %s", name)
-			}
-		case "yum":
-			if sudoPrefix != "" {
-				removeCmd = fmt.Sprintf("%s%s yum remove -y %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				removeCmd = fmt.Sprintf("yum remove -y %s", name)
-			}
-		case "dnf":
-			if sudoPrefix != "" {
-				removeCmd = fmt.Sprintf("%s%s dnf remove -y %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				removeCmd = fmt.Sprintf("dnf remove -y %s", name)
-			}
-		case "pacman":
-			if sudoPrefix != "" {
-				removeCmd = fmt.Sprintf("%s%s pacman -R --noconfirm %s", passwordPrefix, sudoPrefix, name)
-			} else {
-				removeCmd = fmt.Sprintf("pacman -R --noconfirm %s", name)
-			}
-		case "brew":
-			removeCmd = fmt.Sprintf("brew uninstall %s", name)
-		case "chocolatey":
-			removeCmd = fmt.Sprintf("choco uninstall %s -y --no-progress", name)
-		case "winget":
-			removeCmd = fmt.Sprintf("winget uninstall %s --silent", name)
-		}
-
-		// Create a context with timeout for the removal command
-		removeCtx, removeCancel := context.WithTimeout(ctx, 3*time.Minute)
-		defer removeCancel()
-
-		cmdResult, err := conn.ExecuteCommand(removeCtx, removeCmd)
-		if err != nil {
-			if removeCtx.Err() == context.DeadlineExceeded {
-				return false, fmt.Errorf("package removal timed out after 3 minutes: %s", name)
-			}
-			return false, fmt.Errorf("failed to remove package %s: %w", name, err)
-		}
-
-		// Check command execution status
-		if cmdResult.ExitCode != 0 {
-			// Check for common errors in stderr
-			errorMsg := cmdResult.Stderr
-			if errorMsg == "" {
-				errorMsg = "Unknown error (exit code: " + fmt.Sprintf("%d", cmdResult.ExitCode) + ")"
-			}
-
-			return false, fmt.Errorf("package removal failed: %s (exit code: %d)",
-				strings.TrimSpace(errorMsg), cmdResult.ExitCode)
-		}
-
-		pkgChanged = true
-	} else if state == "latest" {
-		// Handle upgrade/latest functionality
-		var upgradeCmd string
-		if !isInstalled {
-			// Install if not already installed
-			switch packageManager {
-			case "apt":
-				upgradeCmd = fmt.Sprintf("%s%s apt-get install -y %s", passwordPrefix, sudoPrefix, name)
-			case "yum":
-				upgradeCmd = fmt.Sprintf("%s%s yum install -y %s", passwordPrefix, sudoPrefix, name)
-			case "dnf":
-				upgradeCmd = fmt.Sprintf("%s%s dnf install -y %s", passwordPrefix, sudoPrefix, name)
-			case "pacman":
-				upgradeCmd = fmt.Sprintf("%s%s pacman -S --noconfirm %s", passwordPrefix, sudoPrefix, name)
-			case "brew":
-				upgradeCmd = fmt.Sprintf("brew install %s", name)
-			case "chocolatey":
-				upgradeCmd = fmt.Sprintf("choco install %s -y --no-progress", name)
-			case "winget":
-				upgradeCmd = fmt.Sprintf("winget install %s --silent --accept-package-agreements --accept-source-agreements", name)
-			}
-		} else {
-			// Upgrade if already installed
-			switch packageManager {
-			case "apt":
-				upgradeCmd = fmt.Sprintf("%s%s apt-get upgrade -y %s", passwordPrefix, sudoPrefix, name)
-			case "yum":
-				upgradeCmd = fmt.Sprintf("%s%s yum update -y %s", passwordPrefix, sudoPrefix, name)
-			case "dnf":
-				upgradeCmd = fmt.Sprintf("%s%s dnf update -y %s", passwordPrefix, sudoPrefix, name)
-			case "pacman":
-				upgradeCmd = fmt.Sprintf("%s%s pacman -S --noconfirm %s", passwordPrefix, sudoPrefix, name)
-			case "brew":
-				upgradeCmd = fmt.Sprintf("brew upgrade %s", name)
-			case "chocolatey":
-				upgradeCmd = fmt.Sprintf("choco upgrade %s -y", name)
-			case "winget":
-				upgradeCmd = fmt.Sprintf("winget upgrade %s", name)
-			}
-		}
-
-		// Create a context with timeout for the upgrade/install command
-		upgradeCtx, upgradeCancel := context.WithTimeout(ctx, 5*time.Minute)
-		defer upgradeCancel()
-
-		cmdResult, err := conn.ExecuteCommand(upgradeCtx, upgradeCmd)
-		if err != nil {
-			if upgradeCtx.Err() == context.DeadlineExceeded {
-				return false, fmt.Errorf("package operation timed out after 5 minutes: %s", name)
-			}
-			// For upgrades, failure might not be an error if already at latest version
-			if isInstalled {
-				return false, nil
-			}
-			return false, fmt.Errorf("failed to install/upgrade package: %w", err)
-		}
-
-		// Check command execution status, but be more lenient with upgrades
-		if cmdResult.ExitCode != 0 {
-			// For upgrades, a non-zero exit code might just mean it's already at the latest version
-			if isInstalled {
-				// Check if it's likely a "already at latest version" message
-				if strings.Contains(cmdResult.Stderr, "already") ||
-					strings.Contains(cmdResult.Stdout, "already") ||
-					strings.Contains(cmdResult.Stderr, "latest") ||
-					strings.Contains(cmdResult.Stdout, "latest") {
-					return false, nil
-				}
-			}
-
-			// This is a real error
-			errorMsg := cmdResult.Stderr
-			if errorMsg == "" {
-				errorMsg = "Unknown error (exit code: " + fmt.Sprintf("%d", cmdResult.ExitCode) + ")"
-			}
-
-			return false, fmt.Errorf("package upgrade failed: %s (exit code: %d)",
-				strings.TrimSpace(errorMsg), cmdResult.ExitCode)
-		}
-
-		pkgChanged = true
+	res, err := conn.ExecuteCommand(ctx, cmd)
+	if err != nil {
+		return false, err
 	}
 
-	return pkgChanged, nil
+	if packageManager == "apt" {
+		return strings.TrimSpace(res.Stdout) == "1", nil
+	}
+
+	return res.ExitCode == 0, nil
+}
+
+func (p *PackageModule) installPackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
+	var cmd string
+
+	switch packageManager {
+	case "apt":
+		cmd = fmt.Sprintf("apt-get install -y %s", packageName)
+	case "yum":
+		cmd = fmt.Sprintf("yum install -y %s", packageName)
+	case "dnf":
+		cmd = fmt.Sprintf("dnf install -y %s", packageName)
+	case "pacman":
+		cmd = fmt.Sprintf("pacman -S --noconfirm %s", packageName)
+	case "zypper":
+		cmd = fmt.Sprintf("zypper install -y %s", packageName)
+	case "brew":
+		cmd = fmt.Sprintf("brew install %s", packageName)
+	case "chocolatey":
+		cmd = fmt.Sprintf("choco install %s -y --no-progress", packageName)
+	case "winget":
+		cmd = fmt.Sprintf("winget install %s --silent --accept-package-agreements --accept-source-agreements", packageName)
+	default:
+		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	}
+
+	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	if err != nil {
+		return false, fmt.Errorf("failed to install package: %w", err)
+	}
+
+	if res.ExitCode != 0 {
+		return false, fmt.Errorf("install failed: %s (stderr: %s)", res.Stdout, res.Stderr)
+	}
+
+	return true, nil
+}
+
+func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
+	var cmd string
+
+	switch packageManager {
+	case "apt":
+		cmd = fmt.Sprintf("apt-get remove -y %s", packageName)
+	case "yum":
+		cmd = fmt.Sprintf("yum remove -y %s", packageName)
+	case "dnf":
+		cmd = fmt.Sprintf("dnf remove -y %s", packageName)
+	case "pacman":
+		cmd = fmt.Sprintf("pacman -R --noconfirm %s", packageName)
+	case "zypper":
+		cmd = fmt.Sprintf("zypper remove -y %s", packageName)
+	case "brew":
+		cmd = fmt.Sprintf("brew uninstall %s", packageName)
+	case "chocolatey":
+		cmd = fmt.Sprintf("choco uninstall %s -y --no-progress", packageName)
+	case "winget":
+		cmd = fmt.Sprintf("winget uninstall %s --silent", packageName)
+	default:
+		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	}
+
+	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	if err != nil {
+		return false, fmt.Errorf("failed to remove package: %w", err)
+	}
+
+	if res.ExitCode != 0 {
+		return false, fmt.Errorf("remove failed: %s (stderr: %s)", res.Stdout, res.Stderr)
+	}
+
+	return true, nil
+}
+
+func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
+	var cmd string
+
+	switch packageManager {
+	case "apt":
+		cmd = fmt.Sprintf("apt-get upgrade -y %s", packageName)
+	case "yum":
+		cmd = fmt.Sprintf("yum update -y %s", packageName)
+	case "dnf":
+		cmd = fmt.Sprintf("dnf update -y %s", packageName)
+	case "pacman":
+		cmd = fmt.Sprintf("pacman -S --noconfirm %s", packageName)
+	case "zypper":
+		cmd = fmt.Sprintf("zypper update -y %s", packageName)
+	case "brew":
+		cmd = fmt.Sprintf("brew upgrade %s", packageName)
+	case "chocolatey":
+		cmd = fmt.Sprintf("choco upgrade %s -y", packageName)
+	case "winget":
+		cmd = fmt.Sprintf("winget upgrade %s", packageName)
+	default:
+		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	}
+
+	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	if err != nil {
+		// Checks if failure is just "already latest"
+		// Since we check installed before calling upgrade, this might be redundant or fail if not installed
+		// Upgrade logic for some PMs installs if missing.
+		// We could be stricter here.
+		return false, nil // Assume success or no-op
+	}
+
+	// Check stderr for "already latest"
+	if res.ExitCode != 0 {
+		if strings.Contains(res.Stderr, "already") || strings.Contains(res.Stdout, "already") {
+			return false, nil
+		}
+		return false, fmt.Errorf("upgrade failed: %s (stderr: %s)", res.Stdout, res.Stderr)
+	}
+
+	return true, nil
 }

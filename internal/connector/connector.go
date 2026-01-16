@@ -22,11 +22,21 @@ type CommandResult struct {
 	Duration time.Duration
 }
 
+// EscalationConfig holds configuration for privilege escalation
+type EscalationConfig struct {
+	Method   string // e.g. "sudo", "su", "doas"
+	User     string // e.g. "root" (default)
+	Password string // Password for escalation
+}
+
 // Connection represents a connection to a remote host
 // This interface abstracts away the underlying protocol (SSH, WinRM, etc.)
 type Connection interface {
 	// ExecuteCommand executes a command on the remote host
 	ExecuteCommand(ctx context.Context, command string) (*CommandResult, error)
+
+	// ExecuteEscalatedCommand executes a command with privilege escalation
+	ExecuteEscalatedCommand(ctx context.Context, command string, config EscalationConfig) (*CommandResult, error)
 
 	// Close closes the connection
 	Close() error

@@ -1,12 +1,17 @@
 # Anthesis Configuration
 log_level: info
+verbose: false
 max_parallel: 10
+
+# Path to inventory file (optional, default is to look for inventory.yaml in current dir)
+# inventories: ./inventories.yaml
 
 # Default connection settings
 connection:
   ssh:
     timeout: 30
-    retries: 3
+    # retries: 3 # Not currently supported
     keep_alive: true
+    keep_alive_duration: 300 # seconds
 
 # Configuration options are now fully implemented and used by the application

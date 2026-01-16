@@ -16,9 +16,9 @@ import (
 
 // Connection represents a WinRM connection to a Windows host
 type Connection struct {
-	host     string
-	port     int
-	user     string
+	host string
+	port int
+	user string
 	// client   *winrm.Client // TODO: Enable when WinRM library is available
 	lastUsed time.Time
 	mutex    sync.RWMutex
@@ -217,6 +217,20 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 	return nil, fmt.Errorf("WinRM command execution not yet implemented - please install and configure WinRM support")
 }
 
+// ExecuteEscalatedCommand executes a command with privilege escalation
+func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
+	// WinRM sessions usually run with the privileges of the connected user.
+	// If the user has Administrative privileges, they are applied.
+	// "sudo" concept doesn't map 1:1. "RunAs" is possible but complex remotely without CredSSP/Kerberos delegation sometimes.
+	// For now, we pass through to ExecuteCommand, assuming the user is already privileged.
+
+	if config.Method != "" && config.Method != "sudo" && config.Method != "runas" {
+		c.logger.Debug("Ignoring unsupported escalation method for WinRM", "method", config.Method)
+	}
+
+	return c.ExecuteCommand(ctx, command)
+}
+
 // Close closes the WinRM connection
 func (c *Connection) Close() error {
 	c.mutex.Lock()
@@ -272,5 +286,3 @@ func NewWinRMManager(logger logger.Logger) connector.Manager {
 func NewWinRMManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) connector.Manager {
 	return NewConnectionManagerWithConfig(logger, timeout, keepAlive)
 }
-
-

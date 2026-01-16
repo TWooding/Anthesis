@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/twooding/anthesis/internal/logger"
@@ -115,6 +117,26 @@ func (m *LocalManager) Type() ConnectionType {
 	return ConnectionTypeLocal
 }
 
+// Host returns the host identifier
+func (c *LocalConnection) Host() string {
+	return "localhost"
+}
+
+// User returns the username
+func (c *LocalConnection) User() string {
+	return "local"
+}
+
+// IsAlive checks if the connection is still active
+func (c *LocalConnection) IsAlive() bool {
+	return true
+}
+
+// Close closes the connection
+func (c *LocalConnection) Close() error {
+	return nil
+}
+
 // ExecuteCommand executes a command locally
 func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*CommandResult, error) {
 	c.logger.Debug("Executing local command", "command", command)
@@ -154,22 +176,41 @@ func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*
 	}, nil
 }
 
-// Close is a no-op for local connections
-func (c *LocalConnection) Close() error {
-	return nil
-}
+// ExecuteEscalatedCommand executes a command locally with privilege escalation
+func (c *LocalConnection) ExecuteEscalatedCommand(ctx context.Context, command string, config EscalationConfig) (*CommandResult, error) {
+	if runtime.GOOS == "windows" {
+		// On Windows, escalation inside a process is complex.
+		// For now, assume the user is running the agent/CLI as Admin if they need privileges.
+		// Or we could try "runas" but that requires interactive password input usually.
+		return c.ExecuteCommand(ctx, command)
+	}
 
-// Host returns "localhost"
-func (c *LocalConnection) Host() string {
-	return "localhost"
-}
+	// On Unix-like systems
+	if os.Getuid() == 0 {
+		return c.ExecuteCommand(ctx, command)
+	}
 
-// User returns the current user
-func (c *LocalConnection) User() string {
-	return "local"
-}
+	var escalatedCommand string
+	method := config.Method
+	if method == "" {
+		method = "sudo"
+	}
 
-// IsAlive always returns true for local connections
-func (c *LocalConnection) IsAlive() bool {
-	return true
+	switch method {
+	case "sudo":
+		if config.Password != "" {
+			// echo 'password' | sudo -S command
+			// Use single quotes for password to avoid expansion, need to escape single quotes in password
+			escapedPassword := strings.ReplaceAll(config.Password, "'", "'\\''")
+			escalatedCommand = fmt.Sprintf("echo '%s' | sudo -S %s", escapedPassword, command)
+		} else {
+			escalatedCommand = fmt.Sprintf("sudo %s", command)
+		}
+	case "su":
+		return nil, fmt.Errorf("su escalation method not implemented for local execution yet")
+	default:
+		return nil, fmt.Errorf("unsupported escalation method: %s", method)
+	}
+
+	return c.ExecuteCommand(ctx, escalatedCommand)
 }

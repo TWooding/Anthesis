@@ -20,9 +20,9 @@ type Config struct {
 	MaxParallel int
 
 	// SSH Connection
-	SSHTimeout    int  // seconds
-	SSHKeepAlive  bool
-	KeepAliveDuration int  // seconds
+	SSHTimeout        int // seconds
+	SSHKeepAlive      bool
+	KeepAliveDuration int // seconds
 
 	// Version
 	Version string
@@ -101,6 +101,9 @@ func (s *Service) updateFromViper() {
 	}
 	if viper.IsSet("connection.ssh.keep_alive") {
 		s.config.SSHKeepAlive = viper.GetBool("connection.ssh.keep_alive")
+	}
+	if viper.IsSet("connection.ssh.keep_alive_duration") {
+		s.config.KeepAliveDuration = viper.GetInt("connection.ssh.keep_alive_duration")
 	}
 }
 

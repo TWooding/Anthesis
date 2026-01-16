@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,19 +15,22 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/term"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
 // Connection represents an SSH connection to a host
 type Connection struct {
-	host     string
-	port     int
-	user     string
-	client   *ssh.Client
-	config   *ssh.ClientConfig
-	lastUsed time.Time
-	mutex    sync.RWMutex
-	logger   logger.Logger
+	host         string
+	port         int
+	user         string
+	client       *ssh.Client
+	config       *ssh.ClientConfig
+	lastUsed     time.Time
+	mutex        sync.RWMutex
+	logger       logger.Logger
+	sudoChecked  bool
+	sudoNoPasswd bool
 }
 
 // ConnectionManager manages SSH connections with connection pooling
@@ -53,12 +57,13 @@ type ConnectionConfig struct {
 }
 
 // CommandResult holds the result of a command execution
-type CommandResult struct {
-	ExitCode int
-	Stdout   string
-	Stderr   string
-	Duration time.Duration
-}
+// type CommandResult struct {
+// 	ExitCode int
+// 	Stdout   string
+// 	Stderr   string
+// 	Duration time.Duration
+// }
+// Use connector.CommandResult instead
 
 // NewConnectionManager creates a new SSH connection manager
 func NewConnectionManager(logger logger.Logger) *ConnectionManager {
@@ -206,7 +211,8 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 }
 
 // ExecuteCommand executes a command on the remote host
-func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*CommandResult, error) {
+// ExecuteCommand executes a command on the remote host
+func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
@@ -221,7 +227,7 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*Comma
 
 	// Use a channel to handle command completion
 	done := make(chan struct{})
-	var result *CommandResult
+	var result *connector.CommandResult
 	var execErr error
 
 	// Create a context with timeout if none was provided
@@ -289,7 +295,7 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*Comma
 			}
 		}
 
-		result = &CommandResult{
+		result = &connector.CommandResult{
 			ExitCode: exitCode,
 			Stdout:   string(stdoutData),
 			Stderr:   string(stderrData),
@@ -322,6 +328,64 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*Comma
 		}
 		return nil, fmt.Errorf("command execution interrupted: %s", command)
 	}
+}
+
+// ExecuteEscalatedCommand executes a command on the remote host with privilege escalation
+func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
+	if config.Method == "" {
+		config.Method = "sudo"
+	}
+
+	if config.Method != "sudo" {
+		return nil, fmt.Errorf("ssh connector only supports sudo escalation, got: %s", config.Method)
+	}
+
+	// Check if already root
+	if c.user == "root" {
+		return c.ExecuteCommand(ctx, command)
+	}
+
+	// Check local cache for NOPASSWD status
+	// We need a lock for reading/writing sudoChecked/sudoNoPasswd
+	c.mutex.Lock()
+	checked := c.sudoChecked
+	noPasswd := c.sudoNoPasswd
+	c.mutex.Unlock()
+
+	if noPasswd {
+		return c.ExecuteCommand(ctx, fmt.Sprintf("sudo %s", command))
+	}
+
+	if !checked {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		// Run check
+		res, err := c.ExecuteCommand(checkCtx, "sudo -n true 2>/dev/null && echo 'capable' || echo 'incapable'")
+		cancel()
+
+		c.mutex.Lock()
+		c.sudoChecked = true
+		if err == nil && strings.Contains(res.Stdout, "capable") {
+			c.sudoNoPasswd = true
+			c.mutex.Unlock()
+			return c.ExecuteCommand(ctx, fmt.Sprintf("sudo %s", command))
+		}
+		c.mutex.Unlock()
+	}
+
+	// Password required
+	if config.Password == "" {
+		return nil, fmt.Errorf("sudo password required but not provided")
+	}
+
+	// Construct command with password piped to sudo -S
+	escapedPassword := strings.ReplaceAll(config.Password, "'", "'\\''")
+	// Use explicit bash to handle the pipe if shell is weird, but standard execute usually runs in shell
+	// ExecuteCommand implementation uses session.Start(command), which usually invokes shell
+
+	escalatedCmd := fmt.Sprintf("echo '%s' | sudo -S %s", escapedPassword, command)
+
+	// Execute
+	return c.ExecuteCommand(ctx, escalatedCmd)
 }
 
 // CopyFile copies a file to the remote host using SCP
