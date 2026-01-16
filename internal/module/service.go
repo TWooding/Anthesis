@@ -8,14 +8,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // ServiceModule handles service management across different operating systems
 type ServiceModule struct {
-	sshManager *ssh.ConnectionManager
-	logger     logger.Logger
+	connManager connector.Manager
+	logger      logger.Logger
 }
 
 // ServiceConfig represents configuration for service operations
@@ -26,10 +26,10 @@ type ServiceConfig struct {
 }
 
 // NewServiceModule creates a new service module
-func NewServiceModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *ServiceModule {
+func NewServiceModule(connManager connector.Manager, logger logger.Logger) *ServiceModule {
 	return &ServiceModule{
-		sshManager: sshManager,
-		logger:     logger,
+		connManager: connManager,
+		logger:      logger,
 	}
 }
 

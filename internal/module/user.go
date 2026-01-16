@@ -10,14 +10,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // UserModule handles user account management across different operating systems
 type UserModule struct {
-	sshManager *ssh.ConnectionManager
-	logger     logger.Logger
+	connManager connector.Manager
+	logger      logger.Logger
 }
 
 // UserConfig represents configuration for user operations
@@ -42,11 +42,11 @@ type UserConfig struct {
 }
 
 // NewUserModule creates a new user module
-func NewUserModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *UserModule {
-	logger.Debug("Creating user module", "sshAvailable", sshManager != nil)
+func NewUserModule(connManager connector.Manager, logger logger.Logger) *UserModule {
+	logger.Debug("Creating user module", "connAvailable", connManager != nil)
 	return &UserModule{
-		sshManager: sshManager,
-		logger:     logger,
+		connManager: connManager,
+		logger:      logger,
 	}
 }
 
@@ -156,21 +156,21 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 	var results []string
 
 	if isRemote {
-		if u.sshManager == nil {
-			return nil, fmt.Errorf("SSH manager not initialized for remote operation")
+		if u.connManager == nil {
+			return nil, fmt.Errorf("connection manager not initialized for remote operation")
 		}
 
-		// Get SSH connection
-		var conn *ssh.Connection
+		// Get connection
+		var conn connector.Connection
 
 		if hostKeyExists {
-			conn, err = u.sshManager.GetConnection(hostKey)
+			conn, err = u.connManager.GetConnection(hostKey)
 		} else {
-			conn, err = u.sshManager.GetConnection(hostID)
+			conn, err = u.connManager.GetConnection(hostID)
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("failed to get SSH connection: %w", err)
+			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
 
 		changed, message, results, err = u.handleRemoteUser(ctx, conn, cfg, hostID)
@@ -343,7 +343,7 @@ func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig) (bool
 	return changed, message, results, nil
 }
 
-func (u *UserModule) handleRemoteUser(ctx context.Context, conn *ssh.Connection, cfg *UserConfig, hostID string) (bool, string, []string, error) {
+func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string) (bool, string, []string, error) {
 	changed := false
 	var results []string
 
@@ -456,7 +456,7 @@ func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig) (bool
 	return changed, results, nil
 }
 
-func (u *UserModule) modifyRemoteUser(ctx context.Context, conn *ssh.Connection, cfg *UserConfig, hostID string) (bool, []string, error) {
+func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string) (bool, []string, error) {
 	changed := false
 	var results []string
 

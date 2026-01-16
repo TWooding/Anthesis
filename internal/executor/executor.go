@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
 	"github.com/twooding/anthesis/internal/playbook"
 	"github.com/twooding/anthesis/internal/ssh"
+	"github.com/twooding/anthesis/internal/winrm"
 )
 
 // Executor manages the execution of playbooks
@@ -22,7 +24,7 @@ type Executor struct {
 	registry            *module.Registry
 	maxParallel         int
 	invMgr              *inventory.MultiInventoryManager
-	sshManager          *ssh.ConnectionManager
+	connManagers        map[connector.ConnectionType]connector.Manager
 	targetResolver      *TargetResolver
 	conditionEvaluator  *ConditionEvaluator
 	variableSubstitutor *VariableSubstitutor
@@ -69,10 +71,25 @@ func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executo
 }
 
 func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager, maxParallel int, sshTimeout, sshKeepAlive time.Duration) *Executor {
-	sshManager := ssh.NewConnectionManagerWithConfig(logger, sshTimeout, sshKeepAlive)
+	// Initialize connector managers for different protocols
+	connManagers := make(map[connector.ConnectionType]connector.Manager)
+
+	// Create SSH connection manager
+	sshManager := ssh.NewSSHManagerWithConfig(logger, sshTimeout, sshKeepAlive)
+	connManagers[connector.ConnectionTypeSSH] = sshManager
+
+	// Create WinRM connection manager
+	winrmManager := winrm.NewWinRMManagerWithConfig(logger, sshTimeout, sshKeepAlive)
+	connManagers[connector.ConnectionTypeWinRM] = winrmManager
+
+	// Create local connection manager
+	localManager := connector.NewLocalManager(logger)
+	connManagers[connector.ConnectionTypeLocal] = localManager
+
 	registry := module.NewRegistry()
 
-	// INFO: Register Modules
+	// INFO: Register Modules with SSH manager as default connector
+	// Modules will use the appropriate connector at runtime
 	registry.Register("debug", &module.DebugModule{})
 	registry.Register("file", module.NewFileModule(sshManager, logger))
 	registry.Register("package", module.NewPackageModule(sshManager, logger))
@@ -85,7 +102,7 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 		registry:            registry,
 		maxParallel:         maxParallel,
 		invMgr:              invMgr,
-		sshManager:          sshManager,
+		connManagers:        connManagers,
 		targetResolver:      NewTargetResolver(invMgr, logger),
 		conditionEvaluator:  NewConditionEvaluator(logger),
 		variableSubstitutor: NewVariableSubstitutor(logger),
@@ -302,12 +319,31 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	var lastErr error
 	var execResult *module.ApplyResult
 	for _, host := range hosts {
-		// Connect to host via SSH
-		config := ssh.ConnectionConfig{
-			Host:    host.Address,
-			Port:    host.Port,
-			User:    host.User,
-			Timeout: 30 * time.Second,
+		// Determine connector type from host configuration
+		connType := connector.ConnectionTypeSSH // Default to SSH
+		if host.ConnectorType != "" {
+			connType = connector.ConnectionType(host.ConnectorType)
+		}
+
+		// Get the appropriate connector manager
+		connManager, exists := e.connManagers[connType]
+		if !exists {
+			e.logger.Error("Unsupported connector type", "type", connType, "host", host.ID)
+			return ModuleResult{
+				ModuleName: moduleConfig.Module,
+				Success:    false,
+				Error:      fmt.Errorf("unsupported connector type: %s for host %s", connType, host.ID),
+				Duration:   time.Since(startTime),
+			}
+		}
+
+		// Connect to host
+		config := connector.ConnectionConfig{
+			Host:          host.Address,
+			Port:          host.Port,
+			User:          host.User,
+			Timeout:       30 * time.Second,
+			ConnectorType: connType,
 		}
 
 		// Set password if provided (though this is not recommended for security)
@@ -315,44 +351,67 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			config.Password = host.Password
 		}
 
-		// Set auth method based on host configuration
-		switch host.AuthMethod {
-		case "ssh_key", "key":
-			// Use SSH key authentication
-			config.UseAgent = true
+		// Set auth method based on host configuration and connector type
+		if connType == connector.ConnectionTypeSSH {
+			switch host.AuthMethod {
+			case "ssh_key", "key":
+				// Use SSH key authentication
+				config.UseAgent = true
 
-			// If a specific key file is provided, use it
-			if host.KeyFile != "" {
-				config.PrivateKeyPath = host.KeyFile
-				e.logger.Debug("Using SSH key", "keyFile", host.KeyFile)
-			} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-				config.PrivateKeyPath = defaultKey
-				e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
+				// If a specific key file is provided, use it
+				if host.KeyFile != "" {
+					config.PrivateKeyPath = host.KeyFile
+					e.logger.Debug("Using SSH key", "keyFile", host.KeyFile)
+				} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+					config.PrivateKeyPath = defaultKey
+					e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
+				}
+			case "password":
+				// Password will be prompted at runtime if not provided
+				e.logger.Debug("Using password authentication")
+			case "agent":
+				// Use SSH agent only
+				config.UseAgent = true
+				e.logger.Debug("Using SSH agent")
+			default:
+				// Default to SSH key authentication with agent
+				config.UseAgent = true
+				if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+					config.PrivateKeyPath = defaultKey
+					e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
+				}
 			}
-		case "password":
-			// Password will be prompted at runtime if not provided
-			e.logger.Debug("Using password authentication")
-		case "agent":
-			// Use SSH agent only
-			config.UseAgent = true
-			e.logger.Debug("Using SSH agent")
-		default:
-			// Default to SSH key authentication with agent
-			config.UseAgent = true
-			if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-				config.PrivateKeyPath = defaultKey
-				e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
+		} else if connType == connector.ConnectionTypeWinRM {
+			// WinRM configuration
+			config.UseHTTPS = true // Default to HTTPS for WinRM
+			config.Insecure = true // TODO: Make this configurable
+
+			// Check for specific WinRM settings from host metadata
+			if host.Metadata != nil {
+				if useHTTPS, ok := host.Metadata["winrm_use_https"]; ok && useHTTPS == "true" {
+					config.UseHTTPS = true
+				} else if useHTTPS == "false" {
+					config.UseHTTPS = false
+				}
+
+				if insecure, ok := host.Metadata["winrm_insecure"]; ok && insecure == "true" {
+					config.Insecure = true
+				} else if insecure == "false" {
+					config.Insecure = false
+				}
 			}
+
+			e.logger.Debug("Using WinRM", "useHTTPS", config.UseHTTPS, "insecure", config.Insecure)
 		}
 
 		// Connect to the host
-		_, err := e.sshManager.Connect(ctx, config)
+		_, err := connManager.Connect(ctx, config)
 		if err != nil {
-			e.logger.Error("Failed to connect to host", "host", host.ID, "error", err)
+			e.logger.Error("Failed to connect to host", "host", host.ID, "connector", connType, "error", err)
 			return ModuleResult{
 				ModuleName: moduleConfig.Module,
 				Success:    false,
-				Error:      fmt.Errorf("failed to connect to host %s: %w", host.ID, err),
+				Error:      fmt.Errorf("failed to connect to host %s using %s: %w", host.ID, connType, err),
 				Duration:   time.Since(startTime),
 			}
 		}

@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // ShellModule handles shell command execution on remote hosts
 type ShellModule struct {
-	sshManager *ssh.ConnectionManager
-	logger     logger.Logger
+	connManager connector.Manager
+	logger      logger.Logger
 }
 
 // ShellConfig represents configuration for shell command execution
@@ -26,10 +26,10 @@ type ShellConfig struct {
 }
 
 // NewShellModule creates a new shell module
-func NewShellModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *ShellModule {
+func NewShellModule(connManager connector.Manager, logger logger.Logger) *ShellModule {
 	return &ShellModule{
-		sshManager: sshManager,
-		logger:     logger,
+		connManager: connManager,
+		logger:      logger,
 	}
 }
 
@@ -102,15 +102,15 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 
 	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostID)
 
-	if s.sshManager == nil {
-		return nil, fmt.Errorf("SSH manager not initialized for remote operation in ShellModule.Apply")
+	if s.connManager == nil {
+		return nil, fmt.Errorf("connection manager not initialized for remote operation in ShellModule.Apply")
 	}
 
-	// Get SSH connection
-	conn, err := s.sshManager.GetConnection(hostID)
+	// Get connection
+	conn, err := s.connManager.GetConnection(hostID)
 	if err != nil {
-		s.logger.Error("Failed to get SSH connection", "host", hostID, "error", err)
-		return nil, fmt.Errorf("failed to get SSH connection: %w", err)
+		s.logger.Error("Failed to get connection", "host", hostID, "error", err)
+		return nil, fmt.Errorf("failed to get connection: %w", err)
 	}
 
 	// Check creates/removes conditions

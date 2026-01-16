@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/ssh"
 )
 
 // PackageModule handles package management across different operating systems
 type PackageModule struct {
-	sshManager *ssh.ConnectionManager
-	logger     logger.Logger
+	connManager connector.Manager
+	logger      logger.Logger
 }
 
 // PackageConfig represents configuration for package operations
@@ -45,11 +45,11 @@ func isValidPackageManager(pm string) bool {
 }
 
 // NewPackageModule creates a new package module
-func NewPackageModule(sshManager *ssh.ConnectionManager, logger logger.Logger) *PackageModule {
-	logger.Debug("Creating package module", "sshAvailable", sshManager != nil)
+func NewPackageModule(connManager connector.Manager, logger logger.Logger) *PackageModule {
+	logger.Debug("Creating package module", "connAvailable", connManager != nil)
 	return &PackageModule{
-		sshManager: sshManager,
-		logger:     logger,
+		connManager: connManager,
+		logger:      logger,
 	}
 }
 
@@ -206,26 +206,26 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 
 	// Set up package manager
 	if isRemote {
-		if p.sshManager == nil {
-			return nil, fmt.Errorf("SSH manager not initialized for remote operation in PackageModule.Apply")
+		if p.connManager == nil {
+			return nil, fmt.Errorf("connection manager not initialized for remote operation in PackageModule.Apply")
 		}
 
-		// Get SSH connection
-		var conn *ssh.Connection
+		// Get connection
+		var conn connector.Connection
 		var err error
 
 		if hostKeyExists {
 			// Use the full connection key if available
 			p.logger.Debug("Looking for connection", "hostKey", hostKey)
-			conn, err = p.sshManager.GetConnection(hostKey)
+			conn, err = p.connManager.GetConnection(hostKey)
 		} else {
 			// Fall back to host ID
 			p.logger.Debug("Looking for connection", "hostID", hostID)
-			conn, err = p.sshManager.GetConnection(hostID)
+			conn, err = p.connManager.GetConnection(hostID)
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("failed to get SSH connection: %w", err)
+			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
 
 		if specifiedPM == "auto" {
@@ -577,11 +577,11 @@ func (p *PackageModule) handleRemotePackage(ctx context.Context, packageManager,
 
 // handleRemotePackageWithPassword handles package operations on a remote host with sudo password
 func (p *PackageModule) handleRemotePackageWithPassword(ctx context.Context, packageManager, name, state, hostID, sudoPassword string) (bool, error) {
-	// Get SSH connection
-	conn, err := p.sshManager.GetConnection(hostID)
+	// Get connection
+	conn, err := p.connManager.GetConnection(hostID)
 	if err != nil {
 		p.logger.Debug("Connection lookup failed", "hostID", hostID, "error", err)
-		return false, fmt.Errorf("failed to get SSH connection: %w", err)
+		return false, fmt.Errorf("failed to get connection: %w", err)
 	}
 
 	// First check if NOPASSWD sudo is available

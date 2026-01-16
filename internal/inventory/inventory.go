@@ -40,17 +40,18 @@ func (i *Inventory) SetMetadata(metadata *Metadata) {
 
 // Host represents a target host in the inventory
 type Host struct {
-	ID           string            `json:"id" yaml:"id"`
-	Address      string            `json:"address" yaml:"address"`
-	Port         int               `json:"port,omitempty" yaml:"port,omitempty"`
-	User         string            `json:"user,omitempty" yaml:"user,omitempty"`
-	Password     string            `json:"password,omitempty" yaml:"password,omitempty"`
-	SudoPassword string            `json:"sudo_password,omitempty" yaml:"sudo_password,omitempty"`
-	KeyFile      string            `json:"key_file,omitempty" yaml:"key_file,omitempty"`
-	AuthMethod   string            `json:"auth_method,omitempty" yaml:"auth_method,omitempty"` // ssh_key, password, agent
-	Groups       []string          `json:"groups" yaml:"groups"`
-	Metadata     map[string]string `json:"metadata" yaml:"metadata"`
-	Tags         map[string]string `json:"tags" yaml:"tags"`
+	ID            string            `json:"id" yaml:"id"`
+	Address       string            `json:"address" yaml:"address"`
+	Port          int               `json:"port,omitempty" yaml:"port,omitempty"`
+	User          string            `json:"user,omitempty" yaml:"user,omitempty"`
+	Password      string            `json:"password,omitempty" yaml:"password,omitempty"`
+	SudoPassword  string            `json:"sudo_password,omitempty" yaml:"sudo_password,omitempty"`
+	KeyFile       string            `json:"key_file,omitempty" yaml:"key_file,omitempty"`
+	AuthMethod    string            `json:"auth_method,omitempty" yaml:"auth_method,omitempty"`       // ssh_key, password, agent
+	ConnectorType string            `json:"connector_type,omitempty" yaml:"connector_type,omitempty"` // ssh, winrm, local
+	Groups        []string          `json:"groups" yaml:"groups"`
+	Metadata      map[string]string `json:"metadata" yaml:"metadata"`
+	Tags          map[string]string `json:"tags" yaml:"tags"`
 }
 
 // UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields
@@ -85,6 +86,9 @@ func (h *Host) UnmarshalYAML(value *yaml.Node) error {
 	}
 	if authMethod, ok := raw["auth_method"].(string); ok {
 		h.AuthMethod = authMethod
+	}
+	if connectorType, ok := raw["connector_type"].(string); ok {
+		h.ConnectorType = connectorType
 	}
 	if groups, ok := raw["groups"].([]interface{}); ok {
 		h.Groups = make([]string, len(groups))

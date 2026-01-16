@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -80,89 +79,6 @@ func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive tim
 	signalHandler.Start()
 
 	return manager
-}
-
-// Connect establishes an SSH connection to a host
-func (cm *ConnectionManager) Connect(ctx context.Context, config ConnectionConfig) (*Connection, error) {
-	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
-	cm.logger.Debug("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
-
-	cm.mutex.Lock()
-	defer cm.mutex.Unlock()
-
-	// Check if we already have a connection
-	if conn, exists := cm.connections[key]; exists {
-		conn.mutex.RLock()
-		if conn.client != nil {
-			conn.lastUsed = time.Now()
-			conn.mutex.RUnlock()
-			cm.logger.Debug("Reusing existing SSH connection", "key", key)
-			return conn, nil
-		}
-		conn.mutex.RUnlock()
-	}
-
-	// Create new connection
-	conn, err := cm.createConnection(config)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create SSH connection: %w", err)
-	}
-
-	cm.connections[key] = conn
-	cm.logger.Debug("SSH connection stored", "key", key, "total_connections", len(cm.connections))
-	return conn, nil
-}
-
-// GetConnection retrieves an existing connection by host ID
-func (cm *ConnectionManager) GetConnection(hostID string) (*Connection, error) {
-	cm.mutex.RLock()
-	defer cm.mutex.RUnlock()
-
-	// Log all available connections for debugging
-	cm.logger.Debug("Looking for connection", "hostID", hostID)
-	for key, _ := range cm.connections {
-		cm.logger.Debug("Available connection", "key", key)
-	}
-
-	// First try exact match on key
-	if conn, exists := cm.connections[hostID]; exists {
-		cm.logger.Debug("Found connection by exact key match", "key", hostID)
-		return conn, nil
-	}
-
-	// Check if we have any connections at all
-	if len(cm.connections) == 0 {
-		return nil, fmt.Errorf("no connections available in connection manager")
-	}
-
-	// If we only have one connection and it's likely the one we need, just return it
-	if len(cm.connections) == 1 {
-		for _, conn := range cm.connections {
-			cm.logger.Debug("Only one connection exists, returning it", "host", conn.host)
-			return conn, nil
-		}
-	}
-
-	// Try looking up by host instead of full key
-	for key, conn := range cm.connections {
-		if conn.host == hostID {
-			cm.logger.Debug("Found connection by host match", "key", key, "host", hostID)
-			return conn, nil
-		}
-
-		// Try as substring of key (user@hostID:port)
-		if strings.Contains(key, "@"+hostID+":") {
-			cm.logger.Debug("Found connection by substring match", "key", key, "hostID", hostID)
-			return conn, nil
-		}
-	}
-
-	// Log all available connections for debugging errors
-	keys := make([]string, 0, len(cm.connections))
-	for key := range cm.connections {
-		keys = append(keys, key)
-	}
-	return nil, fmt.Errorf("no connection found for host: %s (available connections: %v)", hostID, keys)
 }
 
 // createConnection creates a new SSH connection
@@ -504,17 +420,6 @@ func (cm *ConnectionManager) CleanupConnections() {
 		} else {
 			conn.mutex.RUnlock()
 		}
-	}
-}
-
-// CloseAll closes all connections
-func (cm *ConnectionManager) CloseAll() {
-	cm.mutex.Lock()
-	defer cm.mutex.Unlock()
-
-	for key, conn := range cm.connections {
-		conn.Close()
-		delete(cm.connections, key)
 	}
 }
 
