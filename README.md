@@ -10,6 +10,8 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 - **High Performance**: Built with Go for fast, concurrent execution
 - **Strong Typing**: Built-in type system for variables and return values
 - **Modern Architecture**: Designed for cloud-native environments
+- **True Plan / Dry Run**: Dedicated `plan` command showing exact changes per host before execution (Terraform-style)
+- **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
 - **Connection Pooling**: Efficient session reuse across multiple operations
 - **Developer Experience**: First-class IDE support with LSP
@@ -48,7 +50,14 @@ steps:
 3. **Apply the playbook**:
 
 ```bash
+# 1. Preview changes (Plan)
+anthesis plan webserver.yaml
+
+# 2. Apply changes (Push)
 anthesis apply webserver.yaml
+
+# OR: Run as Agent (Pull)
+anthesis agent --source ./webserver.yaml --interval 5m
 ```
 
 For comprehensive installation instructions, detailed usage, and examples, see the [Usage Guide](docs/usage.md).

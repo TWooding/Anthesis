@@ -119,7 +119,7 @@ All commands support these global flags:
 Apply a playbook to target infrastructure.
 
 **Flags:**
-- `--plan`: Show execution plan without applying changes
+- `--plan`: Show execution plan without applying changes (legacy flag, use `anthesis plan` instead)
 - `--inventory string`: Specify inventory file to use
 
 **Examples:**
@@ -127,11 +127,38 @@ Apply a playbook to target infrastructure.
 # Apply a playbook
 anthesis apply webserver.yaml
 
-# Show plan only
-anthesis apply webserver.yaml --plan
-
 # Use specific inventory
 anthesis apply webserver.yaml --inventory production.yaml
+```
+
+### `anthesis plan [playbook]`
+
+Generate and display an execution plan without applying changes. This command connects to target hosts, checks current state, and calculates exactly what changes will be performed.
+
+**Examples:**
+```bash
+# Generate execution plan
+anthesis plan webserver.yaml
+
+# Plan with specific inventory
+anthesis plan webserver.yaml --inventories production.yaml
+```
+
+### `anthesis agent`
+
+Run Anthesis in "Pull Mode" as a long-running agent. The agent periodically fetches a playbook from a source (URL or file) and applies it if changes are detected.
+
+**Flags:**
+- `--source string`: Source URL or file path for the playbook (required)
+- `--interval duration`: Polling interval (default: 5m)
+
+**Examples:**
+```bash
+# Run agent against a local file, checking every minute
+anthesis agent --source /etc/anthesis/site.yaml --interval 1m
+
+# Run agent against a remote URL
+anthesis agent --source https://config-repo.corp/webserver.yaml --interval 10m
 ```
 
 ### `anthesis inventories`

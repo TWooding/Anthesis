@@ -58,11 +58,16 @@ type Plan struct {
 
 // PlannedModule represents a module that will be executed
 type PlannedModule struct {
-	Name       string
-	Type       string
-	Targets    []string
+	Name      string
+	Type      string
+	HostPlans map[string]HostPlan
+}
+
+// HostPlan represents the plan for a specific host
+type HostPlan struct {
 	Changes    []string
 	WillChange bool
+	Error      error
 }
 
 // New creates a new Executor
@@ -137,12 +142,6 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		hosts = []*inventory.Host{} // Continue with empty list
 	}
 
-	// Build target list for display
-	targetNames := make([]string, 0, len(hosts))
-	for _, host := range hosts {
-		targetNames = append(targetNames, host.ID)
-	}
-
 	for _, moduleConfig := range pb.Steps {
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
@@ -150,19 +149,37 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			return nil, fmt.Errorf("%w: %s", ErrModuleNotFound, moduleConfig.Module)
 		}
 
-		// Generate plan for this module
-		modulePlan, err := mod.Plan(ctx, moduleConfig.Config)
-		if err != nil {
-			e.logger.Error("Failed to plan module", "module", moduleConfig.Module, "error", err)
-			return nil, fmt.Errorf("failed to plan module %s: %w", moduleConfig.Module, err)
+		// Calculate plan for each host
+		hostPlans := make(map[string]HostPlan)
+
+		for _, host := range hosts {
+			// Prepare config with host info
+			config := make(map[string]interface{})
+			for k, v := range moduleConfig.Config {
+				config[k] = v
+			}
+			config["_host"] = host.ID
+
+			// Generate plan for this module on this host
+			modulePlan, err := mod.Plan(ctx, config)
+			if err != nil {
+				e.logger.Error("Failed to plan module", "module", moduleConfig.Module, "host", host.ID, "error", err)
+				hostPlans[host.ID] = HostPlan{
+					Error: err,
+				}
+				continue
+			}
+
+			hostPlans[host.ID] = HostPlan{
+				Changes:    modulePlan.Changes,
+				WillChange: modulePlan.WillChange,
+			}
 		}
 
 		planned := PlannedModule{
-			Name:       moduleConfig.Module,
-			Type:       moduleConfig.Module,
-			Targets:    targetNames,
-			Changes:    modulePlan.Changes,
-			WillChange: modulePlan.WillChange,
+			Name:      moduleConfig.Module,
+			Type:      moduleConfig.Module,
+			HostPlans: hostPlans,
 		}
 
 		plan.Modules = append(plan.Modules, planned)
@@ -496,16 +513,24 @@ func (p *Plan) String() string {
 	result += "==============\n\n"
 
 	for _, module := range p.Modules {
-		result += fmt.Sprintf("Module: %s (%s)\n", module.Name, module.Type)
-		result += fmt.Sprintf("  Targets: %v\n", module.Targets)
+		result += fmt.Sprintf("Step: %s (Module: %s)\n", module.Name, module.Type)
 
-		if module.WillChange {
-			result += "  Changes:\n"
-			for _, change := range module.Changes {
-				result += fmt.Sprintf("    - %s\n", change)
+		for hostID, hostPlan := range module.HostPlans {
+			result += fmt.Sprintf("  Host: %s\n", hostID)
+
+			if hostPlan.Error != nil {
+				result += fmt.Sprintf("    Error: %v\n", hostPlan.Error)
+				continue
 			}
-		} else {
-			result += "  No changes required\n"
+
+			if hostPlan.WillChange {
+				result += "    Changes:\n"
+				for _, change := range hostPlan.Changes {
+					result += fmt.Sprintf("      + %s\n", change)
+				}
+			} else {
+				result += "    No changes required\n"
+			}
 		}
 		result += "\n"
 	}
