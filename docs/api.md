@@ -1005,10 +1005,4 @@ The API is currently at version 1 (`/api/v1`). Future versions will be introduce
 
 ## Support
 
-For API issues or questions:
-- GitHub Issues: https://github.com/anthesis/anthesis/issues
-- Documentation: [docs/index.md](index.md)
-
----
-
-**Last Updated:** January 14, 2026
+See [index.md](index.md) for documentation or file issues in the project repository.

@@ -1,0 +1,751 @@
+# Anthesis Syntax Guide
+
+This guide provides a complete reference for Anthesis syntax. Perfect for beginners who want to understand how to write playbooks and inventory files.
+
+## Table of Contents
+
+- [Playbook Syntax](#playbook-syntax)
+- [Inventory Syntax](#inventory-syntax)
+- [Module Configuration](#module-configuration)
+- [Variables and Facts](#variables-and-facts)
+- [Complete Examples](#complete-examples)
+
+## Playbook Syntax
+
+### Minimal Playbook
+
+The absolute minimum you need for a working playbook:
+
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: my-first-playbook
+  version: "1.0.0"
+
+targets:
+  - my-inventory
+
+steps:
+  - name: say-hello
+    module: debug
+    config:
+      message: "Hello World!"
+```
+
+**Required fields:**
+- `apiVersion`: Must be `anthesis/v1`
+- `kind`: Must be `Playbook`
+- `metadata.name`: Unique name for your playbook
+- `metadata.version`: Semantic version (e.g., "1.0.0")
+- `targets`: List of inventory names to run against
+- `steps`: List of tasks to execute
+
+### Complete Playbook Structure
+
+```yaml
+apiVersion: anthesis/v1              # Always "anthesis/v1"
+kind: Playbook                       # Always "Playbook"
+
+metadata:
+  name: playbook-name                # Lowercase, hyphens allowed
+  version: "1.0.0"                   # Must be quoted
+  description: "What this does"      # Optional but recommended
+
+targets:                             # Which inventories to target
+  - production                       # Can list multiple
+  - staging
+
+steps:                               # Tasks to execute
+  - name: step-1                     # Descriptive name
+    module: file                     # Which module to use
+    config:                          # Module-specific settings
+      path: /etc/myapp
+      state: directory
+
+  - name: step-2
+    module: package
+    depends_on:                      # Wait for these steps first
+      - step-1
+    when: "facts.os == 'Linux'"      # Conditional execution
+    config:
+      packages:
+        - name: nginx
+          state: present
+```
+
+### Step Syntax
+
+Each step in a playbook follows this structure:
+
+```yaml
+- name: descriptive-step-name        # Optional: For logging/debugging
+  module: module-name                # Required: debug, file, package, service, shell
+  target: specific-group             # Optional: Override playbook targets
+  depends_on:                        # Optional: Dependencies
+    - previous-step-name
+    - another-step
+  when: "condition"                  # Optional: Run only if true
+  register: result_variable          # Optional: Save result to variable
+  config:                            # Required: Module configuration
+    # Module-specific options here
+```
+
+**Field explanations:**
+
+- `name`: Human-readable identifier for the step
+- `module`: One of: `debug`, `file`, `package`, `service`, `shell`
+- `target`: Override which hosts/groups to run on
+- `depends_on`: List of step names that must complete first
+- `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
+- `register`: Variable name to store the step's result
+- `config`: Configuration specific to the chosen module
+
+## Inventory Syntax
+
+### Minimal Inventory
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: my-inventory
+
+static_hosts:
+  - id: server1
+    address: 192.168.1.10
+    user: admin
+```
+
+**Required fields:**
+- `apiVersion`: Must be `anthesis/v1`
+- `kind`: Must be `Inventory`
+- `metadata.name`: Unique name for this inventory
+- `static_hosts`: List of hosts
+- `static_hosts[].id`: Unique identifier for the host
+- `static_hosts[].address`: IP address or hostname
+- `static_hosts[].user`: SSH/WinRM username
+
+### Complete Inventory Structure
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+
+metadata:
+  name: production-env               # Inventory name
+  description: "Prod servers"        # Optional
+  version: "1.0.0"                   # Optional
+  labels:                            # Optional: For filtering
+    environment: production
+    team: platform
+
+static_hosts:
+  - id: web-01                       # Unique host ID
+    address: 192.168.1.10            # IP or hostname
+    port: 22                         # SSH port (default: 22)
+    user: admin                      # Username for connection
+    connector_type: ssh              # ssh, winrm, or local
+    auth_method: ssh_key             # ssh_key, password, or agent
+    key_file: ~/.ssh/id_rsa          # Path to SSH key
+    groups:                          # Optional: Host groups
+      - webservers
+      - production
+    metadata:                        # Optional: Custom data
+      datacenter: us-east-1
+      role: web
+
+groups:
+  webservers:                        # Group name
+    selector:                        # Match hosts by criteria
+      - "role=web"
+    vars:                            # Group variables
+      nginx_port: 80
+      ssl_enabled: true
+```
+
+### Host Connection Types
+
+**SSH Connection (Linux/macOS):**
+```yaml
+static_hosts:
+  - id: linux-server
+    address: 10.0.1.10
+    port: 22
+    user: ubuntu
+    connector_type: ssh              # Default
+    auth_method: ssh_key             # Recommended
+    key_file: ~/.ssh/id_rsa
+```
+
+**Password Authentication:**
+```yaml
+static_hosts:
+  - id: legacy-server
+    address: 10.0.1.20
+    user: admin
+    connector_type: ssh
+    auth_method: password
+    password: "your-password"        # Not recommended for production
+```
+
+**WinRM Connection (Windows):**
+```yaml
+static_hosts:
+  - id: windows-server
+    address: 10.0.1.30
+    port: 5986
+    user: Administrator
+    connector_type: winrm
+    password: "windows-password"
+    metadata:
+      winrm_use_https: "true"
+      winrm_insecure: "false"
+```
+
+**Local Execution:**
+```yaml
+static_hosts:
+  - id: localhost
+    address: 127.0.0.1
+    connector_type: local
+```
+
+## Module Configuration
+
+### debug Module
+
+Display messages and variables.
+
+```yaml
+- name: show-message
+  module: debug
+  config:
+    message: "Hello World!"          # Text to display
+
+- name: show-variable
+  module: debug
+  config:
+    message: "OS is {{ facts.os }}"  # Use variables
+```
+
+### file Module
+
+Manage files and directories.
+
+```yaml
+# Create a directory
+- name: create-dir
+  module: file
+  config:
+    path: /opt/myapp                 # Required: Full path
+    state: directory                 # directory, file, absent
+    mode: "755"                      # Optional: Permissions (quoted)
+    owner: root                      # Optional: Owner (Unix only)
+    group: root                      # Optional: Group (Unix only)
+
+# Create a file with content
+- name: create-config
+  module: file
+  config:
+    path: /etc/myapp/config.ini
+    state: file
+    mode: "644"
+    content: |
+      [server]
+      port=8080
+      debug=false
+
+# Copy a file from local machine
+- name: deploy-file
+  module: file
+  config:
+    path: /opt/myapp/app.jar         # Destination on remote
+    source: ./build/app.jar          # Source on local machine
+    state: file
+
+# Delete a file or directory
+- name: cleanup
+  module: file
+  config:
+    path: /tmp/old-files
+    state: absent
+    recursive: true                  # For directories
+```
+
+**State options:**
+- `file` or `present`: Ensure file exists
+- `directory`: Ensure directory exists
+- `absent`: Remove file/directory
+
+### package Module
+
+Install and manage software packages.
+
+```yaml
+# Install a single package
+- name: install-nginx
+  module: package
+  config:
+    packages:
+      - name: nginx                  # Package name
+        state: present               # present, absent, latest
+
+# Install multiple packages
+- name: install-tools
+  module: package
+  config:
+    packages:
+      - name: git
+        state: present
+      - name: curl
+        state: present
+      - name: vim
+        state: latest
+
+# Remove a package
+- name: remove-telnet
+  module: package
+  config:
+    packages:
+      - name: telnet
+        state: absent
+
+# Update package cache first (Linux)
+- name: update-system
+  module: package
+  config:
+    update_cache: true               # Update apt/yum cache
+    packages: []                     # Empty list = just update cache
+```
+
+**State options:**
+- `present`: Install if not present
+- `absent`: Remove if installed
+- `latest`: Install or upgrade to latest version
+
+### service Module
+
+Manage system services.
+
+```yaml
+# Start and enable a service
+- name: start-nginx
+  module: service
+  config:
+    name: nginx                      # Service name
+    state: started                   # started, stopped, restarted
+    enabled: true                    # Start on boot
+
+# Stop and disable a service
+- name: stop-telnet
+  module: service
+  config:
+    name: telnet
+    state: stopped
+    enabled: false
+
+# Restart a service
+- name: restart-apache
+  module: service
+  config:
+    name: apache2
+    state: restarted
+
+# Explicitly specify service handler
+- name: manage-service
+  module: service
+  config:
+    name: myapp
+    state: started
+    handler: systemd                 # systemd, sysv, openrc, launchctl
+```
+
+**State options:**
+- `started`: Ensure service is running
+- `stopped`: Ensure service is stopped
+- `restarted`: Restart the service
+- `reloaded`: Reload configuration (restart if unavailable)
+
+### shell Module
+
+Execute shell commands.
+
+```yaml
+# Run a simple command
+- name: check-disk
+  module: shell
+  config:
+    command: "df -h"                 # Command to execute
+
+# Run with specific shell
+- name: run-script
+  module: shell
+  config:
+    command: "echo $HOME"
+    shell: /bin/bash                 # Optional: Shell to use
+
+# Save command output
+- name: get-hostname
+  module: shell
+  register: hostname_result          # Save result
+  config:
+    command: "hostname"
+```
+
+## Variables and Facts
+
+### Using Variables
+
+Variables use `{{ variable_name }}` syntax:
+
+```yaml
+steps:
+  - name: show-variable
+    module: debug
+    config:
+      message: "User is {{ app_user }}"
+
+  - name: create-user-dir
+    module: file
+    config:
+      path: "/home/{{ app_user }}"
+      state: directory
+```
+
+### System Facts
+
+Facts are automatically collected from each host:
+
+```yaml
+steps:
+  - name: show-system-info
+    module: debug
+    config:
+      message: "{{ facts.hostname }} runs {{ facts.os }}"
+
+  - name: linux-only-task
+    module: package
+    when: "facts.os_family == 'Linux'"
+    config:
+      packages:
+        - name: apt-transport-https
+```
+
+**Available facts:**
+- `facts.hostname`: System hostname
+- `facts.os`: Operating system (Linux, Windows, Darwin)
+- `facts.os_family`: OS family
+- `facts.os_version`: OS version string
+- `facts.architecture`: CPU architecture (x86_64, arm64)
+- `facts.distribution`: Linux distro (Ubuntu, CentOS, etc.)
+- `facts.ip_address`: Primary IP address
+- `facts.cpu_count`: Number of CPU cores
+- `facts.memory_total`: Total system memory
+
+### Conditional Execution
+
+Use `when` to run steps conditionally:
+
+```yaml
+steps:
+  # Run only on Linux
+  - name: install-apt-package
+    module: package
+    when: "facts.os == 'Linux'"
+    config:
+      packages:
+        - name: nginx
+
+  # Run only on Ubuntu
+  - name: ubuntu-specific
+    module: shell
+    when: "facts.distribution == 'Ubuntu'"
+    config:
+      command: "apt update"
+
+  # Check multiple conditions
+  - name: prod-linux
+    module: service
+    when: "facts.os == 'Linux' && facts.environment == 'production'"
+    config:
+      name: nginx
+      state: started
+```
+
+## Complete Examples
+
+### Example 1: Web Server Setup
+
+**Playbook** (`webserver.yaml`):
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: webserver-setup
+  version: "1.0.0"
+  description: Install and configure NGINX web server
+
+targets:
+  - production
+
+steps:
+  - name: install-nginx
+    module: package
+    config:
+      packages:
+        - name: nginx
+          state: present
+
+  - name: create-web-root
+    module: file
+    depends_on:
+      - install-nginx
+    config:
+      path: /var/www/html
+      state: directory
+      mode: "755"
+
+  - name: deploy-index-page
+    module: file
+    config:
+      path: /var/www/html/index.html
+      state: file
+      mode: "644"
+      content: |
+        <html>
+        <head><title>Welcome</title></head>
+        <body><h1>Hello from Anthesis!</h1></body>
+        </html>
+
+  - name: start-nginx
+    module: service
+    depends_on:
+      - install-nginx
+    config:
+      name: nginx
+      state: started
+      enabled: true
+```
+
+**Inventory** (`inventory.yaml`):
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: production
+
+static_hosts:
+  - id: web-01
+    address: 192.168.1.10
+    user: ubuntu
+    auth_method: ssh_key
+    key_file: ~/.ssh/id_rsa
+    groups:
+      - webservers
+
+groups:
+  webservers:
+    vars:
+      nginx_port: 80
+```
+
+**Run it:**
+```bash
+# Preview changes
+anthesis plan webserver.yaml --inventories inventory.yaml
+
+# Apply
+anthesis apply webserver.yaml --inventories inventory.yaml
+```
+
+### Example 2: Multi-Server Application
+
+**Playbook** (`app.yaml`):
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: app-deployment
+  version: "1.0.0"
+
+targets:
+  - production
+
+steps:
+  - name: create-app-directory
+    module: file
+    config:
+      path: /opt/myapp
+      state: directory
+      mode: "755"
+
+  - name: install-dependencies
+    module: package
+    config:
+      packages:
+        - name: python3
+          state: present
+        - name: python3-pip
+          state: present
+
+  - name: create-app-user
+    module: shell
+    config:
+      command: "useradd -r -s /bin/false myapp || true"
+
+  - name: deploy-app-config
+    module: file
+    config:
+      path: /opt/myapp/config.json
+      state: file
+      mode: "640"
+      owner: myapp
+      content: |
+        {
+          "port": 8080,
+          "database": "postgresql://localhost/myapp"
+        }
+
+  - name: start-app-service
+    module: service
+    depends_on:
+      - create-app-directory
+      - install-dependencies
+    config:
+      name: myapp
+      state: started
+      enabled: true
+```
+
+### Example 3: Cross-Platform Setup
+
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: cross-platform
+  version: "1.0.0"
+
+targets:
+  - mixed-env
+
+steps:
+  # Linux-specific tasks
+  - name: install-linux-tools
+    module: package
+    when: "facts.os_family == 'Linux'"
+    config:
+      packages:
+        - name: htop
+        - name: vim
+
+  # macOS-specific tasks
+  - name: install-macos-tools
+    module: package
+    when: "facts.os == 'Darwin'"
+    config:
+      packages:
+        - name: wget
+
+  # Windows-specific tasks
+  - name: install-windows-tools
+    module: package
+    when: "facts.os == 'Windows'"
+    config:
+      packages:
+        - name: git
+
+  # Cross-platform task
+  - name: create-shared-directory
+    module: file
+    config:
+      path: /opt/shared
+      state: directory
+```
+
+## Quick Reference
+
+### Command Cheat Sheet
+
+```bash
+# Build from source
+go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
+
+# Preview changes (dry run)
+anthesis plan playbook.yaml --inventories inventory.yaml
+
+# Apply playbook
+anthesis apply playbook.yaml --inventories inventory.yaml
+
+# List inventory hosts
+anthesis inventories list production --inventories inventory.yaml
+
+# Start web UI
+anthesis web --port 8080
+
+# Run as agent (pull mode)
+anthesis agent --source playbook.yaml --interval 5m
+
+# Enable verbose logging
+anthesis apply playbook.yaml --verbose
+```
+
+### File Structure
+
+```
+myproject/
+├── playbook.yaml        # Your playbook
+├── inventory.yaml       # Your inventory
+└── files/              # Files to deploy
+    └── config.ini
+```
+
+### Common Patterns
+
+**Update and install:**
+```yaml
+- name: update-cache
+  module: package
+  config:
+    update_cache: true
+    packages: []
+
+- name: install-package
+  module: package
+  depends_on: [update-cache]
+  config:
+    packages:
+      - name: nginx
+```
+
+**Install, configure, start:**
+```yaml
+- name: install
+  module: package
+  config:
+    packages:
+      - name: nginx
+
+- name: configure
+  module: file
+  depends_on: [install]
+  config:
+    path: /etc/nginx/nginx.conf
+    state: file
+    content: "..."
+
+- name: start
+  module: service
+  depends_on: [configure]
+  config:
+    name: nginx
+    state: restarted
+```
+
+## Next Steps
+
+- See [modules.md](modules.md) for complete module reference
+- See [usage.md](usage.md) for CLI commands
+- See [examples/](../examples/) for more playbook examples
+- See [connector-architecture.md](connector-architecture.md) for SSH/WinRM configuration

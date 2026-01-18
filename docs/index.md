@@ -1,27 +1,31 @@
 # Anthesis Documentation
 
-Welcome to the Anthesis documentation. This is the centralized location for all project documentation.
+Welcome to the Anthesis documentation.
 
-## User Guides
+## Getting Started
 
-- **[Usage Guide](usage.md)**: Comprehensive guide for installing, configuring, and using Anthesis
-- **[Modules Documentation](modules.md)**: Detailed reference for built-in modules
-- **[Multi-Inventory Guide](multi-inventory.md)**: Advanced inventory management features
-- **[Connector Architecture](connector-architecture.md)**: Multi-protocol connector system (SSH, WinRM, local)
-- **[SSH Connectivity](ssh-connectivity.md)**: SSH connection and authentication guide
+**New to Anthesis?** Follow this learning path:
 
-## Web API
+1. Read the [Syntax Guide](syntax-guide.md) - Complete syntax reference with examples (15 min)
+2. Try the [examples/](../examples/) - Hands-on examples (30 min)
+3. Review [Usage Guide](usage.md) - CLI commands and features (20 min)
 
-- **[Web API Documentation](api.md)**: Complete RESTful API reference for the web interface
+## Quick References
+
+- **[Syntax Guide](syntax-guide.md)**: Complete syntax reference with examples (start here!)
+- **[Usage Guide](usage.md)**: Installation, configuration, and CLI commands
+- **[Modules Documentation](modules.md)**: Built-in modules reference
+
+## Advanced Topics
+
+- **[Multi-Inventory Guide](multi-inventory.md)**: Advanced inventory management
+- **[Connector Architecture](connector-architecture.md)**: Multi-protocol support (SSH, WinRM, local)
+- **[Web API Documentation](api.md)**: RESTful API reference
 
 ## Developer Documentation
 
-- **[Infrastructure](infrastructure.md)**: Internal architecture, implementation details, and roadmap
+- **[Infrastructure](infrastructure.md)**: Architecture and implementation details
 
 ## Examples
 
-See the [examples/](../examples/) directory for sample playbooks and configurations.
-
-## Contributing
-
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for development guidelines.
+See [examples/](../examples/) for sample playbooks and configurations.

@@ -5,6 +5,45 @@
 
 Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and cloud-native architecture.
 
+## Quickstart
+
+```bash
+# 1. Build
+go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
+
+# 2. Create playbook.yaml
+cat > playbook.yaml << 'EOF'
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: hello
+  version: "1.0.0"
+targets: [local]
+steps:
+  - name: greet
+    module: debug
+    config:
+      message: "Hello from Anthesis!"
+EOF
+
+# 3. Create inventory.yaml
+cat > inventory.yaml << 'EOF'
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: local
+static_hosts:
+  - id: localhost
+    address: 127.0.0.1
+    connector_type: local
+EOF
+
+# 4. Run it
+./anthesis apply playbook.yaml --inventories inventory.yaml
+```
+
+**Next steps**: Read the [Syntax Guide](docs/syntax-guide.md) to learn all features.
+
 ## Features
 
 - **High Performance**: Built with Go for fast, concurrent execution
@@ -23,9 +62,13 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 
 ## Quick Start
 
-1. **Install Anthesis**: Download from releases or build from source (see [Usage Guide](USAGE.md) for details)
+1. **Build from source**:
 
-2. **Create a playbook** (e.g., `webserver.yaml`):
+```bash
+go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
+```
+
+2. **Create a playbook** (`webserver.yaml`):
 
 ```yaml
 apiVersion: anthesis/v1
@@ -60,7 +103,9 @@ anthesis apply webserver.yaml
 anthesis agent --source ./webserver.yaml --interval 5m
 ```
 
-For comprehensive installation instructions, detailed usage, and examples, see the [Usage Guide](docs/usage.md).
+4. **Learn the syntax**: See the [Syntax Guide](docs/syntax-guide.md) for complete reference with examples.
+
+For more details, see [Usage Guide](docs/usage.md).
 
 ## Architecture
 
@@ -281,13 +326,13 @@ anthesis/
 For comprehensive documentation, see the [docs/](docs/) directory.
 
 - **[Documentation Index](docs/index.md)**: Centralized documentation hub
-- **[Usage Guide](docs/usage.md)**: Comprehensive guide for using and running Anthesis
-- **[Web API Documentation](docs/api.md)**: Complete RESTful API reference
-- **[Modules Documentation](docs/modules.md)**: Detailed module reference
+- **[Syntax Guide](docs/syntax-guide.md)**: Complete syntax reference (start here!)
+- **[Usage Guide](docs/usage.md)**: Guide for using and running Anthesis
+- **[Web API Documentation](docs/api.md)**: RESTful API reference
+- **[Modules Documentation](docs/modules.md)**: Module reference
 - **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management
-- **[Connector Architecture](docs/connector-architecture.md)**: Multi-protocol connector system (SSH, WinRM, local)
-- **[SSH Connectivity](docs/ssh-connectivity.md)**: SSH connection and authentication guide
-- **[Infrastructure](docs/infrastructure.md)**: Internal architecture and implementation details
+- **[Connector Architecture](docs/connector-architecture.md)**: Multi-protocol connector system
+- **[Infrastructure](docs/infrastructure.md)**: Architecture and implementation details
 
 ### Development Guidelines
 
@@ -296,19 +341,11 @@ For comprehensive documentation, see the [docs/](docs/) directory.
 3. Update documentation for user-facing changes
 4. Use meaningful commit messages
 
-## Roadmap
-
-- [x] Web UI for management and monitoring
-- [x] Scheduled job support for automated playbook execution
-- [ ] Integration with popular CI/CD platforms
-- [ ] Advanced security and compliance features
-
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Support
 
-- Documentation: [docs.anthesis](https://docs.anthesis)
-- Issues: [GitHub Issues](https://github.com/anthesis/anthesis/issues)
-- Discussions: [GitHub Discussions](https://github.com/anthesis/anthesis/discussions)
+- Issues: [GitHub Issues](https://github.com/TWooding/Anthesis/issues)
+- Discussions: [GitHub Discussions](https://github.com/TWooding/Anthesis/discussions)

@@ -2,6 +2,8 @@
 
 This guide provides comprehensive instructions for using Anthesis, a next-generation infrastructure automation tool built with Go.
 
+> **New to Anthesis?** Start with the [Syntax Guide](syntax-guide.md) for a complete syntax reference with examples.
+
 ## Table of Contents
 
 - [Installation](#installation)
@@ -15,36 +17,11 @@ This guide provides comprehensive instructions for using Anthesis, a next-genera
 
 ## Installation
 
-### Option 1: Download Pre-built Binary
+### Build from Source
 
 ```bash
-# Linux
-curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-linux-amd64 -o anthesis
-chmod +x anthesis
-sudo mv anthesis /usr/local/bin/
-
-# macOS
-curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-darwin-amd64 -o anthesis
-chmod +x anthesis
-sudo mv anthesis /usr/local/bin/
-
-# Windows
-curl -L https://github.com/anthesis/anthesis/releases/latest/download/anthesis-windows-amd64.exe -o anthesis.exe
-# Add to PATH manually
-```
-
-### Option 2: Build from Source
-
-```bash
-# Clone the repository
-git clone https://github.com/anthesis/anthesis.git
-cd anthesis
-
 # Build the binary
 go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
-
-# Optional: Install to system path
-sudo mv anthesis /usr/local/bin/
 ```
 
 ### Verify Installation
@@ -560,7 +537,6 @@ steps:
 **Solutions:**
 - Validate YAML syntax
 - Check required fields (apiVersion, kind, metadata.name, etc.)
-- Use `anthesis validate playbook.yaml`
 
 ### Debug Mode
 
@@ -593,4 +569,5 @@ Check the logs for detailed error information and execution flow.
 
 ---
 
-For more advanced usage and module documentation, see the [Modules Guide](modules.md) and [API Documentation](api.md).
+For more advanced usage and module documentation, see the [Modules Guide](modules.md) and [API Documentation](api.md).</content>
+<parameter name="filePath">USAGE.md

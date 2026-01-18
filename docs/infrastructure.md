@@ -198,6 +198,8 @@ groups:
 
 ## Current Architecture
 
+## Current System Architecture
+
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │      CLI        │    │    Executor     │    │    Modules      │
@@ -207,8 +209,15 @@ groups:
          └───────────────────────┼───────────────────────┘
                                  │
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Inventory     │    │      SSH        │    │    Logger       │
-│  Management     │    │  Connections    │    │   (Zap)         │
+│   Inventory     │    │   Connectors    │    │    Logger       │
+│  Management     │    │ (SSH/WinRM/Loc) │    │   (Zap)         │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+         │                       │                       │
+         └───────────────────────┼───────────────────────┘
+                                 │
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│   Web Interface │    │   Scheduler     │    │   Database      │
+│   (Dashboard)   │    │  (Cron Jobs)    │    │   (SQLite)      │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
 ```
 
@@ -524,8 +533,9 @@ anthesis/
 ├── docs/                     # Documentation
 │   ├── modules.md           # Module reference
 │   ├── multi-inventory.md   # Inventory guide
-│   ├── ssh-connectivity.md  # SSH configuration
+│   ├── connector-architecture.md  # Connector system
 │   ├── usage.md             # Comprehensive usage guide
+│   ├── api.md               # Web API reference
 │   └── infrastructure.md    # This document
 ├── README.md                 # Project documentation
 ├── go.mod                    # Go module dependencies
@@ -556,21 +566,3 @@ go tool cover -html=coverage.out
 - ✅ Go module management
 - ✅ Dependency management
 - ✅ Cross-platform builds (Linux, macOS, Windows)
-
-### Roadmap & Future Enhancements
-
-**Short Term (Next Release):**
-- Additional built-in modules (user management, firewall, etc.)
-- Enhanced error handling and retry logic
-- Performance optimizations
-
-**Medium Term:**
-- Web UI for playbook management
-- Plugin system for custom modules
-- Advanced state management and drift detection
-
-**Long Term:**
-- Multi-cloud provider support expansion
-- Enterprise features (RBAC, audit logging)
-- Kubernetes operator integration
-```

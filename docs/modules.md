@@ -2,6 +2,27 @@
 
 This document describes the built-in modules available in Anthesis for cross-platform infrastructure automation.
 
+> **Quick Reference**: See [Syntax Guide](syntax-guide.md) for beginner-friendly examples and complete syntax reference.
+
+## Module Basics
+
+Every module follows this structure in your playbook:
+
+```yaml
+steps:
+  - name: descriptive-name          # Optional: For logging
+    module: module-name             # Required: Which module to use
+    config:                         # Required: Module-specific options
+      # Configuration options here
+```
+
+**Available modules:**
+- `debug` - Display messages and variables
+- `file` - Manage files and directories
+- `package` - Install/remove software packages
+- `service` - Manage system services
+- `shell` - Execute shell commands
+
 ## Core Modules
 
 ### File Module (`file`)

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Anthesis now uses a **decoupled connector architecture** that abstracts remote connection protocols, allowing you to switch between SSH, WinRM, and other connectors seamlessly.
+Anthesis uses a **decoupled connector architecture** that abstracts remote connection protocols, supporting SSH, WinRM, and local execution seamlessly.
 
 ## Design
 
@@ -182,3 +182,71 @@ If omitted, SSH is used by default.
 3. **Open/Closed** - Open for extension (new connectors), closed for modification
 4. **Single Responsibility** - Each connector handles one protocol
 5. **Idempotency** - Connection reuse doesn't affect operation outcomes
+
+## SSH Authentication
+
+### Supported Methods
+
+**1. SSH Key (Recommended)**
+```yaml
+hosts:
+  - id: production-server
+    address: "prod.example.com"
+    user: "deploy"
+    connector_type: ssh
+    auth_method: ssh_key
+    key_file: "/path/to/private/key"
+```
+
+**2. SSH Agent**
+```yaml
+hosts:
+  - id: dev-server
+    address: "dev.example.com"
+    user: "developer"
+    connector_type: ssh
+    auth_method: agent
+```
+
+**3. Password**
+```yaml
+hosts:
+  - id: legacy-server
+    address: "legacy.example.com"
+    user: "admin"
+    connector_type: ssh
+    auth_method: password
+    # Password can be provided via environment variable
+```
+
+### Security Best Practices
+
+1. **Use SSH Keys**: Always prefer key-based authentication
+2. **Enable Host Key Verification**: In production, enable strict host key checking
+3. **Limit User Permissions**: Create dedicated users for automation with minimal required privileges
+4. **Avoid Agent Forwarding**: Disable unless specifically needed
+
+## Troubleshooting
+
+### Connection Issues
+
+**Connection Refused:**
+- Verify SSH/WinRM service is running
+- Check firewall rules
+- Confirm port is accessible
+
+**Permission Denied:**
+- Check SSH key permissions (should be 600)
+- Verify authorized_keys on target
+- Confirm user has required access
+
+**Host Key Verification Failed:**
+- Remove old host key: `ssh-keygen -R hostname`
+- Update known_hosts file
+
+### Debug Mode
+
+Enable verbose logging:
+```bash
+anthesis apply playbook.yaml --verbose
+```
