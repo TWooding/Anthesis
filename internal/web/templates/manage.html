@@ -672,6 +672,79 @@
                 });
         }
 
+        function formatExecutionResults(jsonString) {
+            if (!jsonString) return '';
+            try {
+                const data = JSON.parse(jsonString);
+                // Handle case where it's just an error string or valid JSON but not our struct
+                if (!data || typeof data !== 'object') return `<pre>${jsonString}</pre>`;
+                
+                let html = '<div class="execution-logs" style="font-family: \'Consolas\', \'Monaco\', monospace; background: #1e1e1e; color: #d4d4d4; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 13px; line-height: 1.5;">';
+                
+                // Show overall stats if available
+                if (data.Duration !== undefined) {
+                    html += `<div style="margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 10px; display: flex; gap: 15px;">
+                        <span style="color: ${data.Success ? '#6a9955' : '#f44747'}; font-weight: bold;">${data.Success ? 'SUCCESS' : 'FAILED'}</span>
+                        <span style="color: #6a9955;">OK: ${data.Success ? 1 : 0}</span>
+                        <span style="color: #569cd6;">Changed: ${data.Changed}</span> 
+                        <span style="color: #f44747;">Failed: ${data.Failed}</span> 
+                        <span style="color: #c586c0;">Skipped: ${data.Skipped}</span> 
+                        <span style="color: #808080;">Duration: ${(data.Duration / 1000000).toFixed(2)}ms</span>
+                    </div>`;
+                }
+
+                if (Array.isArray(data.Results)) {
+                    data.Results.forEach(r => {
+                        const status = r.Skipped ? 'SKIPPED' : (r.Success ? (r.Changed ? 'CHANGED' : 'OK') : 'FAILED');
+                        const color = r.Skipped ? '#c586c0' : (r.Success ? (r.Changed ? '#569cd6' : '#6a9955') : '#f44747');
+                        const stepName = r.StepName ? r.StepName : (r.ModuleName || 'Unknown Step');
+                        
+                        html += `<div style="margin-bottom: 8px;">
+                            <span style="color: ${color}; font-weight: bold; display: inline-block; width: 70px;">[${status}]</span> 
+                            <span style="color: #dcdcaa; font-weight: bold;">${stepName}</span> 
+                            <span style="color: #808080;">(${r.ModuleName})</span>
+                        </div>`;
+                        
+                        if (r.Message) {
+                            const lines = r.Message.split('\n');
+                            lines.forEach(line => {
+                                if (line.trim()) {
+                                    html += `<div style="margin-left: 74px; color: #ce9178;">${line}</div>`;
+                                }
+                            });
+                        }
+                        
+                        if (r.Error) {
+                            let errStr = '';
+                            if (typeof r.Error === 'object' && r.Error !== null) {
+                                // Try to extract helpful diagnostic info if available
+                                if (r.Error.summary) errStr = r.Error.summary;
+                                else if (r.Error.message) errStr = r.Error.message;
+                                else errStr = JSON.stringify(r.Error);
+                            } else {
+                                errStr = String(r.Error);
+                            }
+                            html += `<div style="margin-left: 74px; color: #f44747;">Error: ${errStr}</div>`;
+                            
+                            // Visualize detailed error structure if possible
+                            if (r.Error && r.Error.help) {
+                                html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${r.Error.help}</div>`;
+                             }
+                        }
+                    });
+                } else if (data.error) {
+                     html += `<div style="color: #f44747;">${data.error}</div>`;
+                }
+
+                html += '</div>';
+                return html;
+
+            } catch (e) {
+                // Fallback to raw JSON if parsing fails
+                return `<pre style="background: #eee; padding: 10px;">${jsonString}</pre>`;
+            }
+        }
+
         function loadExecutions() {
             fetch('/api/v1/executions')
                 .then(response => response.json())
@@ -686,7 +759,10 @@
                         const item = document.createElement('div');
                         item.className = 'execution-item';
                         const statusClass = exec.status.toLowerCase();
-                        const resultsHtml = exec.results ? `<div class="execution-results">${exec.results}</div>` : '';
+                        
+                        // Use our new formatter
+                        const resultsHtml = exec.results ? formatExecutionResults(exec.results) : '';
+                        
                         const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${exec.id})">Stop</button>` : '';
                         item.innerHTML = `
                             <h3>Execution #${exec.id}</h3>
@@ -696,7 +772,9 @@
                                 <p><strong>Started:</strong> ${exec.started_at || 'N/A'}</p>
                                 <p><strong>Finished:</strong> ${exec.finished_at || 'N/A'}</p>
                             </div>
-                            ${resultsHtml}
+                            <div class="execution-results-container" style="margin-top: 15px;">
+                                ${resultsHtml}
+                            </div>
                             ${stopButton}
                         `;
                         list.appendChild(item);

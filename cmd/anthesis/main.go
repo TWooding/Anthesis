@@ -43,7 +43,7 @@ func main() {
 		}
 	case sig := <-interruptChan:
 		// Handle interrupt
-		log.Info("Received signal, initiating graceful shutdown", "signal", sig.String())
+		log.Debug("Received signal, initiating graceful shutdown", "signal", sig.String())
 
 		// Cancel context to signal shutdown
 		cancel()

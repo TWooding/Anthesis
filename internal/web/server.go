@@ -591,6 +591,10 @@ func (s *Server) GetExecutions(c *gin.Context) {
 		if finishedAt.Valid {
 			finishedAtStr = finishedAt.String
 		}
+
+		// Clean and format results
+		formattedResults := s.sanitizeAndFormatJSONString(results)
+
 		executions = append(executions, gin.H{
 			"id":            id,
 			"playbook_id":   playbookId,
@@ -598,7 +602,7 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			"status":        status,
 			"started_at":    startedAt,
 			"finished_at":   finishedAtStr,
-			"results":       results,
+			"results":       formattedResults,
 		})
 	}
 
@@ -803,12 +807,12 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		}
 		// Note: if execResult.Failed > 0, we still mark as "completed" since the playbook ran to completion
 
-		// Serialize results
-		resultsJSON, _ := json.Marshal(execResult)
+		// Serialize results with sanitization and formatting
+		resultsJSON := s.sanitizeAndFormatJSON(execResult)
 
 		// Update execution record
 		_, updateErr := s.db.Exec("UPDATE executions SET status = ?, finished_at = ?, results = ? WHERE id = ?",
-			status, time.Now(), string(resultsJSON), executionID)
+			status, time.Now(), resultsJSON, executionID)
 		if updateErr != nil {
 			s.logger.Error("Failed to update execution record", "error", updateErr)
 		}
@@ -1467,4 +1471,61 @@ func (s *Server) checkAllHostsHealth() {
 
 	wg.Wait()
 	s.logger.Info("Host health check completed", "hosts", len(allHosts))
+}
+
+// sanitizeAndFormatJSON formats JSON string and redacts sensitive information
+func (s *Server) sanitizeAndFormatJSON(v interface{}) string {
+	// Marshal to JSON first to get a generic map/interface structure
+	// This handles struct tags and everything correctly
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+
+	return s.sanitizeAndFormatJSONString(string(data))
+}
+
+// sanitizeAndFormatJSONString formats a JSON string and redacts sensitive information
+func (s *Server) sanitizeAndFormatJSONString(jsonStr string) string {
+	if jsonStr == "" {
+		return ""
+	}
+
+	var v interface{}
+	if err := json.Unmarshal([]byte(jsonStr), &v); err != nil {
+		// return original if it's not valid JSON
+		return jsonStr
+	}
+
+	s.sanitizeRecursive(v)
+
+	// Marshal with indentation
+	pretty, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return jsonStr
+	}
+	return string(pretty)
+}
+
+// sanitizeRecursive recursively redacts sensitive fields
+func (s *Server) sanitizeRecursive(v interface{}) {
+	switch val := v.(type) {
+	case map[string]interface{}:
+		for k, vVal := range val {
+			// Check if key is sensitive
+			kLower := strings.ToLower(k)
+			if strings.Contains(kLower, "password") ||
+				strings.Contains(kLower, "secret") ||
+				strings.Contains(kLower, "token") ||
+				strings.Contains(kLower, "private_key") {
+				val[k] = "********"
+			} else {
+				s.sanitizeRecursive(vVal)
+			}
+		}
+	case []interface{}:
+		for _, vVal := range val {
+			s.sanitizeRecursive(vVal)
+		}
+	}
 }

@@ -77,7 +77,7 @@ func (sh *SignalHandler) handleSignals() {
 	for {
 		select {
 		case sig := <-sh.signalChan:
-			sh.connManager.logger.Info("Received signal, cleaning up connections", "signal", sig.String())
+			sh.connManager.logger.Debug("Received signal, cleaning up connections", "signal", sig.String())
 
 			// Clean up all SSH connections without waiting
 			sh.connManager.logger.Info("Forcefully closing all SSH connections")

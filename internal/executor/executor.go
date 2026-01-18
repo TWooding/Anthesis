@@ -43,9 +43,11 @@ type ExecutionResult struct {
 
 // ModuleResult contains the result of a single module execution
 type ModuleResult struct {
+	StepName   string
 	ModuleName string
 	Success    bool
 	Changed    bool
+	Skipped    bool
 	Message    string
 	Duration   time.Duration
 	Error      error
@@ -354,6 +356,13 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 			if !conditionMet {
 				e.logger.Info("Skipping step", "name", step.Name, "condition", step.When)
 				result.Skipped++
+				result.Results = append(result.Results, ModuleResult{
+					StepName:   step.Name,
+					ModuleName: step.Module,
+					Skipped:    true,
+					Success:    true,
+					Message:    fmt.Sprintf("Skipping step: %s (condition: %s)", step.Name, step.When),
+				})
 				continue
 			}
 		}
@@ -394,6 +403,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		diag := diagnostic.ModuleNotFoundError(moduleConfig.Module, stepName, e.registry.List())
 		e.logger.ErrorDiagnostic(diag)
 		return ModuleResult{
+			StepName:   moduleConfig.Name,
 			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      diag,
@@ -406,6 +416,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	if err != nil {
 		e.logger.Error("Variable substitution failed", "error", err)
 		return ModuleResult{
+			StepName:   moduleConfig.Name,
 			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Message:    fmt.Sprintf("Variable substitution failed: %v", err),
@@ -420,6 +431,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		if diag, ok := err.(*diagnostic.Diagnostic); ok {
 			e.logger.ErrorDiagnostic(diag)
 			return ModuleResult{
+				StepName:   moduleConfig.Name,
 				ModuleName: moduleConfig.Module,
 				Success:    false,
 				Error:      diag,
@@ -428,6 +440,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}
 		e.logger.Error("Configuration validation failed", "error", err)
 		return ModuleResult{
+			StepName:   moduleConfig.Name,
 			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      err,
@@ -448,6 +461,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		if err != nil {
 			e.logger.Error("Module execution failed", "error", err)
 			return ModuleResult{
+				StepName:   moduleConfig.Name,
 				ModuleName: moduleConfig.Module,
 				Success:    false,
 				Error:      err,
@@ -458,6 +472,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		e.logger.Debug(fmt.Sprintf("Module %s successfully applied locally", moduleConfig.Module))
 
 		return ModuleResult{
+			StepName:   moduleConfig.Name,
 			ModuleName: moduleConfig.Module,
 			Success:    true,
 			Changed:    execResult.Changed,
@@ -514,6 +529,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}
 
 		return ModuleResult{
+			StepName:   moduleConfig.Name,
 			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      fmt.Errorf("module execution failed: %s", errorDetails),
@@ -524,6 +540,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	// Check if execResult is nil (this could happen if no hosts were processed)
 	if execResult == nil {
 		return ModuleResult{
+			StepName:   moduleConfig.Name,
 			ModuleName: moduleConfig.Module,
 			Success:    false,
 			Error:      fmt.Errorf("no result from module execution"),
@@ -534,6 +551,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	e.logger.Info(fmt.Sprintf("Module completed successfully: %s", execResult.Message))
 
 	return ModuleResult{
+		StepName:   moduleConfig.Name,
 		ModuleName: moduleConfig.Module,
 		Success:    true,
 		Changed:    execResult.Changed,
