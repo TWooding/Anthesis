@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	_ "github.com/glebarez/sqlite"
 	"github.com/spf13/viper"
+	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
@@ -57,10 +58,11 @@ type Server struct {
 	dbOpWg            sync.WaitGroup   // Wait group for database operations
 	hostStatuses      map[string]string
 	hostStatMu        sync.RWMutex
+	config            *config.Service
 }
 
 // NewServer creates a new web server instance
-func NewServer(logger logger.Logger, port string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor) *Server {
+func NewServer(logger logger.Logger, port string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) *Server {
 	// Set Gin to release mode for security
 	gin.SetMode(gin.ReleaseMode)
 
@@ -93,6 +95,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 		runningExecutions: make(map[int64]context.CancelFunc),
 		dbOps:             make(chan DBOperation, 100), // Buffer for 100 operations
 		hostStatuses:      make(map[string]string),
+		config:            cfg,
 	}
 
 	// Start the database operation queue processor
@@ -971,10 +974,43 @@ func (s *Server) ManageScheduledJobs(c *gin.Context) {
 
 // manageSettings serves the system settings page
 func (s *Server) ManageSettings(c *gin.Context) {
+	session := sessions.Default(c)
+	username := session.Get("user")
+
+	// Get current config
+	cfg := s.config.Get()
+
+	// Mask empty or default values if needed, for now just pass as is
+	// We might want to convert struct to map to add more context
+
 	c.HTML(http.StatusOK, "manage.html", gin.H{
-		"Title":   "System Settings",
-		"Content": "Configure system-wide settings including logging levels, connection timeouts, default credentials, and other Anthesis preferences.",
+		"Title":      "System Settings",
+		"User":       username,
+		"IsSettings": true, // Flag to render settings specific content
+		"Config":     cfg,
 	})
+}
+
+// UpdateSettings updates the system configuration
+func (s *Server) UpdateSettings(c *gin.Context) {
+	var req config.Config
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Update config
+	s.config.Update(&req)
+
+	// Save to file
+	if err := s.config.Save(); err != nil {
+		s.logger.Error("Failed to save configuration", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save configuration"})
+		return
+	}
+
+	s.logger.Info("Configuration updated via web interface")
+	c.JSON(http.StatusOK, gin.H{"message": "Settings updated successfully. Some changes may require a restart to take full effect."})
 }
 
 // listScheduledJobs returns a list of scheduled jobs

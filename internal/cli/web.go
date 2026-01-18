@@ -27,13 +27,14 @@ func init() {
 func runWeb(ctx context.Context) error {
 	log := appContainer.Logger()
 	invMgr := appContainer.InventoryManager()
+	cfg := appContainer.Config()
 
 	// Create non-interactive executor for web
 	exec := appContainer.CreateExecutor(false)
 
 	log.Info("Starting Anthesis Web UI", "port", webPort)
 
-	server := web.NewServer(log, webPort, invMgr, exec)
+	server := web.NewServer(log, webPort, invMgr, exec, cfg)
 
 	// Start server in a goroutine
 	go func() {

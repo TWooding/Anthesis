@@ -58,5 +58,6 @@ func SetupRoutes(router *gin.Engine, s interface{}) {
 		protectedAPI.GET("/scheduled-jobs/:id", s.(interface{ GetScheduledJob(*gin.Context) }).GetScheduledJob)
 		protectedAPI.PUT("/scheduled-jobs/:id", s.(interface{ UpdateScheduledJob(*gin.Context) }).UpdateScheduledJob)
 		protectedAPI.DELETE("/scheduled-jobs/:id", s.(interface{ DeleteScheduledJob(*gin.Context) }).DeleteScheduledJob)
+		protectedAPI.POST("/settings", s.(interface{ UpdateSettings(*gin.Context) }).UpdateSettings)
 	}
 }

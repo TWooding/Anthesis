@@ -176,3 +176,46 @@ func (s *Service) Validate() error {
 
 	return nil
 }
+
+// Save writes the current configuration to the config file
+func (s *Service) Save() error {
+	// Sync struct values back to Viper
+	viper.Set("log_level", s.config.LogLevel)
+	viper.Set("verbose", s.config.Verbose)
+	viper.Set("inventories", s.config.InventoriesFile)
+	viper.Set("max_parallel", s.config.MaxParallel)
+	viper.Set("connection.ssh.timeout", s.config.SSHTimeout)
+	viper.Set("connection.ssh.keep_alive", s.config.SSHKeepAlive)
+	viper.Set("connection.ssh.keep_alive_duration", s.config.KeepAliveDuration)
+
+	// If no config file is used/found, simplify to ".anthesis.yaml" in current dir
+	if viper.ConfigFileUsed() == "" {
+		viper.SetConfigFile(".anthesis.yaml")
+	}
+
+	return viper.WriteConfig()
+}
+
+// Update updates the configuration with new values
+func (s *Service) Update(newConfig *Config) {
+	if newConfig.LogLevel != "" {
+		s.config.LogLevel = newConfig.LogLevel
+	}
+	// Verbose is bool, so we take it as is
+	s.config.Verbose = newConfig.Verbose
+
+	s.config.InventoriesFile = newConfig.InventoriesFile
+
+	if newConfig.MaxParallel > 0 {
+		s.config.MaxParallel = newConfig.MaxParallel
+	}
+	if newConfig.SSHTimeout > 0 {
+		s.config.SSHTimeout = newConfig.SSHTimeout
+	}
+
+	s.config.SSHKeepAlive = newConfig.SSHKeepAlive
+
+	if newConfig.KeepAliveDuration > 0 {
+		s.config.KeepAliveDuration = newConfig.KeepAliveDuration
+	}
+}
