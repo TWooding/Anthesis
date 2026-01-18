@@ -683,6 +683,13 @@ func (s *Server) ClearExecutions(c *gin.Context) {
 		return
 	}
 
+	// Reset the auto-increment counter
+	_, err = s.db.Exec("DELETE FROM sqlite_sequence WHERE name = 'executions'")
+	if err != nil {
+		s.logger.Warn("Failed to reset execution sequence", "error", err)
+		// We don't return error here, as main task was successful
+	}
+
 	s.logger.Info("Execution history cleared")
 	c.JSON(http.StatusOK, gin.H{"message": "Execution history cleared successfully"})
 }
