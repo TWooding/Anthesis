@@ -50,8 +50,18 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 
 // resolveTarget resolves a single target
 func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error) {
-	// Special case: localhost
+	// Special case: localhost - first check if it exists in inventory
 	if target == "localhost" {
+		// Try to find localhost in any inventory first
+		for _, invName := range tr.invMgr.ListInventories() {
+			inv, _ := tr.invMgr.GetInventory(invName)
+			if host, ok := inv.GetHost("localhost"); ok {
+				tr.logger.Debug("Resolved localhost from inventory", "inventory", invName)
+				return []*inventory.Host{host}, nil
+			}
+		}
+		// If not found in inventory, create a default localhost host
+		tr.logger.Debug("Creating default localhost host (not found in inventory)")
 		return []*inventory.Host{{
 			ID:      "localhost",
 			Address: "127.0.0.1",

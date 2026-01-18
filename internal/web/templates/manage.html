@@ -714,7 +714,9 @@
                             });
                         }
                         
-                        if (r.Error) {
+                        if (r.ErrorMessage) {
+                            html += `<div style="margin-left: 74px; color: #f44747;">Error: ${r.ErrorMessage}</div>`;
+                        } else if (r.Error) {
                             let errStr = '';
                             if (typeof r.Error === 'object' && r.Error !== null) {
                                 // Try to extract helpful diagnostic info if available
