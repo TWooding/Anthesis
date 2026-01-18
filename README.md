@@ -49,6 +49,7 @@ EOF
 - **High Performance**: Built with Go for fast, concurrent execution
 - **Strong Typing**: Built-in type system for variables and return values
 - **Modern Architecture**: Designed for cloud-native environments
+- **Rust-like Error Messages**: Rich, helpful error messages with suggestions and documentation links
 - **True Plan / Dry Run**: Dedicated `plan` command showing exact changes per host before execution (Terraform-style)
 - **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
@@ -283,7 +284,7 @@ connection:
 
 ### Prerequisites
 
-- Go 1.21 or later
+- Go 1.24 or later
 - Make (optional, for using Makefile)
 
 ### Building
@@ -328,6 +329,7 @@ For comprehensive documentation, see the [docs/](docs/) directory.
 - **[Documentation Index](docs/index.md)**: Centralized documentation hub
 - **[Syntax Guide](docs/syntax-guide.md)**: Complete syntax reference (start here!)
 - **[Usage Guide](docs/usage.md)**: Guide for using and running Anthesis
+- **[Error Guide](docs/error-guide.md)**: Understanding and resolving errors
 - **[Web API Documentation](docs/api.md)**: RESTful API reference
 - **[Modules Documentation](docs/modules.md)**: Module reference
 - **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management

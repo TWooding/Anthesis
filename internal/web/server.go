@@ -33,6 +33,13 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
+// DBOperation represents a database operation to be executed
+type DBOperation struct {
+	Name   string
+	Fn     func() error
+	Result chan error
+}
+
 // Server represents the web server
 type Server struct {
 	router            *gin.Engine
@@ -46,6 +53,8 @@ type Server struct {
 	handlers          *handlers.Handlers
 	runningExecutions map[int64]context.CancelFunc
 	runningMutex      sync.Mutex
+	dbOps             chan DBOperation // Database operation queue
+	dbOpWg            sync.WaitGroup   // Wait group for database operations
 }
 
 // NewServer creates a new web server instance
@@ -63,7 +72,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	r.Use(sessions.Sessions("anthesis-session", store))
 
 	// Set trusted proxies for security
-	r.SetTrustedProxies([]string{"127.0.0.1", "::1"}) // Only trust localhost
+	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"}) // Only trust localhost
 
 	// Create executor
 	maxParallel := viper.GetInt("max_parallel")
@@ -96,7 +105,11 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 		executor:          exec,
 		inventoryManager:  inventoryManager,
 		runningExecutions: make(map[int64]context.CancelFunc),
+		dbOps:             make(chan DBOperation, 100), // Buffer for 100 operations
 	}
+
+	// Start the database operation queue processor
+	server.startDBOperationQueue()
 
 	// Initialize database tables
 	if err := database.InitDB(db, logger); err != nil {
@@ -120,7 +133,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	}
 
 	// Initialize scheduler
-	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager)
+	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation)
 	if err != nil {
 		logger.Error("Failed to create scheduler", "error", err)
 		panic(err) // In production, handle this better
@@ -600,21 +613,65 @@ func (s *Server) GetExecutions(c *gin.Context) {
 
 // cleanupStaleExecutions marks executions that were running when the server shut down as failed
 func (s *Server) cleanupStaleExecutions() error {
-	// Mark ALL running executions as failed since the server restart means the goroutines are gone
-	result, err := s.db.Exec(`
-		UPDATE executions 
-		SET status = 'failed', finished_at = ?, results = ?
-		WHERE status = 'running'
-	`, time.Now(), `{"error": "Execution interrupted by server restart"}`)
+	return s.submitDBOperation("cleanup_stale_executions", func() error {
+		// Mark ALL running executions as failed since the server restart means the goroutines are gone
+		result, err := s.db.Exec(`
+			UPDATE executions
+			SET status = 'failed', finished_at = ?, results = ?
+			WHERE status = 'running'
+		`, time.Now(), `{"error": "Execution interrupted by server restart"}`)
 
-	if err != nil {
-		return fmt.Errorf("failed to cleanup stale executions: %w", err)
+		if err != nil {
+			return err
+		}
+
+		rowsAffected, _ := result.RowsAffected()
+		s.logger.Info("Cleaned up stale executions on server restart", "count", rowsAffected)
+		return nil
+	})
+}
+
+// executeWithRetry executes a database operation with retry logic for lock errors
+func (s *Server) executeWithRetry(operationName string, operation func() error) error {
+	delay := initialRetryDelay
+	var lastErr error
+
+	for attempt := 0; attempt < maxDBRetries; attempt++ {
+		err := operation()
+		if err == nil {
+			return nil
+		}
+
+		lastErr = err
+
+		// Check if this is a database lock error
+		if !isSQLiteBusyError(err) {
+			// Not a lock error, return immediately without wrapping
+			return err
+		}
+
+		// Log the retry attempt with context
+		s.logger.Warn("Database operation failed due to lock, retrying",
+			"operation", operationName,
+			"attempt", attempt+1,
+			"max_attempts", maxDBRetries,
+			"delay", delay,
+			"error", err)
+
+		// Wait before retrying with exponential backoff
+		time.Sleep(delay)
+		delay *= 2
+		if delay > maxRetryDelay {
+			delay = maxRetryDelay
+		}
 	}
 
-	rowsAffected, _ := result.RowsAffected()
-	s.logger.Info("Cleaned up stale executions on server restart", "count", rowsAffected)
-
-	return nil
+	// All retries exhausted, return structured error
+	return &DBRetryError{
+		Operation: operationName,
+		Attempts:  maxDBRetries,
+		LastError: lastErr,
+	}
 }
 
 // clearExecutions deletes all execution records
@@ -672,7 +729,11 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 	if runningCount > 0 {
 		// Return existing running execution info
 		var existingExecID int64
-		s.db.QueryRow("SELECT id FROM executions WHERE playbook_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1", id).Scan(&existingExecID)
+		err := s.db.QueryRow("SELECT id FROM executions WHERE playbook_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1", id).Scan(&existingExecID)
+		if err != nil {
+			s.logger.Error("Failed to get existing execution ID", "error", err)
+			existingExecID = 0
+		}
 		s.logger.Info("Playbook already running (idempotent operation)", "playbook_id", id, "execution_id", existingExecID)
 		c.JSON(http.StatusOK, gin.H{
 			"message":      "Playbook is already running",
@@ -732,13 +793,8 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		} else if ctx.Err() == context.Canceled {
 			status = "stopped"
 			s.logger.Info("Playbook execution stopped", "execution_id", executionID)
-		} else if execResult.Failed > 0 {
-			// Mark as failed if any host failed, depending on policy.
-			// Currently Apply returns nil err even if hosts fail, unless execution error.
-			// But let's keep "completed" if it finished running, even with failures.
-			// Or maybe "failed" is better?
-			// Let's stick to "completed" meaning "ran to completion" vs "crashed/error".
 		}
+		// Note: if execResult.Failed > 0, we still mark as "completed" since the playbook ran to completion
 
 		// Serialize results
 		resultsJSON, _ := json.Marshal(execResult)
@@ -1126,15 +1182,15 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 	defer rows.Close()
 
 	// Get or create a "database" inventory
-	dbInventory, exists := s.inventoryManager.GetInventory("database")
+	_, exists := s.inventoryManager.GetInventory("database")
 	if !exists {
 		// Create a new inventory for database hosts
-		dbInventory = inventory.NewInventory(s.logger)
-		dbInventory.SetMetadata(&inventory.Metadata{
-			Name:        "database",
-			Description: "Hosts loaded from database",
-			Version:     "1.0.0",
-		})
+		// dbInventory = inventory.NewInventory(s.logger)
+		// dbInventory.SetMetadata(&inventory.Metadata{
+		// 	Name:        "database",
+		// 	Description: "Hosts loaded from database",
+		// 	Version:     "1.0.0",
+		// })
 
 		// Add the inventory to the manager by creating a config and adding it
 		config := &inventory.InventoryConfig{
@@ -1150,15 +1206,15 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 		if err := s.inventoryManager.AddInventoryConfig(config); err != nil {
 			return fmt.Errorf("failed to create database inventory: %w", err)
 		}
-		dbInventory, exists = s.inventoryManager.GetInventory("database")
-		if !exists {
-			return fmt.Errorf("failed to retrieve database inventory after creation")
-		}
+		// dbInventory, exists = s.inventoryManager.GetInventory("database")
+		// if !exists {
+		// 	return fmt.Errorf("failed to retrieve database inventory after creation")
+		// }
 	}
 
 	// Clear existing hosts from database inventory and re-add them
 	// This ensures we have the latest data
-	dbInventory = inventory.NewInventory(s.logger)
+	dbInventory := inventory.NewInventory(s.logger)
 	dbInventory.SetMetadata(&inventory.Metadata{
 		Name:        "database",
 		Description: "Hosts loaded from database",
@@ -1227,6 +1283,47 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 	return nil
 }
 
+// startDBOperationQueue starts a goroutine that processes database operations sequentially
+func (s *Server) startDBOperationQueue() {
+	s.dbOpWg.Add(1)
+	go func() {
+		defer s.dbOpWg.Done()
+		for op := range s.dbOps {
+			s.logger.Debug("Processing database operation", "operation", op.Name)
+			err := op.Fn()
+			if err != nil {
+				s.logger.Error("Database operation failed", "operation", op.Name, "error", err)
+			}
+			op.Result <- err
+			close(op.Result)
+		}
+	}()
+}
+
+// submitDBOperation submits a database operation to the queue for sequential execution
+func (s *Server) submitDBOperation(name string, fn func() error) error {
+	op := DBOperation{
+		Name:   name,
+		Fn:     fn,
+		Result: make(chan error, 1),
+	}
+
+	select {
+	case s.dbOps <- op:
+		// Operation submitted successfully
+	case <-time.After(30 * time.Second):
+		return fmt.Errorf("timeout submitting database operation '%s' to queue", name)
+	}
+
+	// Wait for the result
+	select {
+	case err := <-op.Result:
+		return err
+	case <-time.After(60 * time.Second):
+		return fmt.Errorf("timeout waiting for database operation '%s' to complete", name)
+	}
+}
+
 // Stop stops the web server
 func (s *Server) Stop() error {
 	s.logger.Info("Stopping web server")
@@ -1243,6 +1340,14 @@ func (s *Server) Stop() error {
 			s.logger.Error("Error stopping scheduler", "error", err)
 		}
 	}
+
+	// Stop the database operation queue
+	if s.dbOps != nil {
+		s.logger.Info("Stopping database operation queue")
+		close(s.dbOps)
+		s.dbOpWg.Wait()
+	}
+
 	if s.db != nil {
 		if err := s.db.Close(); err != nil {
 			s.logger.Error("Error closing database", "error", err)

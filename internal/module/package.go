@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -60,7 +61,7 @@ func (p *PackageModule) Version() string {
 func (p *PackageModule) Validate(config any) error {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
-		return fmt.Errorf("configuration must be a map")
+		return diagnostic.ModuleValidationError("package", "configuration must be a map")
 	}
 
 	// Check if it's a single package or multiple packages

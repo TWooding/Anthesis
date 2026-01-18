@@ -14,6 +14,7 @@ Welcome to the Anthesis documentation.
 
 - **[Syntax Guide](syntax-guide.md)**: Complete syntax reference with examples (start here!)
 - **[Usage Guide](usage.md)**: Installation, configuration, and CLI commands
+- **[Error Guide](error-guide.md)**: Understanding and resolving errors
 - **[Modules Documentation](modules.md)**: Built-in modules reference
 
 ## Advanced Topics

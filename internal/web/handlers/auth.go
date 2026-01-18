@@ -30,7 +30,7 @@ func (h *AuthHandlers) LoginPage(c *gin.Context) {
 	errorMsg := session.Get("error")
 	if errorMsg != nil {
 		session.Delete("error")
-		session.Save()
+		_ = session.Save()
 		c.HTML(http.StatusOK, "login.html", gin.H{"Error": errorMsg})
 	} else {
 		c.HTML(http.StatusOK, "login.html", gin.H{})
@@ -54,7 +54,7 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 			h.logger.Error("Database error during login", "error", err)
 			session.Set("error", "Internal server error")
 		}
-		session.Save()
+		_ = session.Save()
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
@@ -63,14 +63,14 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 	err = bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
 	if err != nil {
 		session.Set("error", "Invalid username or password")
-		session.Save()
+		_ = session.Save()
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
 
 	session.Set("user", username)
 	session.Set("role", role)
-	session.Save()
+	_ = session.Save()
 
 	h.logger.Info("User logged in", "username", username)
 	c.Redirect(http.StatusFound, "/")
@@ -84,6 +84,6 @@ func (h *AuthHandlers) Logout(c *gin.Context) {
 		h.logger.Info("User logged out", "username", user.(string))
 	}
 	session.Clear()
-	session.Save()
+	_ = session.Save()
 	c.Redirect(http.StatusFound, "/login")
 }

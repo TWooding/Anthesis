@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
@@ -99,12 +100,12 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 	registry := module.NewRegistry()
 
 	// Register Modules with composite manager
-	registry.Register("debug", &module.DebugModule{})
-	registry.Register("file", module.NewFileModule(compositeManager, logger))
-	registry.Register("package", module.NewPackageModule(compositeManager, logger))
-	registry.Register("service", module.NewServiceModule(compositeManager, logger))
-	registry.Register("shell", module.NewShellModule(compositeManager, logger))
-	registry.Register("user", module.NewUserModule(compositeManager, logger))
+	_ = registry.Register("debug", &module.DebugModule{})
+	_ = registry.Register("file", module.NewFileModule(compositeManager, logger))
+	_ = registry.Register("package", module.NewPackageModule(compositeManager, logger))
+	_ = registry.Register("service", module.NewServiceModule(compositeManager, logger))
+	_ = registry.Register("shell", module.NewShellModule(compositeManager, logger))
+	_ = registry.Register("user", module.NewUserModule(compositeManager, logger))
 
 	exec := &Executor{
 		logger:              logger,
@@ -148,8 +149,13 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	for _, moduleConfig := range pb.Steps {
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
-			e.logger.Error("Module not found", "module", moduleConfig.Module, "error", err)
-			return nil, fmt.Errorf("%w: %s", ErrModuleNotFound, moduleConfig.Module)
+			stepName := moduleConfig.Name
+			if stepName == "" {
+				stepName = moduleConfig.Module
+			}
+			diag := diagnostic.ModuleNotFoundError(moduleConfig.Module, stepName, e.registry.List())
+			e.logger.ErrorDiagnostic(diag)
+			return nil, diag
 		}
 
 		// Calculate plan for each host
@@ -204,8 +210,13 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	// Resolve targets from the playbook
 	hosts, err := e.targetResolver.Resolve(pb)
 	if err != nil {
+		// If it's already a diagnostic, use it directly
+		if diag, ok := err.(*diagnostic.Diagnostic); ok {
+			e.logger.ErrorDiagnostic(diag)
+			return result, err
+		}
 		e.logger.Error("Failed to resolve targets", "playbook", pb.Metadata.Name, "error", err)
-		return result, fmt.Errorf("%w: %v", ErrNoTargets, err)
+		return result, err
 	}
 
 	// Collect system facts for all hosts
@@ -271,7 +282,6 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			facts = basicFacts
 		} else {
 			facts, err = e.factsCollector.CollectFacts(ctx, host, conn)
-			conn.Close()
 			if err != nil {
 				e.logger.Warn("Failed to collect facts", "host", host.ID, "error", err)
 				facts = basicFacts
@@ -281,7 +291,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 		// Convert facts struct to map for variable substitution
 		factsMap := make(map[string]interface{})
 		factsJSON, _ := json.Marshal(facts)
-		json.Unmarshal(factsJSON, &factsMap)
+		_ = json.Unmarshal(factsJSON, &factsMap)
 
 		// Register facts as variables
 		factsVarName := fmt.Sprintf("host_%s_facts", host.ID)
@@ -358,8 +368,9 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		result.Results = append(result.Results, moduleResult)
 
 		if !moduleResult.Success {
-			e.logger.Error("Module execution failed", "module", step.Module, "error", moduleResult.Error)
-			return fmt.Errorf("%w: %s - %v", ErrExecutionFailed, step.Module, moduleResult.Error)
+			diag := diagnostic.ExecutionFailedError(step.Module, "multiple hosts", moduleResult.Error)
+			e.logger.ErrorDiagnostic(diag)
+			return diag
 		}
 
 		// Register result if specified
@@ -382,11 +393,16 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 
 	mod, err := e.registry.Get(moduleConfig.Module)
 	if err != nil {
-		e.logger.Error("Module not found", "error", err)
+		stepName := moduleConfig.Name
+		if stepName == "" {
+			stepName = moduleConfig.Module
+		}
+		diag := diagnostic.ModuleNotFoundError(moduleConfig.Module, stepName, e.registry.List())
+		e.logger.ErrorDiagnostic(diag)
 		return ModuleResult{
 			ModuleName: moduleConfig.Module,
 			Success:    false,
-			Error:      fmt.Errorf("%w: %s", ErrModuleNotFound, moduleConfig.Module),
+			Error:      diag,
 			Duration:   time.Since(startTime),
 		}
 	}
@@ -406,11 +422,21 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 
 	// Validate module configuration
 	if err := mod.Validate(substitutedConfig); err != nil {
+		// If it's already a diagnostic, use it
+		if diag, ok := err.(*diagnostic.Diagnostic); ok {
+			e.logger.ErrorDiagnostic(diag)
+			return ModuleResult{
+				ModuleName: moduleConfig.Module,
+				Success:    false,
+				Error:      diag,
+				Duration:   time.Since(startTime),
+			}
+		}
 		e.logger.Error("Configuration validation failed", "error", err)
 		return ModuleResult{
 			ModuleName: moduleConfig.Module,
 			Success:    false,
-			Error:      fmt.Errorf("%w: %v", ErrValidationFailed, err),
+			Error:      err,
 			Duration:   time.Since(startTime),
 		}
 	}

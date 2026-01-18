@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -37,8 +38,9 @@ func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 	// Parse condition: var.field operator value
 	parts := strings.Fields(condition)
 	if len(parts) < 3 {
-		return false, fmt.Errorf("%w: expected 'var.field operator value', got '%s'",
-			ErrInvalidCondition, condition)
+		return false, diagnostic.NewError(diagnostic.ErrCodeConditionInvalid,
+			fmt.Sprintf("invalid condition format: %s", condition)).
+			WithHelp("Conditions should be in the format: 'variable.field operator value'\nExample: 'result.changed == true'")
 	}
 
 	varField := parts[0]
@@ -49,8 +51,9 @@ func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 	// Parse var.field
 	fieldParts := strings.Split(varField, ".")
 	if len(fieldParts) != 2 {
-		return false, fmt.Errorf("%w: invalid variable reference '%s'",
-			ErrInvalidCondition, varField)
+		return false, diagnostic.NewError(diagnostic.ErrCodeConditionInvalid,
+			fmt.Sprintf("invalid variable reference: %s", varField)).
+			WithHelp("Variable references should be in the format: 'variable.field'\nExample: 'facts.os' or 'result.changed'")
 	}
 
 	actualValue, err := ce.getVariableField(fieldParts[0], fieldParts[1])
@@ -65,7 +68,7 @@ func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 func (ce *ConditionEvaluator) getVariableField(varName, field string) (string, error) {
 	varData, exists := ce.variables[varName]
 	if !exists {
-		return "", fmt.Errorf("%w: %s", ErrVariableNotFound, varName)
+		return "", diagnostic.VariableNotFoundError(varName, "condition evaluation")
 	}
 
 	details, ok := varData.(map[string]interface{})

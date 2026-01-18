@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -59,29 +60,30 @@ func (f *FileModule) Version() string {
 func (f *FileModule) Validate(config any) error {
 	cfg, ok := config.(map[string]interface{})
 	if !ok {
-		return fmt.Errorf("configuration must be a map")
+		return diagnostic.ModuleValidationError("file", "configuration must be a map")
 	}
 
 	path, ok := cfg["path"].(string)
 	if !ok || path == "" {
-		return fmt.Errorf("path is required")
+		return diagnostic.ModuleMissingFieldError("file", "path", "file operation")
 	}
 
 	state, ok := cfg["state"].(string)
 	if !ok {
-		return fmt.Errorf("state is required")
+		return diagnostic.ModuleMissingFieldError("file", "state", "file operation")
 	}
 
 	validStates := []string{"present", "absent", "directory", "file"}
 	if !slices.Contains(validStates, state) {
-		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
+		return diagnostic.ModuleInvalidStateError("file", state, validStates)
 	}
 
 	// Validate mode if provided
 	if mode, exists := cfg["mode"]; exists {
 		if modeStr, ok := mode.(string); ok {
 			if _, err := strconv.ParseUint(modeStr, 8, 32); err != nil {
-				return fmt.Errorf("invalid mode format: %s", modeStr)
+				return diagnostic.ModuleValidationError("file",
+					fmt.Sprintf("invalid mode format '%s': must be an octal number (e.g., '0644', '0755')", modeStr))
 			}
 		}
 	}

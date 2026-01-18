@@ -1,0 +1,16 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: invalid-state-example
+  version: "1.0.0"
+  description: This playbook uses an invalid state value to demonstrate error E103
+
+targets:
+  - local
+
+steps:
+  - name: create-file
+    module: file
+    config:
+      path: /tmp/test.txt
+      state: installed  # Invalid: should be 'present', 'absent', 'directory', or 'file'

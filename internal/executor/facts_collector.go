@@ -25,28 +25,28 @@ func NewFactsCollector(logger logger.Logger) *FactsCollector {
 // SystemFacts represents collected system information
 type SystemFacts struct {
 	// Basic system information
-	Hostname             string `json:"hostname"`
-	OS                   string `json:"os"`
-	OSFamily             string `json:"os_family"`
-	OSVersion            string `json:"os_version"`
-	Architecture         string `json:"architecture"`
-	Kernel               string `json:"kernel"`
-	Distribution         string `json:"distribution"`
-	DistributionVersion  string `json:"distribution_version"`
+	Hostname            string `json:"hostname"`
+	OS                  string `json:"os"`
+	OSFamily            string `json:"os_family"`
+	OSVersion           string `json:"os_version"`
+	Architecture        string `json:"architecture"`
+	Kernel              string `json:"kernel"`
+	Distribution        string `json:"distribution"`
+	DistributionVersion string `json:"distribution_version"`
 
 	// Network information
-	IPAddress            string `json:"ip_address"`
-	MACAddress           string `json:"mac_address"`
+	IPAddress  string `json:"ip_address"`
+	MACAddress string `json:"mac_address"`
 
 	// Hardware information
-	CPUCount             int    `json:"cpu_count"`
-	MemoryTotal          string `json:"memory_total"`
-	DiskTotal            string `json:"disk_total"`
+	CPUCount    int    `json:"cpu_count"`
+	MemoryTotal string `json:"memory_total"`
+	DiskTotal   string `json:"disk_total"`
 
 	// Anthesis-specific information
-	InventoryHostname    string `json:"inventory_hostname"`
-	ConnectionType       string `json:"connection_type"`
-	User                 string `json:"user"`
+	InventoryHostname string `json:"inventory_hostname"`
+	ConnectionType    string `json:"connection_type"`
+	User              string `json:"user"`
 }
 
 // CollectFacts gathers system facts from the given host
@@ -276,15 +276,16 @@ func (fc *FactsCollector) getOSFamily(goos string) string {
 // parseInt safely parses a string to int
 func (fc *FactsCollector) parseInt(s string) int {
 	// Simple implementation - in real code you'd use strconv.Atoi
-	if s == "1" {
+	switch s {
+	case "1":
 		return 1
-	} else if s == "2" {
+	case "2":
 		return 2
-	} else if s == "4" {
+	case "4":
 		return 4
-	} else if s == "8" {
+	case "8":
 		return 8
-	} else if s == "16" {
+	case "16":
 		return 16
 	}
 	return 0

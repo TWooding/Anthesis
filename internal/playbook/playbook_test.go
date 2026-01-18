@@ -125,7 +125,7 @@ steps:
       message: "test"
 `,
 			wantErr: true,
-			errMsg:  "kind must be 'Playbook'",
+			errMsg:  "invalid kind: InvalidKind",
 		},
 		{
 			name: "missing metadata name",
@@ -142,7 +142,7 @@ steps:
       message: "test"
 `,
 			wantErr: true,
-			errMsg:  "metadata.name is required",
+			errMsg:  "required field 'metadata.name' is missing",
 		},
 		{
 			name: "missing metadata version",
@@ -159,7 +159,7 @@ steps:
       message: "test"
 `,
 			wantErr: true,
-			errMsg:  "metadata.version is required",
+			errMsg:  "required field 'metadata.version' is missing",
 		},
 		{
 			name: "missing targets",
@@ -175,7 +175,7 @@ steps:
       message: "test"
 `,
 			wantErr: true,
-			errMsg:  "at least one target is required",
+			errMsg:  "playbook has no targets defined",
 		},
 		{
 			name: "empty targets",
@@ -192,7 +192,7 @@ steps:
       message: "test"
 `,
 			wantErr: true,
-			errMsg:  "at least one target is required",
+			errMsg:  "playbook has no targets defined",
 		},
 		{
 			name: "missing steps",
@@ -206,7 +206,7 @@ targets:
   - localhost
 `,
 			wantErr: true,
-			errMsg:  "at least one step is required",
+			errMsg:  "playbook has no steps defined",
 		},
 		{
 			name: "empty steps",
@@ -221,7 +221,7 @@ targets:
 steps: []
 `,
 			wantErr: true,
-			errMsg:  "at least one step is required",
+			errMsg:  "playbook has no steps defined",
 		},
 		{
 			name: "invalid YAML",
@@ -240,7 +240,7 @@ steps:
       invalid_yaml: [unclosed bracket
 `,
 			wantErr: true,
-			errMsg:  "failed to parse YAML",
+			errMsg:  "failed to parse playbook YAML",
 		},
 	}
 
@@ -387,7 +387,7 @@ invalid: yaml: content:
 			name:    "invalid YAML",
 			content: invalidYAML,
 			wantErr: true,
-			errMsg:  "failed to parse YAML",
+			errMsg:  "failed to parse playbook YAML",
 		},
 		{
 			name:    "nonexistent file",

@@ -1,9 +1,19 @@
 package logger
 
 import (
+	"fmt"
+	"os"
+
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
+
+// Diagnostic interface for rich error messages
+type Diagnostic interface {
+	Render(useColor bool) string
+	RenderSimple() string
+	Error() string
+}
 
 // Logger interface defines the logging contract
 type Logger interface {
@@ -12,11 +22,15 @@ type Logger interface {
 	Warn(msg string, keysAndValues ...interface{})
 	Error(msg string, keysAndValues ...interface{})
 	Fatal(msg string, keysAndValues ...interface{})
+	Diagnostic(diag Diagnostic)
+	ErrorDiagnostic(diag Diagnostic)
+	PrintDiagnostic(diag Diagnostic)
 }
 
 // zapLogger implements Logger interface using zap
 type zapLogger struct {
-	zap *zap.SugaredLogger
+	zap      *zap.SugaredLogger
+	useColor bool
 }
 
 // New creates a new logger instance
@@ -59,12 +73,17 @@ func NewWithLevel(level string) Logger {
 		panic(err)
 	}
 
+	// Check if we should use colors (typically yes for TTY)
+	useColor := true
+	if os.Getenv("NO_COLOR") != "" {
+		useColor = false
+	}
+
 	return &zapLogger{
-		zap: logger.Sugar(),
+		zap:      logger.Sugar(),
+		useColor: useColor,
 	}
 }
-
-// NewDevelopment creates a development logger with more verbose output
 func NewDevelopment() Logger {
 	config := zap.NewDevelopmentConfig()
 	config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
@@ -82,8 +101,15 @@ func NewDevelopment() Logger {
 		panic(err)
 	}
 
+	// Check if we should use colors (typically yes for TTY)
+	useColor := true
+	if os.Getenv("NO_COLOR") != "" {
+		useColor = false
+	}
+
 	return &zapLogger{
-		zap: logger.Sugar(),
+		zap:      logger.Sugar(),
+		useColor: useColor,
 	}
 }
 
@@ -105,4 +131,22 @@ func (l *zapLogger) Error(msg string, keysAndValues ...interface{}) {
 
 func (l *zapLogger) Fatal(msg string, keysAndValues ...interface{}) {
 	l.zap.Fatalw(msg, keysAndValues...)
+}
+
+// Diagnostic logs a diagnostic message (auto-determines severity)
+func (l *zapLogger) Diagnostic(diag Diagnostic) {
+	fmt.Println(diag.Render(l.useColor))
+}
+
+// ErrorDiagnostic logs a diagnostic as an error and adds to zap logs
+func (l *zapLogger) ErrorDiagnostic(diag Diagnostic) {
+	// Print the formatted diagnostic
+	fmt.Println(diag.Render(l.useColor))
+	// Also log to zap for structured logging
+	l.zap.Errorw("diagnostic error", "code", diag.Error())
+}
+
+// PrintDiagnostic prints a diagnostic without adding to zap logs
+func (l *zapLogger) PrintDiagnostic(diag Diagnostic) {
+	fmt.Println(diag.Render(l.useColor))
 }

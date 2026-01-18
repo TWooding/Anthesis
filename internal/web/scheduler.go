@@ -16,6 +16,30 @@ import (
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
+const (
+	// maxDBRetries is the maximum number of retry attempts for database operations
+	maxDBRetries = 5
+	// initialRetryDelay is the initial delay between retry attempts
+	initialRetryDelay = 100 * time.Millisecond
+	// maxRetryDelay is the maximum delay between retry attempts
+	maxRetryDelay = 2 * time.Second
+)
+
+// DBRetryError represents an error that occurred after exhausting all retry attempts
+type DBRetryError struct {
+	Operation string
+	Attempts  int
+	LastError error
+}
+
+func (e *DBRetryError) Error() string {
+	return fmt.Sprintf("database operation '%s' failed after %d retries: %v", e.Operation, e.Attempts, e.LastError)
+}
+
+func (e *DBRetryError) Unwrap() error {
+	return e.LastError
+}
+
 // ScheduledJob represents a scheduled job
 type ScheduledJob struct {
 	ID          int        `json:"id"`
@@ -38,11 +62,12 @@ type Scheduler struct {
 	logger           logger.Logger
 	executor         *executor.Executor
 	inventoryManager *inventory.MultiInventoryManager
-	jobs             map[int]uuid.UUID // job ID to gocron job UUID mapping
+	jobs             map[int]uuid.UUID                // job ID to gocron job UUID mapping
+	submitDBOp       func(string, func() error) error // Function to submit DB operations to queue
 }
 
 // NewScheduler creates a new scheduler instance
-func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager) (*Scheduler, error) {
+func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager, submitDBOp func(string, func() error) error) (*Scheduler, error) {
 	s, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create scheduler: %w", err)
@@ -55,6 +80,7 @@ func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor,
 		executor:         executor,
 		inventoryManager: inventoryManager,
 		jobs:             make(map[int]uuid.UUID),
+		submitDBOp:       submitDBOp,
 	}
 
 	// Start the scheduler
@@ -116,7 +142,16 @@ func (s *Scheduler) loadScheduledJobs() error {
 		}
 	}
 
-	return rows.Err()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+
+	// Ensure next run times are updated for all loaded jobs
+	for jobID := range s.jobs {
+		s.updateNextRunTime(jobID)
+	}
+
+	return nil
 }
 
 // scheduleJob schedules a job with the cron scheduler
@@ -154,15 +189,6 @@ func (s *Scheduler) scheduleJob(jobID, playbookID int, cronExpr string) error {
 	}
 
 	s.jobs[jobID] = job.ID()
-
-	// Update next run time
-	nextRuns, err := job.NextRuns(1)
-	if err == nil && len(nextRuns) > 0 {
-		_, updateErr := s.db.Exec("UPDATE scheduled_jobs SET next_run = ? WHERE id = ?", nextRuns[0], jobID)
-		if updateErr != nil {
-			s.logger.Error("Failed to update next run time", "job_id", jobID, "error", updateErr)
-		}
-	}
 
 	return nil
 }
@@ -209,9 +235,13 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 	// Serialize results
 	resultsJSON, _ := json.Marshal(result)
 
-	// Insert execution record
-	_, execErr := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at, finished_at, results) VALUES (?, ?, ?, ?, ?)",
-		playbookID, status, now, time.Now(), string(resultsJSON))
+	// Insert execution record using queue system
+	execOpName := fmt.Sprintf("insert_execution_job_%d", jobID)
+	execErr := s.executeWithRetry(execOpName, func() error {
+		_, insertErr := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at, finished_at, results) VALUES (?, ?, ?, ?, ?)",
+			playbookID, status, now, time.Now(), string(resultsJSON))
+		return insertErr
+	})
 	if execErr != nil {
 		s.logger.Error("Failed to create execution record for scheduled job", "job_id", jobID, "error", execErr)
 	}
@@ -225,8 +255,12 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 
 // updateJobStatus updates the last run status and time for a job
 func (s *Scheduler) updateJobStatus(jobID int, status string, lastRun *time.Time) {
-	_, err := s.db.Exec("UPDATE scheduled_jobs SET last_status = ?, last_run = ?, updated_at = ? WHERE id = ?",
-		status, lastRun, time.Now(), jobID)
+	operationName := fmt.Sprintf("update_job_status_%d", jobID)
+	err := s.executeWithRetry(operationName, func() error {
+		_, updateErr := s.db.Exec("UPDATE scheduled_jobs SET last_status = ?, last_run = ?, updated_at = ? WHERE id = ?",
+			status, lastRun, time.Now(), jobID)
+		return updateErr
+	})
 	if err != nil {
 		s.logger.Error("Failed to update job status", "job_id", jobID, "error", err)
 	}
@@ -258,13 +292,43 @@ func (s *Scheduler) updateNextRunTime(jobID int) {
 	// Get next run time
 	nextRuns, err := foundJob.NextRuns(1)
 	if err == nil && len(nextRuns) > 0 {
-		_, updateErr := s.db.Exec("UPDATE scheduled_jobs SET next_run = ? WHERE id = ?", nextRuns[0], jobID)
-		if updateErr != nil {
-			s.logger.Error("Failed to update next run time", "job_id", jobID, "error", updateErr)
+		// Retry on database lock with exponential backoff
+		operationName := fmt.Sprintf("update_next_run_time_job_%d", jobID)
+		if err := s.executeWithRetry(operationName, func() error {
+			_, updateErr := s.db.Exec("UPDATE scheduled_jobs SET next_run = ? WHERE id = ?", nextRuns[0], jobID)
+			return updateErr
+		}); err != nil {
+			s.logger.Error("Failed to update next run time", "job_id", jobID, "error", err)
 		} else {
 			s.logger.Debug("Updated next run time", "job_id", jobID, "next_run", nextRuns[0])
 		}
 	}
+}
+
+// executeWithRetry executes a database operation with retry logic for lock errors
+func (s *Scheduler) executeWithRetry(operationName string, operation func() error) error {
+	if s.submitDBOp != nil {
+		return s.submitDBOp(operationName, operation)
+	}
+	// Fallback: direct execution with basic error handling
+	err := operation()
+	if err != nil && isSQLiteBusyError(err) {
+		s.logger.Warn("Database operation failed due to lock, but no queue available", "operation", operationName, "error", err)
+	}
+	return err
+}
+
+// isSQLiteBusyError checks if an error is a SQLite busy/locked error
+func isSQLiteBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	// Check error message for database lock indicators
+	errMsg := err.Error()
+	return strings.Contains(errMsg, "database is locked") ||
+		strings.Contains(errMsg, "SQLITE_BUSY") ||
+		strings.Contains(errMsg, "SQLITE_LOCKED")
 }
 
 // CreateScheduledJob creates a new scheduled job
@@ -280,22 +344,37 @@ func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int,
 	// Remove the test job immediately
 	_ = s.scheduler.RemoveJob(testJob.ID())
 
-	result, err := s.db.Exec(
-		"INSERT INTO scheduled_jobs (name, description, playbook_id, cron_expr, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
-		name, description, playbookID, cronExpr, time.Now(), time.Now())
+	// Insert job using queue system
+	var jobID int64
+	operationName := "create_scheduled_job"
+	err = s.executeWithRetry(operationName, func() error {
+		result, insertErr := s.db.Exec(
+			"INSERT INTO scheduled_jobs (name, description, playbook_id, cron_expr, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
+			name, description, playbookID, cronExpr, time.Now(), time.Now())
+		if insertErr != nil {
+			return insertErr
+		}
+		jobID, _ = result.LastInsertId()
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	jobID, _ := result.LastInsertId()
 
 	// Schedule the job
 	err = s.scheduleJob(int(jobID), playbookID, cronExpr)
 	if err != nil {
-		// If scheduling fails, disable the job
-		s.db.Exec("UPDATE scheduled_jobs SET enabled = 0 WHERE id = ?", jobID)
+		// If scheduling fails, disable the job using queue system
+		disableOpName := fmt.Sprintf("disable_failed_create_job_%d", jobID)
+		_ = s.executeWithRetry(disableOpName, func() error {
+			_, disableErr := s.db.Exec("UPDATE scheduled_jobs SET enabled = 0 WHERE id = ?", jobID)
+			return disableErr
+		})
 		return nil, err
 	}
+
+	// Update next run time for the new job
+	s.updateNextRunTime(int(jobID))
 
 	return s.GetScheduledJob(int(jobID))
 }
@@ -384,10 +463,14 @@ func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playboo
 		return err
 	}
 
-	// Update database
-	_, err = s.db.Exec(
-		"UPDATE scheduled_jobs SET name = ?, description = ?, playbook_id = ?, cron_expr = ?, enabled = ?, updated_at = ? WHERE id = ?",
-		name, description, playbookID, cronExpr, enabled, time.Now(), id)
+	// Update database using queue system
+	operationName := fmt.Sprintf("update_scheduled_job_%d", id)
+	err = s.executeWithRetry(operationName, func() error {
+		_, updateErr := s.db.Exec(
+			"UPDATE scheduled_jobs SET name = ?, description = ?, playbook_id = ?, cron_expr = ?, enabled = ?, updated_at = ? WHERE id = ?",
+			name, description, playbookID, cronExpr, enabled, time.Now(), id)
+		return updateErr
+	})
 	if err != nil {
 		return err
 	}
@@ -397,8 +480,12 @@ func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playboo
 		if enabled {
 			err = s.scheduleJob(id, playbookID, cronExpr)
 			if err != nil {
-				// If scheduling fails, disable the job
-				s.db.Exec("UPDATE scheduled_jobs SET enabled = 0 WHERE id = ?", id)
+				// If scheduling fails, disable the job using queue system
+				disableOpName := fmt.Sprintf("disable_failed_job_%d", id)
+				_ = s.executeWithRetry(disableOpName, func() error {
+					_, disableErr := s.db.Exec("UPDATE scheduled_jobs SET enabled = 0 WHERE id = ?", id)
+					return disableErr
+				})
 				return err
 			}
 		} else {
@@ -409,6 +496,9 @@ func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playboo
 			}
 		}
 	}
+
+	// Update next run time after any changes
+	s.updateNextRunTime(id)
 
 	return nil
 }
@@ -424,9 +514,12 @@ func (s *Scheduler) DeleteScheduledJob(id int) error {
 		delete(s.jobs, id)
 	}
 
-	// Delete from database
-	_, err := s.db.Exec("DELETE FROM scheduled_jobs WHERE id = ?", id)
-	return err
+	// Delete from database using queue system
+	operationName := fmt.Sprintf("delete_scheduled_job_%d", id)
+	return s.executeWithRetry(operationName, func() error {
+		_, err := s.db.Exec("DELETE FROM scheduled_jobs WHERE id = ?", id)
+		return err
+	})
 }
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager

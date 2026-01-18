@@ -31,7 +31,7 @@ with better performance, developer experience, and cloud-native architecture.`,
 			fmt.Println("Anthesis v1.0.0 -- next-generation infrastructure automation")
 			return
 		}
-		cmd.Usage()
+		_ = cmd.Usage()
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// Initialize the container with configuration

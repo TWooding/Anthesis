@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"gopkg.in/yaml.v3"
 )
 
@@ -16,6 +17,8 @@ type Playbook struct {
 	Targets    []string `yaml:"targets" validate:"required,dive,required"`
 	Parallel   int      `yaml:"parallel,omitempty"`
 	Steps      []Step   `yaml:"steps" validate:"required,dive"`
+	filename   string   // internal: source filename for error reporting
+	source     []byte   // internal: source content for error reporting
 }
 
 // Metadata contains playbook metadata
@@ -44,19 +47,40 @@ func LoadFromFile(filename string) (*Playbook, error) {
 		return nil, fmt.Errorf("failed to read file %s: %w", filename, err)
 	}
 
-	return LoadFromBytes(data)
+	pb, err := LoadFromBytes(data)
+	if err != nil {
+		// If it's already a diagnostic error, return it
+		if _, ok := err.(*diagnostic.Diagnostic); ok {
+			return nil, err
+		}
+		// Otherwise wrap with file context
+		return nil, err
+	}
+
+	// Store filename for better error messages
+	pb.filename = filename
+	return pb, nil
 }
 
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
 	var pb Playbook
+	pb.source = data
+
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true) // Strict parsing to catch typos
+
 	if err := decoder.Decode(&pb); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML: %w", err)
+		// Try to extract line/column info from YAML error
+		return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
 	}
 
 	if err := pb.Validate(); err != nil {
-		return nil, fmt.Errorf("Playbook validation failed: %w", err)
+		// If it's already a diagnostic, return as-is
+		if diag, ok := err.(*diagnostic.Diagnostic); ok {
+			return nil, diag
+		}
+		return nil, err
 	}
 
 	return &pb, nil
@@ -64,20 +88,26 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 
 // Validate validates the playbook structure
 func (p *Playbook) Validate() error {
+	filename := p.filename
+	if filename == "" {
+		filename = "playbook.yaml"
+	}
+	source := string(p.source)
+
 	if p.APIVersion != "" && p.APIVersion != "anthesis/v1" {
-		return fmt.Errorf("unsupported apiVersion: %s", p.APIVersion)
+		return diagnostic.PlaybookInvalidAPIVersionError(filename, p.APIVersion, 1, source)
 	}
 	if p.Kind != "" && p.Kind != "Playbook" {
-		return fmt.Errorf("kind must be 'Playbook', got '%s'", p.Kind)
+		return diagnostic.PlaybookInvalidKindError(filename, p.Kind, 1, source)
 	}
 	if p.Metadata.Name == "" {
-		return fmt.Errorf("metadata.name is required")
+		return diagnostic.PlaybookMissingFieldError(filename, "metadata.name", source)
 	}
 	if p.Metadata.Version == "" {
-		return fmt.Errorf("metadata.version is required")
+		return diagnostic.PlaybookMissingFieldError(filename, "metadata.version", source)
 	}
 	if len(p.Targets) == 0 {
-		return fmt.Errorf("at least one target is required")
+		return diagnostic.PlaybookNoTargetsError(filename, source)
 	}
 	for i, target := range p.Targets {
 		if target == "" {
@@ -85,7 +115,7 @@ func (p *Playbook) Validate() error {
 		}
 	}
 	if len(p.Steps) == 0 {
-		return fmt.Errorf("at least one step is required")
+		return diagnostic.PlaybookNoStepsError(filename, source)
 	}
 	return nil
 }

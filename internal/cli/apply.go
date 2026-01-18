@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
@@ -35,6 +36,11 @@ func runApply(ctx context.Context, playbookPath string) error {
 	// Load playbook
 	pb, err := playbook.LoadFromFile(playbookPath)
 	if err != nil {
+		// Check if it's a diagnostic error
+		if diag, ok := err.(*diagnostic.Diagnostic); ok {
+			log.ErrorDiagnostic(diag)
+			return err
+		}
 		log.Error("Failed to load playbook", "error", err)
 		return err
 	}

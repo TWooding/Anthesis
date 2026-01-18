@@ -149,7 +149,10 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 			if err != nil {
 				// Fallback to regular input if terminal control fails
 				var simplePassword string
-				fmt.Scanln(&simplePassword)
+				_, err := fmt.Scanln(&simplePassword)
+				if err != nil {
+					return "", fmt.Errorf("failed to read password: %w", err)
+				}
 				return simplePassword, nil
 			}
 
@@ -171,14 +174,20 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 					password, err := readPasswordFromTerminal()
 					if err != nil {
 						var answer string
-						fmt.Scanln(&answer)
+						_, err := fmt.Scanln(&answer)
+						if err != nil {
+							return nil, fmt.Errorf("failed to read input: %w", err)
+						}
 						answers = append(answers, answer)
 					} else {
 						answers = append(answers, password)
 					}
 				} else {
 					var answer string
-					fmt.Scanln(&answer)
+					_, err := fmt.Scanln(&answer)
+					if err != nil {
+						return nil, fmt.Errorf("failed to read input: %w", err)
+					}
 					answers = append(answers, answer)
 				}
 			}
@@ -319,7 +328,7 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 
 	case <-ctx.Done():
 		// Force session to close on timeout/cancellation
-		session.Signal(ssh.SIGINT)
+		_ = session.Signal(ssh.SIGINT)
 		time.Sleep(100 * time.Millisecond)
 		session.Close()
 

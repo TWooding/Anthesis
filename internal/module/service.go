@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
+	_ "github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 

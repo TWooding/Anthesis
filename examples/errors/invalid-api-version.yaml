@@ -1,0 +1,15 @@
+apiVersion: anthesis/v2
+kind: Playbook
+metadata:
+  name: invalid-version-example
+  version: "1.0.0"
+  description: This playbook has an invalid API version to demonstrate error E004
+
+targets:
+  - local
+
+steps:
+  - name: test-step
+    module: debug
+    config:
+      message: "This won't execute due to invalid API version"

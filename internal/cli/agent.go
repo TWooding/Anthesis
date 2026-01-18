@@ -27,7 +27,7 @@ func init() {
 	rootCmd.AddCommand(agentCmd)
 	agentCmd.Flags().StringVar(&agentSource, "source", "", "Source URL or file path for the playbook (required)")
 	agentCmd.Flags().DurationVar(&agentInterval, "interval", 5*time.Minute, "Polling interval")
-	agentCmd.MarkFlagRequired("source")
+	_ = agentCmd.MarkFlagRequired("source")
 }
 
 func runAgent(ctx context.Context) error {

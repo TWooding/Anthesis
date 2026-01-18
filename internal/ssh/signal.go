@@ -81,7 +81,9 @@ func (sh *SignalHandler) handleSignals() {
 
 			// Clean up all SSH connections without waiting
 			sh.connManager.logger.Info("Forcefully closing all SSH connections")
-			sh.connManager.CloseAll()
+			if err := sh.connManager.CloseAll(); err != nil {
+				sh.connManager.logger.Error("Error closing connections", "error", err)
+			}
 
 			// Re-raise the signal for the default Go signal handler
 			sh.connManager.logger.Info("Connections closed, exiting")

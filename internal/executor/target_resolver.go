@@ -3,6 +3,7 @@ package executor
 import (
 	"fmt"
 
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
@@ -37,7 +38,8 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 	}
 
 	if len(allHosts) == 0 {
-		return nil, ErrNoTargets
+		return nil, diagnostic.NewError(diagnostic.ErrCodePlaybookNoTargets, "no valid targets found").
+			WithHelp("Check that your inventory contains hosts matching the target groups.\nVerify inventory files are loaded correctly.")
 	}
 
 	// Remove duplicates

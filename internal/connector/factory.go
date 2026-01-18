@@ -162,7 +162,6 @@ func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*
 			exitCode = exitErr.ExitCode()
 			// Don't return error here if it's just a non-zero exit code,
 			// let the caller handle it via ExitCode field
-			err = nil
 		} else {
 			return nil, fmt.Errorf("failed to execute local command: %w", err)
 		}
