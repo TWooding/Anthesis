@@ -305,6 +305,47 @@ steps:
 
 Variables can be defined in inventory files or passed via command line.
 
+#### System Facts
+
+Anthesis automatically collects system information (facts) from each host during playbook execution. These facts are available as variables:
+
+```yaml
+steps:
+  - name: show-system-info
+    module: debug
+    config:
+      message: "Host {{ facts.hostname }} runs {{ facts.os }} {{ facts.os_family }}"
+  
+  - name: conditional-task
+    module: shell
+    config:
+      command: "apt update"
+    when: "facts.os_family == 'Linux'"
+```
+
+**Available System Facts:**
+- `hostname`: The system's hostname
+- `os`: Operating system name (Linux, Windows, Darwin)
+- `os_family`: OS family (Linux, Windows, Darwin, Unix)
+- `os_version`: OS version string
+- `architecture`: System architecture (x86_64, arm64, etc.)
+- `kernel`: Kernel version
+- `distribution`: Linux distribution name (Ubuntu, CentOS, etc.)
+- `distribution_version`: Distribution version
+- `cpu_count`: Number of CPU cores
+- `memory_total`: Total system memory
+- `disk_total`: Total disk space on root filesystem
+- `ip_address`: Primary IP address
+- `inventory_hostname`: Host ID from inventory
+- `connection_type`: Connection protocol used (ssh, winrm, local)
+- `user`: Username used for connection
+
+Facts are available under two variable names:
+- `facts`: Standard Anthesis variable name
+- `host_{hostname}_facts`: Host-specific variable name
+
+Facts collection happens automatically during playbook execution and requires no special configuration.
+
 ## Inventory Management
 
 ### Static Inventory
@@ -552,5 +593,4 @@ Check the logs for detailed error information and execution flow.
 
 ---
 
-For more advanced usage and module documentation, see the [Modules Guide](modules.md) and [API Documentation](api.md).</content>
-<parameter name="filePath">USAGE.md
+For more advanced usage and module documentation, see the [Modules Guide](modules.md) and [API Documentation](api.md).

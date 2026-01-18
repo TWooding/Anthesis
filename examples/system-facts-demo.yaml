@@ -1,0 +1,51 @@
+metadata:
+  name: system-facts-demo
+  version: "1.0.0"
+  description: Demonstrate system facts collection and usage
+
+targets:
+  - test
+
+steps:
+  - name: display-basic-info
+    module: debug
+    config:
+      message: "Host: {{ facts.hostname }}, OS: {{ facts.os }} {{ facts.os_family }}"
+
+  - name: show-system-details
+    module: debug
+    config:
+      message: |
+        System Information:
+        - Hostname: {{ facts.hostname }}
+        - OS: {{ facts.os }} {{ facts.os_version }}
+        - Architecture: {{ facts.architecture }}
+        - CPU Cores: {{ facts.cpu_count }}
+        - Memory: {{ facts.memory_total }}
+        - Kernel: {{ facts.kernel }}
+        - Distribution: {{ facts.distribution }} {{ facts.distribution_version }}
+        - IP Address: {{ facts.ip_address }}
+        - Connection: {{ facts.connection_type }} as {{ facts.user }}
+
+  - name: conditional-linux-task
+    module: debug
+    config:
+      message: "This is a Linux system!"
+    when: "facts.os_family == 'Linux'"
+
+  - name: conditional-windows-task
+    module: debug
+    config:
+      message: "This is a Windows system!"
+    when: "facts.os_family == 'Windows'"
+
+  - name: register-facts
+    module: debug
+    config:
+      message: "Storing facts for later use"
+    register: system_info
+
+  - name: use-registered-facts
+    module: debug
+    config:
+      message: "Previously collected hostname: {{ facts.hostname }}"

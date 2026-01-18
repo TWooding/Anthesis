@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ type Executor struct {
 	targetResolver      *TargetResolver
 	conditionEvaluator  *ConditionEvaluator
 	variableSubstitutor *VariableSubstitutor
+	factsCollector      *FactsCollector
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -113,6 +115,7 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 		targetResolver:      NewTargetResolver(invMgr, logger),
 		conditionEvaluator:  NewConditionEvaluator(logger),
 		variableSubstitutor: NewVariableSubstitutor(logger),
+		factsCollector:      NewFactsCollector(logger),
 	}
 
 	logger.Debug("Created executor", "maxParallel", maxParallel, "sshTimeout", sshTimeout, "sshKeepAlive", sshKeepAlive)
@@ -198,8 +201,22 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 		Results: make([]ModuleResult, 0, len(pb.Steps)),
 	}
 
+	// Resolve targets from the playbook
+	hosts, err := e.targetResolver.Resolve(pb)
+	if err != nil {
+		e.logger.Error("Failed to resolve targets", "playbook", pb.Metadata.Name, "error", err)
+		return result, fmt.Errorf("%w: %v", ErrNoTargets, err)
+	}
+
+	// Collect system facts for all hosts
+	err = e.collectFactsForHosts(ctx, hosts)
+	if err != nil {
+		e.logger.Warn("Failed to collect facts for some hosts", "error", err)
+		// Continue execution even if facts collection fails
+	}
+
 	// Execute modules
-	err := e.executeModules(ctx, pb, result)
+	err = e.executeModules(ctx, pb, result, hosts)
 
 	// Calculate totals
 	for _, moduleResult := range result.Results {
@@ -226,15 +243,101 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	return result, nil
 }
 
-// executeModules executes modules respecting dependencies
-func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult) error {
-	// Resolve targets from the playbook
-	hosts, err := e.targetResolver.Resolve(pb)
-	if err != nil {
-		e.logger.Error("Failed to resolve targets", "playbook", pb.Metadata.Name, "error", err)
-		return fmt.Errorf("%w: %v", ErrNoTargets, err)
+// collectFactsForHosts collects system facts for all specified hosts
+func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.Host) error {
+	e.logger.Info("Collecting system facts for hosts", "count", len(hosts))
+
+	for _, host := range hosts {
+		// Get connection manager and config
+		connManager, config, err := e.getConnectionManagerAndConfig(host)
+		if err != nil {
+			e.logger.Warn("Failed to get connection manager for facts collection", "host", host.ID, "error", err)
+			continue
+		}
+
+		// Create basic facts
+		basicFacts := &SystemFacts{
+			InventoryHostname: host.ID,
+			ConnectionType:    string(config.ConnectorType),
+			User:              host.User,
+		}
+
+		var facts *SystemFacts
+
+		// Connect and collect facts
+		conn, err := connManager.Connect(ctx, config)
+		if err != nil {
+			e.logger.Warn("Failed to connect for facts collection", "host", host.ID, "error", err)
+			facts = basicFacts
+		} else {
+			facts, err = e.factsCollector.CollectFacts(ctx, host, conn)
+			conn.Close()
+			if err != nil {
+				e.logger.Warn("Failed to collect facts", "host", host.ID, "error", err)
+				facts = basicFacts
+			}
+		}
+
+		// Convert facts struct to map for variable substitution
+		factsMap := make(map[string]interface{})
+		factsJSON, _ := json.Marshal(facts)
+		json.Unmarshal(factsJSON, &factsMap)
+
+		// Register facts as variables
+		factsVarName := fmt.Sprintf("host_%s_facts", host.ID)
+		e.variableSubstitutor.RegisterVariable(factsVarName, factsMap)
+		e.conditionEvaluator.RegisterVariable(factsVarName, factsMap)
+
+		// Also register under standard names
+		e.variableSubstitutor.RegisterVariable("facts", factsMap)
+		e.conditionEvaluator.RegisterVariable("facts", factsMap)
+
+		e.logger.Debug("Registered system facts", "host", host.ID, "var", factsVarName)
 	}
 
+	e.logger.Info("Facts collection completed")
+	return nil
+}
+
+// getConnectionManagerAndConfig returns the appropriate connection manager and config for a host
+func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connector.Manager, connector.ConnectionConfig, error) {
+	// Determine connector type
+	connType := connector.ConnectionTypeSSH
+	if host.ConnectorType != "" {
+		connType = connector.ConnectionType(host.ConnectorType)
+	}
+
+	connManager, exists := e.connManagers[connType]
+	if !exists {
+		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
+	}
+
+	// Create connection config
+	config := connector.ConnectionConfig{
+		Host:          host.Address,
+		Port:          host.Port,
+		User:          host.User,
+		Timeout:       30 * time.Second,
+		ConnectorType: connType,
+	}
+
+	if host.Password != "" {
+		config.Password = host.Password
+	}
+
+	if connType == connector.ConnectionTypeSSH {
+		if host.KeyFile != "" {
+			config.PrivateKeyPath = host.KeyFile
+		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+			config.PrivateKeyPath = defaultKey
+		}
+	}
+
+	return connManager, config, nil
+}
+
+// executeModules executes modules respecting dependencies
+func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult, hosts []*inventory.Host) error {
 	// Execute each step using the resolved targets
 	for _, step := range pb.Steps {
 		// Check condition
@@ -289,7 +392,17 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	}
 
 	// Substitute variables in config
-	substitutedConfig := e.variableSubstitutor.Substitute(moduleConfig.Config)
+	substitutedConfig, err := e.variableSubstitutor.Substitute(moduleConfig.Config)
+	if err != nil {
+		e.logger.Error("Variable substitution failed", "error", err)
+		return ModuleResult{
+			ModuleName: moduleConfig.Module,
+			Success:    false,
+			Message:    fmt.Sprintf("Variable substitution failed: %v", err),
+			Error:      err,
+			Duration:   time.Since(startTime),
+		}
+	}
 
 	// Validate module configuration
 	if err := mod.Validate(substitutedConfig); err != nil {
@@ -338,103 +451,6 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	var lastErr error
 	var execResult *module.ApplyResult
 	for _, host := range hosts {
-		// Determine connector type from host configuration
-		connType := connector.ConnectionTypeSSH // Default to SSH
-		if host.ConnectorType != "" {
-			connType = connector.ConnectionType(host.ConnectorType)
-		}
-
-		// Get the appropriate connector manager
-		connManager, exists := e.connManagers[connType]
-		if !exists {
-			e.logger.Error("Unsupported connector type", "type", connType, "host", host.ID)
-			return ModuleResult{
-				ModuleName: moduleConfig.Module,
-				Success:    false,
-				Error:      fmt.Errorf("unsupported connector type: %s for host %s", connType, host.ID),
-				Duration:   time.Since(startTime),
-			}
-		}
-
-		// Connect to host
-		config := connector.ConnectionConfig{
-			Host:          host.Address,
-			Port:          host.Port,
-			User:          host.User,
-			Timeout:       30 * time.Second,
-			ConnectorType: connType,
-		}
-
-		// Set password if provided (though this is not recommended for security)
-		if host.Password != "" {
-			config.Password = host.Password
-		}
-
-		// Set auth method based on host configuration and connector type
-		if connType == connector.ConnectionTypeSSH {
-			switch host.AuthMethod {
-			case "ssh_key", "key":
-				// Use SSH key authentication
-				config.UseAgent = true
-
-				// If a specific key file is provided, use it
-				if host.KeyFile != "" {
-					config.PrivateKeyPath = host.KeyFile
-					e.logger.Debug("Using SSH key", "keyFile", host.KeyFile)
-				} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-					config.PrivateKeyPath = defaultKey
-					e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
-				}
-			case "password":
-				// Password will be prompted at runtime if not provided
-				e.logger.Debug("Using password authentication")
-			case "agent":
-				// Use SSH agent only
-				config.UseAgent = true
-				e.logger.Debug("Using SSH agent")
-			default:
-				// Default to SSH key authentication with agent
-				config.UseAgent = true
-				if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-					config.PrivateKeyPath = defaultKey
-					e.logger.Debug("Using default SSH key", "keyFile", defaultKey)
-				}
-			}
-		} else if connType == connector.ConnectionTypeWinRM {
-			// WinRM configuration
-			config.UseHTTPS = true // Default to HTTPS for WinRM
-			config.Insecure = true // TODO: Make this configurable
-
-			// Check for specific WinRM settings from host metadata
-			if host.Metadata != nil {
-				if useHTTPS, ok := host.Metadata["winrm_use_https"]; ok && useHTTPS == "true" {
-					config.UseHTTPS = true
-				} else if useHTTPS == "false" {
-					config.UseHTTPS = false
-				}
-
-				if insecure, ok := host.Metadata["winrm_insecure"]; ok && insecure == "true" {
-					config.Insecure = true
-				} else if insecure == "false" {
-					config.Insecure = false
-				}
-			}
-
-			e.logger.Debug("Using WinRM", "useHTTPS", config.UseHTTPS, "insecure", config.Insecure)
-		}
-
-		// Connect to the host
-		_, err := connManager.Connect(ctx, config)
-		if err != nil {
-			e.logger.Error("Failed to connect to host", "host", host.ID, "connector", connType, "error", err)
-			return ModuleResult{
-				ModuleName: moduleConfig.Module,
-				Success:    false,
-				Error:      fmt.Errorf("failed to connect to host %s using %s: %w", host.ID, connType, err),
-				Duration:   time.Since(startTime),
-			}
-		}
-
 		// Create a copy of the substituted config map with host information
 		configMapCopy := make(map[string]interface{})
 		// Copy the substituted config
