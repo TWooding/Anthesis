@@ -55,10 +55,12 @@ type Server struct {
 	runningMutex      sync.Mutex
 	dbOps             chan DBOperation // Database operation queue
 	dbOpWg            sync.WaitGroup   // Wait group for database operations
+	hostStatuses      map[string]string
+	hostStatMu        sync.RWMutex
 }
 
 // NewServer creates a new web server instance
-func NewServer(logger logger.Logger, port string, inventoryManager *inventory.MultiInventoryManager) *Server {
+func NewServer(logger logger.Logger, port string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor) *Server {
 	// Set Gin to release mode for security
 	gin.SetMode(gin.ReleaseMode)
 
@@ -73,22 +75,6 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 
 	// Set trusted proxies for security
 	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"}) // Only trust localhost
-
-	// Create executor
-	maxParallel := viper.GetInt("max_parallel")
-	if maxParallel <= 0 {
-		maxParallel = 10
-	}
-	sshTimeout := viper.GetDuration("connection.ssh.timeout") * time.Second
-	if sshTimeout <= 0 {
-		sshTimeout = 30 * time.Second
-	}
-	sshKeepAlive := viper.GetBool("connection.ssh.keep_alive")
-	keepAliveDuration := 300 * time.Second
-	if !sshKeepAlive {
-		keepAliveDuration = 0
-	}
-	exec := executor.NewWithConfig(logger, inventoryManager, maxParallel, sshTimeout, keepAliveDuration, false) // Webserver mode: non-interactive
 
 	// Initialize database
 	db, err := sql.Open("sqlite", "./anthesis.db")
@@ -106,6 +92,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 		inventoryManager:  inventoryManager,
 		runningExecutions: make(map[int64]context.CancelFunc),
 		dbOps:             make(chan DBOperation, 100), // Buffer for 100 operations
+		hostStatuses:      make(map[string]string),
 	}
 
 	// Start the database operation queue processor
@@ -399,6 +386,16 @@ func (s *Server) GetInventory(c *gin.Context) {
 				source = "db"
 			}
 
+			// Get status from in-memory cache
+			s.hostStatMu.RLock()
+			status := s.hostStatuses[host.ID]
+			s.hostStatMu.RUnlock()
+			if status == "" {
+				status = "unknown"
+				// Try to get from database if we have it there?
+				// For now, unknown is fine until health check runs
+			}
+
 			hosts = append(hosts, gin.H{
 				"id":          host.ID,
 				"address":     host.Address,
@@ -408,7 +405,7 @@ func (s *Server) GetInventory(c *gin.Context) {
 				"auth_method": host.AuthMethod,
 				"groups":      strings.Join(host.Groups, ","),
 				"metadata":    metadataStr,
-				"status":      "unknown",
+				"status":      status,
 				"source":      source,
 			})
 		}
@@ -1169,6 +1166,9 @@ func (s *Server) Start() error {
 		Handler: s.router,
 	}
 
+	// Start background health checks
+	go s.startHealthChecks()
+
 	s.logger.Info("Starting web server", "port", s.port)
 	return s.server.ListenAndServe()
 }
@@ -1355,4 +1355,73 @@ func (s *Server) Stop() error {
 		}
 	}
 	return nil
+}
+
+// startHealthChecks starts a periodic background job to check host health
+func (s *Server) startHealthChecks() {
+	// Wait for server to fully start
+	time.Sleep(5 * time.Second)
+
+	ticker := time.NewTicker(2 * time.Minute) // Check every 2 minutes
+	defer ticker.Stop()
+
+	// Run immediately on start
+	s.checkAllHostsHealth()
+
+	for {
+		select {
+		case <-ticker.C:
+			s.checkAllHostsHealth()
+		}
+	}
+}
+
+// checkAllHostsHealth iterates through all hosts and checks their reachability
+func (s *Server) checkAllHostsHealth() {
+	s.logger.Info("Starting periodic host health check")
+
+	// Get all hosts ensuring we have the latest list
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Warn("Failed to refresh database hosts for health check", "error", err)
+	}
+
+	allHosts := s.inventoryManager.GetAllHosts()
+	if len(allHosts) == 0 {
+		return
+	}
+
+	var wg sync.WaitGroup
+	// Limit concurrency to avoid overwhelming the system
+	sem := make(chan struct{}, 10)
+
+	for _, host := range allHosts {
+		wg.Add(1)
+		sem <- struct{}{} // Acquire semaphore
+		go func(h *inventory.Host) {
+			defer wg.Done()
+			defer func() { <-sem }() // Release semaphore
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			// Use our new CheckReachability method on Executor
+			err := s.executor.CheckReachability(ctx, h)
+
+			status := "reachable"
+			if err != nil {
+				status = "unreachable"
+			}
+
+			// Update in-memory cache
+			s.hostStatMu.Lock()
+			s.hostStatuses[h.ID] = status
+			s.hostStatMu.Unlock()
+
+			// Update database if the host exists there
+			_, _ = s.db.Exec("UPDATE hosts SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", status, h.ID)
+		}(host)
+	}
+
+	wg.Wait()
+	s.logger.Info("Host health check completed", "hosts", len(allHosts))
 }

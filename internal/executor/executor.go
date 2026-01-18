@@ -16,8 +16,6 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
 	"github.com/twooding/anthesis/internal/playbook"
-	"github.com/twooding/anthesis/internal/ssh"
-	"github.com/twooding/anthesis/internal/winrm"
 )
 
 // Executor manages the execution of playbooks
@@ -74,39 +72,13 @@ type HostPlan struct {
 }
 
 // New creates a new Executor
-func New(logger logger.Logger, invMgr *inventory.MultiInventoryManager) *Executor {
-	return NewWithConfig(logger, invMgr, 10, 30*time.Second, 300*time.Second, true) // Default to interactive
-}
-
-func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager, maxParallel int, sshTimeout, sshKeepAlive time.Duration, interactive bool) *Executor {
-	// Initialize connector managers for different protocols
-	connManagers := make(map[connector.ConnectionType]connector.Manager)
-
-	// Create SSH connection manager
-	sshManager := ssh.NewSSHManagerWithConfigAndInteractive(logger, sshTimeout, sshKeepAlive, interactive)
-	connManagers[connector.ConnectionTypeSSH] = sshManager
-
-	// Create WinRM connection manager
-	winrmManager := winrm.NewWinRMManagerWithConfig(logger, sshTimeout, sshKeepAlive)
-	connManagers[connector.ConnectionTypeWinRM] = winrmManager
-
-	// Create local connection manager
-	localManager := connector.NewLocalManager(logger)
-	connManagers[connector.ConnectionTypeLocal] = localManager
-
-	// Create composite manager to route requests to appropriate connection manager
-	compositeManager := NewCompositeManager(invMgr, connManagers)
-
-	registry := module.NewRegistry()
-
-	// Register Modules with composite manager
-	_ = registry.Register("debug", &module.DebugModule{})
-	_ = registry.Register("file", module.NewFileModule(compositeManager, logger))
-	_ = registry.Register("package", module.NewPackageModule(compositeManager, logger))
-	_ = registry.Register("service", module.NewServiceModule(compositeManager, logger))
-	_ = registry.Register("shell", module.NewShellModule(compositeManager, logger))
-	_ = registry.Register("user", module.NewUserModule(compositeManager, logger))
-
+func New(
+	logger logger.Logger,
+	invMgr *inventory.MultiInventoryManager,
+	registry *module.Registry,
+	connManagers map[connector.ConnectionType]connector.Manager,
+	maxParallel int,
+) *Executor {
 	exec := &Executor{
 		logger:              logger,
 		registry:            registry,
@@ -119,7 +91,7 @@ func NewWithConfig(logger logger.Logger, invMgr *inventory.MultiInventoryManager
 		factsCollector:      NewFactsCollector(logger),
 	}
 
-	logger.Debug("Created executor", "maxParallel", maxParallel, "sshTimeout", sshTimeout, "sshKeepAlive", sshKeepAlive)
+	logger.Debug("Created executor", "maxParallel", maxParallel)
 
 	return exec
 }
@@ -344,6 +316,28 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	}
 
 	return connManager, config, nil
+}
+
+// CheckReachability checks if a host is reachable
+func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) error {
+	manager, config, err := e.getConnectionManagerAndConfig(host)
+	if err != nil {
+		return err
+	}
+
+	// Try to establish connection (with a short timeout)
+	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	conn, err := manager.Connect(connectCtx, config)
+	if err != nil {
+		return err
+	}
+	// Important: close connection immediately as this is just a check
+	// We don't want to keep it in the pool forever if we are just checking hundreds of hosts
+	defer conn.Close()
+
+	return nil
 }
 
 // executeModules executes modules respecting dependencies

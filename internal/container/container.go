@@ -4,9 +4,13 @@ import (
 	"time"
 
 	"github.com/twooding/anthesis/internal/config"
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/module"
+	"github.com/twooding/anthesis/internal/ssh"
+	"github.com/twooding/anthesis/internal/winrm"
 )
 
 // Container manages application dependencies
@@ -60,23 +64,62 @@ func (c *Container) Initialize(cfgFile string, verbose bool, inventoriesFile str
 		}
 	}
 
-	// Initialize executor
+	// Initialize default executor (interactive for CLI)
+	c.executor = c.CreateExecutor(true)
+
+	return nil
+}
+
+// CreateExecutor creates a new executor with the current configuration
+func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
+	cfg := c.config.Get()
+
 	sshTimeout := time.Duration(cfg.SSHTimeout) * time.Second
 	keepAliveDuration := time.Duration(0)
 	if cfg.SSHKeepAlive {
 		keepAliveDuration = time.Duration(cfg.KeepAliveDuration) * time.Second
 	}
 
-	c.executor = executor.NewWithConfig(
+	// Initialize connector managers
+	connManagers := make(map[connector.ConnectionType]connector.Manager)
+
+	// SSH Manager
+	connManagers[connector.ConnectionTypeSSH] = ssh.NewSSHManagerWithConfigAndInteractive(
 		c.logger,
-		c.invMgr,
-		cfg.MaxParallel,
 		sshTimeout,
 		keepAliveDuration,
-		true, // CLI mode: allow interactive prompts
+		interactive,
 	)
 
-	return nil
+	// WinRM Manager
+	connManagers[connector.ConnectionTypeWinRM] = winrm.NewWinRMManagerWithConfig(
+		c.logger,
+		sshTimeout,
+		keepAliveDuration,
+	)
+
+	// Local Manager
+	connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(c.logger)
+
+	// Create composite manager for modules
+	compositeManager := executor.NewCompositeManager(c.invMgr, connManagers)
+
+	// Register Modules
+	registry := module.NewRegistry()
+	_ = registry.Register("debug", &module.DebugModule{})
+	_ = registry.Register("file", module.NewFileModule(compositeManager, c.logger))
+	_ = registry.Register("package", module.NewPackageModule(compositeManager, c.logger))
+	_ = registry.Register("service", module.NewServiceModule(compositeManager, c.logger))
+	_ = registry.Register("shell", module.NewShellModule(compositeManager, c.logger))
+	_ = registry.Register("user", module.NewUserModule(compositeManager, c.logger))
+
+	return executor.New(
+		c.logger,
+		c.invMgr,
+		registry,
+		connManagers,
+		cfg.MaxParallel,
+	)
 }
 
 // Config returns the configuration service
