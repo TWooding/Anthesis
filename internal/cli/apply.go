@@ -73,7 +73,7 @@ func runApply(ctx context.Context, playbookPath string) error {
 		log.Error("Playbook execution failed", "error", err, "changed", result.Changed, "failed", result.Failed)
 		return err
 	}
-	log.Info("Playbook applied successfully", "changed", result.Changed, "failed", result.Failed, "duration", result.Duration)
+	log.Info("Playbook applied successfully", "ok", result.OK, "changed", result.Changed, "failed", result.Failed, "duration", result.Duration)
 
 	return nil
 }

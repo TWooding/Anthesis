@@ -37,6 +37,7 @@ type Executor struct {
 // ExecutionResult contains the results of a playbook execution
 type ExecutionResult struct {
 	Success  bool
+	OK       int
 	Changed  int
 	Failed   int
 	Skipped  int
@@ -218,25 +219,86 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 
 	err = e.executeModules(ctx, pb, result, successfulHosts)
 
-	// Calculate totals
-	for _, moduleResult := range result.Results {
-		// Add up failed hosts
-		result.Failed += len(moduleResult.FailedHosts)
+	// Calculate totals based on HOST status, not task status
+	// OK = All hosts - Failed hosts
+	// Failed = Count of distinct hosts that failed at any point
+	// Changed = Count of distinct hosts that had at least one change
 
-		// Add up changed hosts
+	// Create maps to track status per host
+	changedHostIDs := make(map[string]bool)
+	hostErrors := make(map[string]bool)
+	// We need the full set of initial hosts to calculate OK
+	// But detailed results are in results list
+
+	// First pass: gather failures and changes
+	for _, moduleResult := range result.Results {
+		// Identify failed hosts
+		if len(moduleResult.FailedHosts) > 0 {
+			for _, hid := range moduleResult.FailedHosts {
+				hostErrors[hid] = true
+			}
+		} else if !moduleResult.Success && moduleResult.FailedHost != nil {
+			// Fallback for single failed host field
+			hostErrors[moduleResult.FailedHost.ID] = true
+		}
+
+		// Identify changed hosts
 		if moduleResult.HostResults != nil {
-			for _, res := range moduleResult.HostResults {
+			for hid, res := range moduleResult.HostResults {
 				if applyRes, ok := res.(*module.ApplyResult); ok {
 					if applyRes.Changed {
-						result.Changed++
+						changedHostIDs[hid] = true
 					}
 				}
 			}
-		} else if moduleResult.Success && moduleResult.Changed {
-			// Fallback if HostResults is missing (e.g. localhost case before fix, or non-host modules)
-			result.Changed++
+		} else if moduleResult.Changed && moduleResult.Success {
+			// If result is generic but successful and changed (e.g. localhost/setup)
+			// effectively treat as "1 execution changed"
+			// But we don't have host ID here easily if HostResults is missing
+			// Usually HostResults is present except maybe for legacy paths?
+			// Setup module now adds HostResults.
 		}
 	}
+
+	result.Failed = len(hostErrors)
+	result.Changed = len(changedHostIDs)
+
+	// Calculate OK hosts: Total unique hosts participated - Failed hosts
+	// We need to know the total set of unique hosts that were targeted.
+	// Since successfulHosts contains the hosts that started execution (after facts gathering)
+	// And facts gathering itself might have failed hosts.
+
+	// Let's use a map of all observed host IDs
+	allHostIDs := make(map[string]bool)
+
+	// Add hosts from facts result
+	if len(result.Results) > 0 {
+		// First result is typically gathering facts which includes all attempted hosts in HostResults + FailedHosts
+		firstRes := result.Results[0]
+		if firstRes.HostResults != nil {
+			for hid := range firstRes.HostResults {
+				allHostIDs[hid] = true
+			}
+		}
+		for _, hid := range firstRes.FailedHosts {
+			allHostIDs[hid] = true
+		}
+	}
+
+	// Just to be safe, iterate all results
+	for _, res := range result.Results {
+		if res.HostResults != nil {
+			for hid := range res.HostResults {
+				allHostIDs[hid] = true
+			}
+		}
+		for _, hid := range res.FailedHosts {
+			allHostIDs[hid] = true
+		}
+	}
+
+	// OK count = Total - Failed
+	result.OK = len(allHostIDs) - len(hostErrors)
 
 	if err != nil {
 		result.Success = false
@@ -247,7 +309,7 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	result.Success = result.Failed == 0
 	result.Duration = time.Since(startTime)
 
-	e.logger.Info("Playbook execution completed", "success", result.Success, "changed", result.Changed, "failed", result.Failed, "skipped", result.Skipped, "duration", result.Duration)
+	e.logger.Info("Playbook execution completed", "success", result.Success, "ok_hosts", result.OK, "changed_hosts", result.Changed, "failed_hosts", result.Failed, "skipped_steps", result.Skipped, "duration", result.Duration)
 
 	return result, nil
 }
@@ -301,7 +363,6 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 
 			var facts *SystemFacts
 			var success bool = false
-			var errorMsg string
 
 			// Connect and collect facts
 			conn, err := connManager.Connect(ctx, config)
@@ -310,7 +371,6 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 				facts = basicFacts
 				// Connection failed, so we exclude this host from successful list
 				success = false
-				errorMsg = fmt.Sprintf("Connection failed: %v", err)
 			} else {
 				// Connection success!
 				success = true
@@ -338,10 +398,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			} else {
 				failedHosts = append(failedHosts, h.ID)
 				failedHost = h
-				hostResults[h.ID] = &module.ApplyResult{
-					Changed: false,
-					Message: errorMsg,
-				}
+				// Do not add to hostResults as it counts towards "OK"
 			}
 			mutex.Unlock()
 
