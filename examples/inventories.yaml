@@ -11,9 +11,8 @@ metadata:
   labels:
     environment: test
     team: platform
-
 hosts:
-  - hostname: server-01
+  - hostname: server-[01..05]
     address: 10.0.0.1
     connector_type: ssh
     port: 22
@@ -44,19 +43,14 @@ groups:
       backup_enabled: false
 
 hosts:
-  - hostname: web-01
-    address: 10.0.0.10
-    connector_type: ssh
-    port: 22
+  - hostname: dp[1..99]
     user: admin
     auth_method: key
     key_file: ~/.ssh/id_rsa
     groups: [webservers]
     vars:
       role: web
-  - hostname: db-01
-    address: 10.0.0.20
-    connector_type: ssh
+  - hostname: db-0[1..99]
     port: 22
     user: admin
     auth_method: key

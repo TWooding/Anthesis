@@ -206,6 +206,6 @@ func InventoryParseError(filename string, err error, source string) *Diagnostic 
 
 func InventoryNoHostsError(inventoryName string) *Diagnostic {
 	return NewError(ErrCodeInventoryNoHosts, fmt.Sprintf("no hosts found in inventory '%s'", inventoryName)).
-		WithHelp("Add hosts to your inventory file under 'static_hosts' or ensure dynamic sources are configured correctly.").
+		WithHelp("Add hosts to your inventory file under 'hosts' or ensure dynamic sources are configured correctly.").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/multi-inventory.md#static-hosts")
 }

@@ -32,7 +32,8 @@ apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: local
-static_hosts:
+  
+hosts:
   - id: localhost
     address: 127.0.0.1
     connector_type: local

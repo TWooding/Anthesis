@@ -298,9 +298,41 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
 	}
 
+	// Determine the host to connect to: try hostname first, then address
+	targetHost := host.Address
+	if host.Address == "" {
+		targetHost = host.ID
+	} else {
+		// Try hostname first if different from address
+		if host.ID != host.Address {
+			// Quick check if hostname works
+			testConfig := connector.ConnectionConfig{
+				Host:          host.ID,
+				Port:          host.Port,
+				User:          host.User,
+				Timeout:       5 * time.Second, // Short timeout
+				ConnectorType: connType,
+			}
+			if connType == connector.ConnectionTypeSSH {
+				if host.KeyFile != "" {
+					testConfig.PrivateKeyPath = host.KeyFile
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if conn, err := connManager.Connect(ctx, testConfig); err == nil {
+				conn.Close()
+				cancel()
+				targetHost = host.ID
+			} else {
+				cancel()
+				targetHost = host.Address
+			}
+		}
+	}
+
 	// Create connection config
 	config := connector.ConnectionConfig{
-		Host:          host.Address,
+		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
 		Timeout:       30 * time.Second,
@@ -322,26 +354,74 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	return connManager, config, nil
 }
 
-// CheckReachability checks if a host is reachable
+// CheckReachability checks if a host is reachable, trying hostname first, then address
 func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) error {
-	manager, config, err := e.getConnectionManagerAndConfig(host)
-	if err != nil {
-		return err
+	// Try hostname first
+	if host.ID != "" {
+		manager, config, err := e.getConnectionManagerAndConfigWithHost(host, host.ID)
+		if err == nil {
+			connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			conn, err := manager.Connect(connectCtx, config)
+			cancel()
+			if err == nil {
+				conn.Close()
+				return nil
+			}
+		}
 	}
 
-	// Try to establish connection (with a short timeout)
-	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	conn, err := manager.Connect(connectCtx, config)
-	if err != nil {
-		return err
+	// Then try address
+	if host.Address != "" {
+		manager, config, err := e.getConnectionManagerAndConfigWithHost(host, host.Address)
+		if err == nil {
+			connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			conn, err := manager.Connect(connectCtx, config)
+			cancel()
+			if err == nil {
+				conn.Close()
+				return nil
+			}
+		}
 	}
-	// Important: close connection immediately as this is just a check
-	// We don't want to keep it in the pool forever if we are just checking hundreds of hosts
-	defer conn.Close()
 
-	return nil
+	return fmt.Errorf("cannot connect to hostname %s or address %s", host.ID, host.Address)
+}
+
+// getConnectionManagerAndConfigWithHost is like getConnectionManagerAndConfig but with custom host
+func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, targetHost string) (connector.Manager, connector.ConnectionConfig, error) {
+	// Determine connector type
+	connType := connector.ConnectionTypeSSH
+	if host.ConnectorType != "" {
+		connType = connector.ConnectionType(host.ConnectorType)
+	}
+
+	connManager, exists := e.connManagers[connType]
+	if !exists {
+		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
+	}
+
+	// Create connection config
+	config := connector.ConnectionConfig{
+		Host:          targetHost,
+		Port:          host.Port,
+		User:          host.User,
+		Timeout:       30 * time.Second,
+		ConnectorType: connType,
+	}
+
+	if host.Password != "" {
+		config.Password = host.Password
+	}
+
+	if connType == connector.ConnectionTypeSSH {
+		if host.KeyFile != "" {
+			config.PrivateKeyPath = host.KeyFile
+		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+			config.PrivateKeyPath = defaultKey
+		}
+	}
+
+	return connManager, config, nil
 }
 
 // executeModules executes modules respecting dependencies
@@ -506,9 +586,17 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	}
 
 	// Execute module for each host
-	var lastErr error
+	var anySuccess bool
+	var failedHosts []string
 	var failedHost *inventory.Host
 	for _, host := range hosts {
+		// Check reachability first
+		if err := e.CheckReachability(ctx, host); err != nil {
+			e.logger.Warn("Host not reachable, skipping", "host", host.ID, "error", err)
+			failedHosts = append(failedHosts, host.ID)
+			continue
+		}
+
 		// Create a copy of the substituted config map with host information
 		configMapCopy := make(map[string]interface{})
 		// Copy the substituted config
@@ -532,41 +620,29 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		execResult, err = mod.Apply(ctx, configMapCopy)
 		if err != nil {
 			e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "host", host.ID, "error", err)
-			lastErr = err
+			failedHosts = append(failedHosts, host.ID)
 			failedHost = host
-			break
+			continue
 		}
+		anySuccess = true
 	}
-	if lastErr != nil {
-		// Create a more detailed error message with context
-		errorDetails := lastErr.Error()
-		// Add additional context if available from the error
-		if execErrWithContext, ok := lastErr.(interface{ Context() map[string]interface{} }); ok {
-			ctx := execErrWithContext.Context()
-			if len(ctx) > 0 {
-				errorDetails += " [Context: "
-				for k, v := range ctx {
-					errorDetails += fmt.Sprintf("%s=%v, ", k, v)
-				}
-				errorDetails = strings.TrimSuffix(errorDetails, ", ") + "]"
-			}
+	if !anySuccess {
+		errorMsg := "All hosts failed"
+		if len(failedHosts) > 0 {
+			errorMsg = fmt.Sprintf("Failed hosts: %s", strings.Join(failedHosts, ", "))
 		}
-
-		// Include the failed host in the error message
-		hostInfo := "multiple hosts"
-		if failedHost != nil {
-			hostInfo = fmt.Sprintf("host %s (%s)", failedHost.ID, failedHost.Address)
-		}
-
 		return ModuleResult{
 			StepName:     stepName,
 			ModuleName:   moduleConfig.Module,
 			Success:      false,
-			Error:        fmt.Errorf("module execution failed on %s: %s", hostInfo, errorDetails),
-			ErrorMessage: fmt.Sprintf("module execution failed on %s: %s", hostInfo, errorDetails),
+			Error:        fmt.Errorf("%s", errorMsg),
+			ErrorMessage: errorMsg,
 			Duration:     time.Since(startTime),
 			FailedHost:   failedHost,
 		}
+	}
+	if len(failedHosts) > 0 {
+		e.logger.Warn("Some hosts failed", "failed", strings.Join(failedHosts, ", "))
 	}
 
 	// Check if execResult is nil (this could happen if no hosts were processed)

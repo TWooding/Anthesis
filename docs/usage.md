@@ -63,7 +63,7 @@ metadata:
   name: home
   description: "Local home environment"
 
-static_hosts:
+hosts:
   - id: localhost
     address: 127.0.0.1
     port: 22
@@ -335,7 +335,7 @@ kind: Inventory
 metadata:
   name: production
 
-static_hosts:
+hosts:
   - id: web-01
     address: 192.168.1.10
     port: 22

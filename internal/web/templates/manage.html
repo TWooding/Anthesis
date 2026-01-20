@@ -560,29 +560,48 @@
                 .then(data => {
                     const list = document.getElementById('inventory-list');
                     list.innerHTML = '';
-                    data.hosts.forEach(host => {
+                    // Handle both 'hosts' (standard) and potential 'items' (legacy/API variation)
+                    const hosts = data.hosts || data.items || [];
+                    
+                    hosts.forEach(host => {
                         const item = document.createElement('div');
                         item.className = 'host-item';
-                        const isYaml = host.source === 'yaml';
                         
-                        // Build details string with proper formatting
-                        const details = [];
-                        details.push(`<strong>Address:</strong> ${host.address}:${host.port}`);
-                        if (host.user) details.push(`<strong>User:</strong> ${host.user}`);
-                        
-                        // Show auth method, default to password if not specified
-                        const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
-                        details.push(`<strong>Auth:</strong> ${authMethod}`);
-                        
-                        if (host.groups) details.push(`<strong>Groups:</strong> ${host.groups}`);
-                        details.push(`<strong>Status:</strong> ${host.status}`);
-                        
-                        item.innerHTML = `
-                            <h3>${host.id} <small>(${host.source})</small></h3>
-                            <p>${details.join(' | ')}</p>
-                            ${isYaml ? '' : `<button class="btn" onclick="showEditHostModal('${host.id}')">Edit</button>
-                            <button class="btn btn-danger" onclick="deleteHost('${host.id}')">Delete</button>`}
-                        `;
+                        if (host.type === 'range') {
+                             item.style.borderLeftColor = '#28a745'; // Green for ranges
+                             item.innerHTML = `
+                                <h3>${host.id} <small>(Range)</small></h3>
+                                <p>
+                                    <strong>Count:</strong> ${host.count} | 
+                                    <strong>Prefix:</strong> ${host.prefix} | 
+                                    <strong>Range:</strong> ${host.start}..${host.end}
+                                </p>
+                                <p style="margin: 5px 0 0 0; font-size: 0.9em; color: #666;">
+                                    <em>Defined in YAML Inventory</em>
+                                </p>
+                            `;
+                        } else {
+                            const isYaml = host.source === 'yaml';
+                            
+                            // Build details string with proper formatting
+                            const details = [];
+                            details.push(`<strong>Address:</strong> ${host.address}:${host.port || 22}`);
+                            if (host.user) details.push(`<strong>User:</strong> ${host.user}`);
+                            
+                            // Show auth method, default to password if not specified
+                            const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
+                            details.push(`<strong>Auth:</strong> ${authMethod}`);
+                            
+                            if (host.groups) details.push(`<strong>Groups:</strong> ${host.groups}`);
+                            details.push(`<strong>Status:</strong> ${host.status || 'unknown'}`);
+                            
+                            item.innerHTML = `
+                                <h3>${host.id} <small>(${host.source})</small></h3>
+                                <p>${details.join(' | ')}</p>
+                                ${isYaml ? '' : `<button class="btn" onclick="showEditHostModal('${host.id}')">Edit</button>
+                                <button class="btn btn-danger" onclick="deleteHost('${host.id}')">Delete</button>`}
+                            `;
+                        }
                         list.appendChild(item);
                     });
                 });

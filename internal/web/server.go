@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -341,6 +342,164 @@ func (s *Server) DeletePlaybook(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Playbook deleted successfully"})
 }
 
+// parseRangeDef parses a range definition string like "prefix-[start..end]"
+func parseRangeDef(s string) (prefix string, start, end int, err error) {
+	startIdx := strings.Index(s, "[")
+	endIdx := strings.Index(s, "]")
+	if startIdx == -1 || endIdx == -1 {
+		return "", 0, 0, fmt.Errorf("invalid range format")
+	}
+	prefix = s[:startIdx]
+	rangePart := s[startIdx+1 : endIdx]
+	parts := strings.Split(rangePart, "..")
+	if len(parts) != 2 {
+		return "", 0, 0, fmt.Errorf("invalid range numbers")
+	}
+	start, err = strconv.Atoi(strings.TrimSpace(parts[0]))
+	if err != nil {
+		return "", 0, 0, err
+	}
+	end, err = strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return prefix, start, end, nil
+}
+
+// groupHostsIntoRanges groups hosts using metadata or heuristic detection
+func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
+	if len(hosts) == 0 {
+		return []gin.H{}
+	}
+
+	var result []gin.H
+
+	// Separate hosts into those with range definitions and those without
+	rangeGroups := make(map[string][]*inventory.Host)
+	var singles []*inventory.Host
+
+	for _, h := range hosts {
+		if def, ok := h.Metadata["_range_def"]; ok && def != "" {
+			rangeGroups[def] = append(rangeGroups[def], h)
+		} else {
+			singles = append(singles, h)
+		}
+	}
+
+	// Process explicit ranges
+	for def, groupHosts := range rangeGroups {
+		prefix, start, end, err := parseRangeDef(def)
+		if err != nil {
+			// Fallback if parsing fails (shouldn't happen if created by us)
+			for _, h := range groupHosts {
+				singles = append(singles, h)
+			}
+			continue
+		}
+
+		result = append(result, gin.H{
+			"type":   "range",
+			"id":     def,
+			"prefix": prefix,
+			"start":  start,
+			"end":    end,
+			"count":  len(groupHosts),
+		})
+	}
+
+	// Process singles - try to heuristically group remaining ones to handle legacy cases
+	if len(singles) > 0 {
+		// Sort singles by ID
+		sort.Slice(singles, func(i, j int) bool {
+			return singles[i].ID < singles[j].ID
+		})
+
+		i := 0
+		for i < len(singles) {
+			host := singles[i]
+			// Try to find a range
+			prefix, start, end, ok := findRange(singles, i)
+			if ok && end-start >= 2 { // Only group if at least 3 hosts
+				result = append(result, gin.H{
+					"type":   "range",
+					"id":     fmt.Sprintf("%s[%0*d..%0*d]", prefix, len(fmt.Sprintf("%d", end)), start, len(fmt.Sprintf("%d", end)), end),
+					"prefix": prefix,
+					"start":  start,
+					"end":    end,
+					"count":  end - start + 1,
+				})
+				i += end - start + 1
+			} else {
+				// Single host
+				metadataBytes, _ := json.Marshal(host.Metadata)
+				metadataStr := string(metadataBytes)
+				result = append(result, gin.H{
+					"type":        "host",
+					"id":          host.ID,
+					"address":     host.Address,
+					"port":        host.Port,
+					"user":        host.User,
+					"key_file":    host.KeyFile,
+					"auth_method": host.AuthMethod,
+					"groups":      strings.Join(host.Groups, ","),
+					"metadata":    metadataStr,
+					"status":      "unknown", // TODO: get actual status
+					"source":      "yaml",
+				})
+				i++
+			}
+		}
+	}
+
+	// Sort final result by ID
+	sort.Slice(result, func(i, j int) bool {
+		id1, _ := result[i]["id"].(string)
+		id2, _ := result[j]["id"].(string)
+		return id1 < id2
+	})
+
+	return result
+}
+
+// findRange finds if hosts starting from index i form a consecutive range
+func findRange(hosts []*inventory.Host, startIdx int) (prefix string, start, end int, ok bool) {
+	if startIdx >= len(hosts) {
+		return "", 0, 0, false
+	}
+	first := hosts[startIdx].ID
+	// Find common prefix and number
+	// Assume format like "machine-01"
+	// Find last '-' or digit
+	lastDash := strings.LastIndex(first, "-")
+	if lastDash == -1 {
+		return "", 0, 0, false
+	}
+	prefix = first[:lastDash+1]
+	numStr := first[lastDash+1:]
+	num, err := strconv.Atoi(numStr)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	start = num
+	end = num
+	for i := startIdx + 1; i < len(hosts); i++ {
+		hid := hosts[i].ID
+		if !strings.HasPrefix(hid, prefix) {
+			break
+		}
+		nStr := hid[len(prefix):]
+		n, err := strconv.Atoi(nStr)
+		if err != nil || n != end+1 {
+			break
+		}
+		end = n
+	}
+	if end > start {
+		return prefix, start, end, true
+	}
+	return "", 0, 0, false
+}
+
 // getInventory returns the current inventory
 func (s *Server) GetInventory(c *gin.Context) {
 	selectorStr := c.Query("selector")
@@ -357,7 +516,7 @@ func (s *Server) GetInventory(c *gin.Context) {
 	// Hosts are already loaded in memory by the inventory manager
 	// We only reload on write operations (Add/Update/Delete)
 
-	var hosts []gin.H
+	var allHosts []*inventory.Host
 	seenHosts := make(map[string]bool) // Track host IDs to avoid duplicates
 
 	// Get all hosts from all inventories
@@ -379,42 +538,13 @@ func (s *Server) GetInventory(c *gin.Context) {
 				continue
 			}
 
-			// Convert metadata to JSON string
-			metadataBytes, _ := json.Marshal(host.Metadata)
-			metadataStr := string(metadataBytes)
-
-			// Determine source based on inventory name
-			source := "yaml"
-			if invName == "database" {
-				source = "db"
-			}
-
-			// Get status from in-memory cache
-			s.hostStatMu.RLock()
-			status := s.hostStatuses[host.ID]
-			s.hostStatMu.RUnlock()
-			if status == "" {
-				status = "unknown"
-				// Try to get from database if we have it there?
-				// For now, unknown is fine until health check runs
-			}
-
-			hosts = append(hosts, gin.H{
-				"id":          host.ID,
-				"address":     host.Address,
-				"port":        host.Port,
-				"user":        host.User,
-				"key_file":    host.KeyFile,
-				"auth_method": host.AuthMethod,
-				"groups":      strings.Join(host.Groups, ","),
-				"metadata":    metadataStr,
-				"status":      status,
-				"source":      source,
-			})
+			allHosts = append(allHosts, host)
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"hosts": hosts})
+	items := groupHostsIntoRanges(allHosts)
+
+	c.JSON(http.StatusOK, gin.H{"hosts": items})
 }
 
 // addHost adds a new host to the inventory
@@ -1415,11 +1545,8 @@ func (s *Server) startHealthChecks() {
 	// Run immediately on start
 	s.checkAllHostsHealth()
 
-	for {
-		select {
-		case <-ticker.C:
-			s.checkAllHostsHealth()
-		}
+	for range ticker.C {
+		s.checkAllHostsHealth()
 	}
 }
 

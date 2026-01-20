@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -176,6 +177,79 @@ type InventoryConfig struct {
 	Environments map[string]Environment `yaml:"environments,omitempty" json:"environments,omitempty"`
 	Groups       map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
 	Hosts        []Host                 `yaml:"hosts,omitempty" json:"hosts,omitempty"`
+}
+
+// UnmarshalYAML custom unmarshaler for InventoryConfig to handle host range expansion
+func (c *InventoryConfig) UnmarshalYAML(value *yaml.Node) error {
+	// First decode normally
+	type alias InventoryConfig
+	var a alias
+	if err := value.Decode(&a); err != nil {
+		return err
+	}
+	*c = InventoryConfig(a)
+
+	// Now expand ranges in hosts
+	expandedHosts := make([]Host, 0, len(c.Hosts))
+	for _, host := range c.Hosts {
+		if host.Address == "" && strings.Contains(host.ID, "[") && strings.Contains(host.ID, "..") && strings.Contains(host.ID, "]") {
+			// Parse and expand range
+			expanded, err := expandHostRange(host.ID)
+			if err != nil {
+				return fmt.Errorf("failed to expand range in host ID %s: %w", host.ID, err)
+			}
+			for _, id := range expanded {
+				newHost := host
+				newHost.ID = id
+				// Store the original range definition in metadata for UI grouping
+				if newHost.Metadata == nil {
+					newHost.Metadata = make(map[string]string)
+				}
+				newHost.Metadata["_range_def"] = host.ID
+				expandedHosts = append(expandedHosts, newHost)
+			}
+		} else {
+			expandedHosts = append(expandedHosts, host)
+		}
+	}
+	c.Hosts = expandedHosts
+	return nil
+}
+
+// expandHostRange expands a host ID with range syntax like "machine-[01..99]" to ["machine-01", "machine-02", ..., "machine-99"]
+func expandHostRange(s string) ([]string, error) {
+	startIdx := strings.Index(s, "[")
+	endIdx := strings.Index(s, "]")
+	if startIdx == -1 || endIdx == -1 || startIdx > endIdx {
+		return nil, fmt.Errorf("invalid range syntax")
+	}
+	prefix := s[:startIdx]
+	rangePart := s[startIdx+1 : endIdx]
+	parts := strings.Split(rangePart, "..")
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("invalid range format, expected 'start..end'")
+	}
+	startStr := strings.TrimSpace(parts[0])
+	endStr := strings.TrimSpace(parts[1])
+	start, err := strconv.Atoi(startStr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid start number: %s", startStr)
+	}
+	end, err := strconv.Atoi(endStr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid end number: %s", endStr)
+	}
+	if start > end {
+		return nil, fmt.Errorf("start cannot be greater than end")
+	}
+	// Padding based on endStr length to ensure consistent width
+	padLen := len(endStr)
+	result := make([]string, 0, end-start+1)
+	for i := start; i <= end; i++ {
+		numStr := fmt.Sprintf("%0*d", padLen, i)
+		result = append(result, prefix+numStr)
+	}
+	return result, nil
 }
 
 // Inventory manages hosts and groups

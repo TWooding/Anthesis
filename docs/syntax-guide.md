@@ -34,12 +34,14 @@ steps:
 ```
 
 **Required fields:**
-- `apiVersion`: Must be `anthesis/v1`
-- `kind`: Must be `Playbook`
 - `metadata.name`: Unique name for your playbook
 - `metadata.version`: Semantic version (e.g., "1.0.0")
 - `targets`: List of inventory names to run against
 - `steps`: List of tasks to execute
+
+**Optional fields:**
+- `apiVersion`: Should be `anthesis/v1` if specified
+- `kind`: Should be `Playbook` if specified
 
 ### Complete Playbook Structure
 
@@ -111,7 +113,7 @@ kind: Inventory
 metadata:
   name: my-inventory
 
-static_hosts:
+hosts:
   - id: server1
     address: 192.168.1.10
     user: admin
@@ -121,10 +123,10 @@ static_hosts:
 - `apiVersion`: Must be `anthesis/v1`
 - `kind`: Must be `Inventory`
 - `metadata.name`: Unique name for this inventory
-- `static_hosts`: List of hosts
-- `static_hosts[].id`: Unique identifier for the host
-- `static_hosts[].address`: IP address or hostname
-- `static_hosts[].user`: SSH/WinRM username
+- `hosts`: List of hosts
+- `hosts[].id`: Unique identifier for the host
+- `hosts[].address`: IP address or hostname
+- `hosts[].user`: SSH/WinRM username
 
 ### Complete Inventory Structure
 
@@ -140,7 +142,7 @@ metadata:
     environment: production
     team: platform
 
-static_hosts:
+hosts:
   - id: web-01                       # Unique host ID
     address: 192.168.1.10            # IP or hostname
     port: 22                         # SSH port (default: 22)
@@ -168,7 +170,7 @@ groups:
 
 **SSH Connection (Linux/macOS):**
 ```yaml
-static_hosts:
+hosts:
   - id: linux-server
     address: 10.0.1.10
     port: 22
@@ -180,7 +182,7 @@ static_hosts:
 
 **Password Authentication:**
 ```yaml
-static_hosts:
+hosts:
   - id: legacy-server
     address: 10.0.1.20
     user: admin
@@ -191,7 +193,7 @@ static_hosts:
 
 **WinRM Connection (Windows):**
 ```yaml
-static_hosts:
+hosts:
   - id: windows-server
     address: 10.0.1.30
     port: 5986
@@ -205,10 +207,54 @@ static_hosts:
 
 **Local Execution:**
 ```yaml
-static_hosts:
+hosts:
   - id: localhost
     address: 127.0.0.1
     connector_type: local
+```
+
+### Host Range Syntax
+
+Anthesis supports range syntax for defining multiple hosts with sequential IDs. This is useful for managing large numbers of similar servers.
+
+**Basic Range:**
+```yaml
+hosts:
+  - id: server-[01..05]
+    user: admin
+    auth_method: ssh_key
+    key_file: ~/.ssh/id_rsa
+```
+
+This expands to 5 hosts: `server-01`, `server-02`, `server-03`, `server-04`, `server-05`.
+
+**Range with Custom Prefix:**
+```yaml
+hosts:
+  - id: web-[001..100]
+    address: 192.168.1.10  # Optional: if specified, range expansion is disabled
+    user: ubuntu
+```
+
+**Important Notes:**
+- Range expansion **only occurs when the `address` field is not specified** to prevent conflicts
+- Use leading zeros (e.g., `[01..99]`) for proper padding and sorting
+- Ranges are expanded at load time, creating individual host entries
+- Connection attempts try hostname first, then fallback to address if specified
+- Unreachable hosts in a range are skipped with logging, execution continues with available hosts
+
+**Examples:**
+```yaml
+# Expands to: db-01, db-02, ..., db-99
+hosts:
+  - id: db-[01..99]
+    user: admin
+
+# Does NOT expand (address specified)
+hosts:
+  - id: single-server-[01..05]
+    address: 192.168.1.100
+    user: admin
 ```
 
 ## Module Configuration
@@ -535,7 +581,7 @@ kind: Inventory
 metadata:
   name: production
 
-static_hosts:
+hosts:
   - id: web-01
     address: 192.168.1.10
     user: ubuntu
