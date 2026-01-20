@@ -56,6 +56,7 @@ type ModuleResult struct {
 	Error        error                  // Keep for internal use
 	ErrorMessage string                 // Serialized version for JSON
 	Details      map[string]interface{} // Details from ApplyResult
+	HostResults  map[string]interface{} // Results per host (map[string]*module.ApplyResult) - using interface{} to avoid circular imports if any, but module is fine
 	FailedHost   *inventory.Host        // Host that failed, if applicable
 	FailedHosts  []string               // List of all hosts that failed this step
 }
@@ -213,12 +214,21 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 
 	// Calculate totals
 	for _, moduleResult := range result.Results {
-		if moduleResult.Success {
-			if moduleResult.Changed {
-				result.Changed++
+		// Add up failed hosts
+		result.Failed += len(moduleResult.FailedHosts)
+
+		// Add up changed hosts
+		if moduleResult.HostResults != nil {
+			for _, res := range moduleResult.HostResults {
+				if applyRes, ok := res.(*module.ApplyResult); ok {
+					if applyRes.Changed {
+						result.Changed++
+					}
+				}
 			}
-		} else {
-			result.Failed++
+		} else if moduleResult.Success && moduleResult.Changed {
+			// Fallback if HostResults is missing (e.g. localhost case before fix, or non-host modules)
+			result.Changed++
 		}
 	}
 
@@ -556,7 +566,8 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					stepName = step.Module
 				}
 				e.logger.Info("Skipping step (all hosts filtered by condition)", "step", stepName, "module", step.Module, "condition", step.When)
-				result.Skipped++
+				// Increment skipped count by number of active hosts
+				result.Skipped += len(activeHosts)
 				result.Results = append(result.Results, ModuleResult{
 					StepName:   stepName,
 					ModuleName: step.Module,
@@ -710,19 +721,25 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 				ErrorMessage: err.Error(),
 				Duration:     time.Since(startTime),
 				FailedHost:   hosts[0],
+				FailedHosts:  []string{hosts[0].ID},
 			}
 		}
 
 		e.logger.Debug(fmt.Sprintf("Step %s successfully applied locally", stepName))
 
+		// Create host results map for data consistency
+		hostResults := make(map[string]interface{})
+		hostResults[hosts[0].ID] = execResult
+
 		return ModuleResult{
-			StepName:   stepName,
-			ModuleName: moduleConfig.Module,
-			Success:    true,
-			Changed:    execResult.Changed,
-			Message:    execResult.Message,
-			Duration:   time.Since(startTime),
-			Details:    execResult.Details,
+			StepName:    stepName,
+			ModuleName:  moduleConfig.Module,
+			Success:     true,
+			Changed:     execResult.Changed,
+			Message:     execResult.Message,
+			Duration:    time.Since(startTime),
+			Details:     execResult.Details,
+			HostResults: hostResults,
 		}
 	}
 
@@ -730,6 +747,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	var anySuccess bool
 	var failedHosts []string
 	var failedHost *inventory.Host
+	hostResults := make(map[string]interface{})
 
 	var wg sync.WaitGroup
 	var mutex sync.Mutex
@@ -828,6 +846,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			} else {
 				anySuccess = true
 				execResult = res // This only keeps the last successful result, which is consistent with previous behavior
+				hostResults[h.ID] = res
 			}
 		}(host)
 	}
@@ -867,14 +886,38 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 
 	e.logger.Info("Step completed successfully", "step", stepName, "module", moduleConfig.Module, "message", execResult.Message)
 
+	// Check if all messages are the same to avoid confusing logs
+	// that look like they come from a single host
+	finalMessage := execResult.Message
+	allSame := true
+	var firstMessage string
+	var msgCount int
+
+	for _, res := range hostResults {
+		if applyRes, ok := res.(*module.ApplyResult); ok {
+			if msgCount == 0 {
+				firstMessage = applyRes.Message
+			} else if applyRes.Message != firstMessage {
+				allSame = false
+				break
+			}
+			msgCount++
+		}
+	}
+
+	if !allSame && len(hostResults) > 1 {
+		finalMessage = fmt.Sprintf("Completed on %d hosts", len(hostResults))
+	}
+
 	return ModuleResult{
 		StepName:    stepName,
 		ModuleName:  moduleConfig.Module,
 		Success:     true,
 		Changed:     execResult.Changed,
-		Message:     execResult.Message,
+		Message:     finalMessage,
 		Duration:    time.Since(startTime),
 		Details:     execResult.Details,
+		HostResults: hostResults,
 		FailedHost:  failedHost, // Last failed host if any
 		FailedHosts: failedHosts,
 	}

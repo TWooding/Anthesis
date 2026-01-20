@@ -28,6 +28,21 @@ Anthesis is a modern infrastructure automation tool built with Go that improves 
 - **Efficient YAML Parsing**: One-time parsing with structured validation
 - **Resource Optimization**: Single binary deployment with minimal dependencies
 
+### Execution Strategy ✅ IMPLEMENTED
+
+Anthesis uses a **Linear Barrier** execution strategy to ensure predictable state transitions across the infrastructure.
+
+**How it works:**
+1. **Step-by-Step Locking**: The executor iterates through the playbook steps sequentially.
+2. **Parallel Fan-Out**: For each step, operations are launched in parallel across all target hosts (up to `max_parallel` limit).
+3. **Synchronization Barrier**: The system waits for **all** hosts to complete the current step before moving to the next one.
+4. **Slowest Host Rule**: The total duration of a step is determined by the slowest host in the batch.
+
+**Why this design?**
+- **Consistency**: Ensures that all hosts are in the same known state before proceeding to dependent steps.
+- **Safety**: Prevents a "fast" host from referencing a resource that a "slow" host hasn't created yet (e.g., in a clustered setup).
+- **Simplicity**: Makes logs and error diagnosis much easier to follow compared to "free" strategies where hosts race independently.
+
 ### 3. Developer Experience ✅ IMPLEMENTED
 
 **Current Features:**

@@ -154,7 +154,6 @@ func (cm *ConnectionManager) getConnection(hostID string) (*Connection, error) {
 // connectSSH is the internal SSH-specific connection method
 func (cm *ConnectionManager) connectSSH(ctx context.Context, config ConnectionConfig) (*Connection, error) {
 	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
-	cm.logger.Debug("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
 
 	cm.mutex.Lock()
 	defer cm.mutex.Unlock()
@@ -172,6 +171,7 @@ func (cm *ConnectionManager) connectSSH(ctx context.Context, config ConnectionCo
 	}
 
 	// Create new connection
+	cm.logger.Debug("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
 	conn, err := cm.createConnection(config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create SSH connection: %w", err)
