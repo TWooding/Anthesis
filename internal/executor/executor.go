@@ -203,7 +203,13 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	}
 
 	// Collect system facts for all hosts
-	successfulHosts := e.collectFactsForHosts(ctx, hosts)
+	successfulHosts, factsResult := e.collectFactsForHosts(ctx, hosts)
+
+	// Add facts result if there were any actions (or always?)
+	// Always add the stats result to track failures during connection
+	if len(factsResult.HostResults) > 0 || len(factsResult.FailedHosts) > 0 {
+		result.Results = append(result.Results, factsResult)
+	}
 
 	// Execute modules only on hosts where facts collection succeeded (or was attempted)
 	// Actually, if facts collection fails (e.g. connection error), those hosts are effectively "failed" already.
@@ -248,12 +254,19 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 
 // collectFactsForHosts collects system facts for all specified hosts
 // Returns the list of hosts where facts collection was successful (or at least reachable)
-func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.Host) []*inventory.Host {
+// and a ModuleResult summarizing the operation
+func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.Host) ([]*inventory.Host, ModuleResult) {
+	startTime := time.Now()
 	e.logger.Info("Collecting system facts for hosts", "count", len(hosts))
 
 	var wg sync.WaitGroup
 	var mutex sync.Mutex
 	successfulHosts := make([]*inventory.Host, 0, len(hosts))
+
+	// Track results for reporting
+	hostResults := make(map[string]interface{})
+	var failedHosts []string
+	var failedHost *inventory.Host
 
 	semaphore := make(chan struct{}, e.maxParallel)
 	if e.maxParallel < 1 {
@@ -272,6 +285,10 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			connManager, config, err := e.getConnectionManagerAndConfig(h)
 			if err != nil {
 				e.logger.Warn("Failed to get connection manager for facts collection", "host", h.ID, "error", err)
+				mutex.Lock()
+				failedHosts = append(failedHosts, h.ID)
+				failedHost = h // Just keep last one
+				mutex.Unlock()
 				return
 			}
 
@@ -284,6 +301,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 
 			var facts *SystemFacts
 			var success bool = false
+			var errorMsg string
 
 			// Connect and collect facts
 			conn, err := connManager.Connect(ctx, config)
@@ -292,6 +310,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 				facts = basicFacts
 				// Connection failed, so we exclude this host from successful list
 				success = false
+				errorMsg = fmt.Sprintf("Connection failed: %v", err)
 			} else {
 				// Connection success!
 				success = true
@@ -304,14 +323,27 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 					// This is "partial success" - the host IS reachable.
 					// We keep it as successful so user can try to run other commands?
 					// Yes, usually facts failure shouldn't stop execution unless it's connection failure.
+					// But we might want to record warning.
 				}
 			}
 
+			mutex.Lock()
 			if success {
-				mutex.Lock()
 				successfulHosts = append(successfulHosts, h)
-				mutex.Unlock()
+				hostResults[h.ID] = &module.ApplyResult{
+					Changed: false,
+					Message: "Facts collected",
+					Details: map[string]interface{}{"facts": facts},
+				}
+			} else {
+				failedHosts = append(failedHosts, h.ID)
+				failedHost = h
+				hostResults[h.ID] = &module.ApplyResult{
+					Changed: false,
+					Message: errorMsg,
+				}
 			}
+			mutex.Unlock()
 
 			// Convert facts struct to map for variable substitution
 			factsMap := make(map[string]interface{})
@@ -333,7 +365,20 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 	wg.Wait()
 
 	e.logger.Info("Facts collection completed", "successful_hosts", len(successfulHosts))
-	return successfulHosts
+
+	result := ModuleResult{
+		StepName:    "Gathering Facts",
+		ModuleName:  "setup",
+		Success:     len(failedHosts) < len(hosts), // Success if at least one works? Or checking standard behavior
+		Changed:     false,
+		Message:     fmt.Sprintf("Gathered facts for %d/%d hosts", len(successfulHosts), len(hosts)),
+		Duration:    time.Since(startTime),
+		HostResults: hostResults,
+		FailedHost:  failedHost,
+		FailedHosts: failedHosts,
+	}
+
+	return successfulHosts, result
 }
 
 // getConnectionManagerAndConfig returns the appropriate connection manager and config for a host
@@ -905,7 +950,17 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}
 	}
 
-	if !allSame && len(hostResults) > 1 {
+	// If all messages are the same and contain a count that can be aggregated
+	if allSame && len(hostResults) > 1 && strings.HasPrefix(firstMessage, "OK: 1 ") {
+		// Aggregate the count: replace "OK: 1 " with "OK: X " where X is the number of hosts
+		// Also handle pluralization: "1 host" -> "X hosts"
+		remaining := firstMessage[6:] // Remove "OK: 1 "
+		if strings.HasPrefix(remaining, "host ") {
+			finalMessage = fmt.Sprintf("OK: %d hosts %s", len(hostResults), remaining[5:])
+		} else {
+			finalMessage = fmt.Sprintf("OK: %d %s", len(hostResults), remaining)
+		}
+	} else if !allSame && len(hostResults) > 1 {
 		finalMessage = fmt.Sprintf("Completed on %d hosts", len(hostResults))
 	}
 
