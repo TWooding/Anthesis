@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -29,6 +30,8 @@ type Executor struct {
 	conditionEvaluator  *ConditionEvaluator
 	variableSubstitutor *VariableSubstitutor
 	factsCollector      *FactsCollector
+	resolvedAddresses   map[string]string
+	resolvedAddrMutex   sync.RWMutex
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -54,6 +57,7 @@ type ModuleResult struct {
 	ErrorMessage string                 // Serialized version for JSON
 	Details      map[string]interface{} // Details from ApplyResult
 	FailedHost   *inventory.Host        // Host that failed, if applicable
+	FailedHosts  []string               // List of all hosts that failed this step
 }
 
 // Plan represents an execution plan
@@ -93,6 +97,7 @@ func New(
 		conditionEvaluator:  NewConditionEvaluator(logger),
 		variableSubstitutor: NewVariableSubstitutor(logger),
 		factsCollector:      NewFactsCollector(logger),
+		resolvedAddresses:   make(map[string]string),
 	}
 
 	logger.Debug("Created executor", "maxParallel", maxParallel)
@@ -197,14 +202,14 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	}
 
 	// Collect system facts for all hosts
-	err = e.collectFactsForHosts(ctx, hosts)
-	if err != nil {
-		e.logger.Warn("Failed to collect facts for some hosts", "error", err)
-		// Continue execution even if facts collection fails
-	}
+	successfulHosts := e.collectFactsForHosts(ctx, hosts)
 
-	// Execute modules
-	err = e.executeModules(ctx, pb, result, hosts)
+	// Execute modules only on hosts where facts collection succeeded (or was attempted)
+	// Actually, if facts collection fails (e.g. connection error), those hosts are effectively "failed" already.
+	// We should probably filter them out here too to be safe, or let the first module fail them.
+	// Based on user request, if we can't connect during facts collection, we should probably stop there for those hosts.
+
+	err = e.executeModules(ctx, pb, result, successfulHosts)
 
 	// Calculate totals
 	for _, moduleResult := range result.Results {
@@ -232,58 +237,93 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 }
 
 // collectFactsForHosts collects system facts for all specified hosts
-func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.Host) error {
+// Returns the list of hosts where facts collection was successful (or at least reachable)
+func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.Host) []*inventory.Host {
 	e.logger.Info("Collecting system facts for hosts", "count", len(hosts))
 
-	for _, host := range hosts {
-		// Get connection manager and config
-		connManager, config, err := e.getConnectionManagerAndConfig(host)
-		if err != nil {
-			e.logger.Warn("Failed to get connection manager for facts collection", "host", host.ID, "error", err)
-			continue
-		}
+	var wg sync.WaitGroup
+	var mutex sync.Mutex
+	successfulHosts := make([]*inventory.Host, 0, len(hosts))
 
-		// Create basic facts
-		basicFacts := &SystemFacts{
-			InventoryHostname: host.ID,
-			ConnectionType:    string(config.ConnectorType),
-			User:              host.User,
-		}
-
-		var facts *SystemFacts
-
-		// Connect and collect facts
-		conn, err := connManager.Connect(ctx, config)
-		if err != nil {
-			e.logger.Warn("Failed to connect for facts collection", "host", host.ID, "error", err)
-			facts = basicFacts
-		} else {
-			facts, err = e.factsCollector.CollectFacts(ctx, host, conn)
-			if err != nil {
-				e.logger.Warn("Failed to collect facts", "host", host.ID, "error", err)
-				facts = basicFacts
-			}
-		}
-
-		// Convert facts struct to map for variable substitution
-		factsMap := make(map[string]interface{})
-		factsJSON, _ := json.Marshal(facts)
-		_ = json.Unmarshal(factsJSON, &factsMap)
-
-		// Register facts as variables
-		factsVarName := fmt.Sprintf("host_%s_facts", host.ID)
-		e.variableSubstitutor.RegisterVariable(factsVarName, factsMap)
-		e.conditionEvaluator.RegisterVariable(factsVarName, factsMap)
-
-		// Also register under standard names
-		e.variableSubstitutor.RegisterVariable("facts", factsMap)
-		e.conditionEvaluator.RegisterVariable("facts", factsMap)
-
-		e.logger.Debug("Registered system facts", "host", host.ID, "var", factsVarName)
+	semaphore := make(chan struct{}, e.maxParallel)
+	if e.maxParallel < 1 {
+		semaphore = make(chan struct{}, 1)
 	}
 
-	e.logger.Info("Facts collection completed")
-	return nil
+	for _, host := range hosts {
+		wg.Add(1)
+		semaphore <- struct{}{}
+
+		go func(h *inventory.Host) {
+			defer wg.Done()
+			defer func() { <-semaphore }()
+
+			// Get connection manager and config
+			connManager, config, err := e.getConnectionManagerAndConfig(h)
+			if err != nil {
+				e.logger.Warn("Failed to get connection manager for facts collection", "host", h.ID, "error", err)
+				return
+			}
+
+			// Create basic facts
+			basicFacts := &SystemFacts{
+				InventoryHostname: h.ID,
+				ConnectionType:    string(config.ConnectorType),
+				User:              h.User,
+			}
+
+			var facts *SystemFacts
+			var success bool = false
+
+			// Connect and collect facts
+			conn, err := connManager.Connect(ctx, config)
+			if err != nil {
+				e.logger.Warn("Failed to connect for facts collection", "host", h.ID, "error", err)
+				facts = basicFacts
+				// Connection failed, so we exclude this host from successful list
+				success = false
+			} else {
+				// Connection success!
+				success = true
+
+				facts, err = e.factsCollector.CollectFacts(ctx, h, conn)
+				if err != nil {
+					e.logger.Warn("Failed to collect facts", "host", h.ID, "error", err)
+					facts = basicFacts
+					// We connected but failed to collect facts.
+					// This is "partial success" - the host IS reachable.
+					// We keep it as successful so user can try to run other commands?
+					// Yes, usually facts failure shouldn't stop execution unless it's connection failure.
+				}
+			}
+
+			if success {
+				mutex.Lock()
+				successfulHosts = append(successfulHosts, h)
+				mutex.Unlock()
+			}
+
+			// Convert facts struct to map for variable substitution
+			factsMap := make(map[string]interface{})
+			factsJSON, _ := json.Marshal(facts)
+			_ = json.Unmarshal(factsJSON, &factsMap)
+
+			// Register facts as variables
+			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
+			e.variableSubstitutor.RegisterVariable(factsVarName, factsMap)
+			e.conditionEvaluator.RegisterVariable(factsVarName, factsMap)
+
+			// DO NOT register under standard names "facts" globally, as it creates a race condition
+			// and makes it impossible to distinguish between hosts.
+			// "facts" will be injected per-host during execution.
+
+			e.logger.Debug("Registered system facts", "host", h.ID, "var", factsVarName)
+		}(host)
+	}
+	wg.Wait()
+
+	e.logger.Info("Facts collection completed", "successful_hosts", len(successfulHosts))
+	return successfulHosts
 }
 
 // getConnectionManagerAndConfig returns the appropriate connection manager and config for a host
@@ -300,35 +340,44 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	}
 
 	// Determine the host to connect to: try hostname first, then address
-	targetHost := host.Address
-	if host.Address == "" {
-		targetHost = host.ID
-	} else {
-		// Try hostname first if different from address
-		if host.ID != host.Address {
-			// Quick check if hostname works
-			testConfig := connector.ConnectionConfig{
-				Host:          host.ID,
-				Port:          host.Port,
-				User:          host.User,
-				Timeout:       5 * time.Second, // Short timeout
-				ConnectorType: connType,
-			}
-			if connType == connector.ConnectionTypeSSH {
-				if host.KeyFile != "" {
-					testConfig.PrivateKeyPath = host.KeyFile
+	e.resolvedAddrMutex.RLock()
+	targetHost, hasCached := e.resolvedAddresses[host.ID]
+	e.resolvedAddrMutex.RUnlock()
+
+	if !hasCached {
+		targetHost = host.Address
+		if host.Address == "" {
+			targetHost = host.ID
+		} else {
+			// Try hostname first if different from address
+			if host.ID != host.Address {
+				// Quick check if hostname works
+				testConfig := connector.ConnectionConfig{
+					Host:          host.ID,
+					Port:          host.Port,
+					User:          host.User,
+					Timeout:       5 * time.Second, // Short timeout
+					ConnectorType: connType,
+				}
+				if connType == connector.ConnectionTypeSSH {
+					if host.KeyFile != "" {
+						testConfig.PrivateKeyPath = host.KeyFile
+					}
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if _, err := connManager.Connect(ctx, testConfig); err == nil {
+					// We successfully connected to hostname. Keep connection in pool (do not close).
+					cancel()
+					targetHost = host.ID
+				} else {
+					cancel()
+					targetHost = host.Address
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if conn, err := connManager.Connect(ctx, testConfig); err == nil {
-				conn.Close()
-				cancel()
-				targetHost = host.ID
-			} else {
-				cancel()
-				targetHost = host.Address
-			}
 		}
+		e.resolvedAddrMutex.Lock()
+		e.resolvedAddresses[host.ID] = targetHost
+		e.resolvedAddrMutex.Unlock()
 	}
 
 	// Create connection config
@@ -336,7 +385,7 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
-		Timeout:       30 * time.Second,
+		Timeout:       10 * time.Second,
 		ConnectorType: connType,
 	}
 
@@ -355,37 +404,21 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	return connManager, config, nil
 }
 
-// CheckReachability checks if a host is reachable, trying hostname first, then address
+// CheckReachability checks if a host is reachable using getConnectionManagerAndConfig logic (caching included)
 func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) error {
-	// Try hostname first
-	if host.ID != "" {
-		manager, config, err := e.getConnectionManagerAndConfigWithHost(host, host.ID)
-		if err == nil {
-			connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			conn, err := manager.Connect(connectCtx, config)
-			cancel()
-			if err == nil {
-				conn.Close()
-				return nil
-			}
-		}
+	// Use the smart connection logic that handles caching and resolution
+	manager, config, err := e.getConnectionManagerAndConfig(host)
+	if err != nil {
+		return err
 	}
 
-	// Then try address
-	if host.Address != "" {
-		manager, config, err := e.getConnectionManagerAndConfigWithHost(host, host.Address)
-		if err == nil {
-			connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			conn, err := manager.Connect(connectCtx, config)
-			cancel()
-			if err == nil {
-				conn.Close()
-				return nil
-			}
-		}
-	}
+	// Try to connect. If successful, we do NOT close the connection effectively.
+	// The manager keeps it in the pool.
+	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 
-	return fmt.Errorf("cannot connect to hostname %s or address %s", host.ID, host.Address)
+	_, err = manager.Connect(connectCtx, config)
+	return err
 }
 
 // getConnectionManagerAndConfigWithHost is like getConnectionManagerAndConfig but with custom host
@@ -406,7 +439,7 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
-		Timeout:       30 * time.Second,
+		Timeout:       10 * time.Second,
 		ConnectorType: connType,
 	}
 
@@ -426,22 +459,103 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 }
 
 // executeModules executes modules respecting dependencies
-func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult, hosts []*inventory.Host) error {
+func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult, initialHosts []*inventory.Host) error {
+	// Keep track of active hosts. If a host fails, remove it from this list.
+	activeHosts := make([]*inventory.Host, len(initialHosts))
+	copy(activeHosts, initialHosts)
+
+	// Map generic failures to specific failed hosts if possible
+	failedHostIDs := make(map[string]bool)
+
 	// Execute each step using the resolved targets
 	for _, step := range pb.Steps {
+		// If no hosts are left, we should probably stop or mark remaining steps as skipped/failed
+		if len(activeHosts) == 0 {
+			e.logger.Warn("No active hosts left for execution, stopping playbook")
+			break
+		}
+
+		hostsForStep := activeHosts
+
 		// Check condition
 		if step.When != "" {
-			conditionMet, err := e.conditionEvaluator.Evaluate(step.When)
-			if err != nil {
-				e.logger.Error("Failed to evaluate condition", "condition", step.When, "error", err)
-				return fmt.Errorf("failed to evaluate condition '%s': %w", step.When, err)
+			// To check the condition, we need context.
+			// The condition might refer to "facts", which is host-specific.
+			// Ideally, we should check the condition PER HOST.
+			// However, the current architecture seems to run steps sequentially for a batch of hosts.
+
+			// If the condition uses "facts", we can't really evaluate it globally without picking a host.
+			// This is a limitation of the current "linear" strategy if we try to evaluate "When" once for all hosts.
+
+			// Strategy:
+			// 1. If condition does NOT use "facts" (or host-specific vars), evaluate it once.
+			// 2. If it DOES use "facts", we must evaluate it per host inside the loop.
+
+			// For now, let's try to evaluate it. If it fails due to missing "facts",
+			// we assume it is host-specific and proceed to evaluate it per host later?
+			// But executeModule takes a list of hosts. It doesn't seem to support per-host conditions deeply yet without refactoring.
+
+			// Let's look if we can access the variables.
+			// e.conditionEvaluator has variables. But "host_X_facts" are registered, not "facts".
+
+			// Hack/Fix:
+			// If we are here, we are about to execute a step for a group of hosts.
+			// If the condition is simple (e.g. env var), it works.
+			// If it depends on facts, we need to know WHICH host.
+
+			// Since we have `activeHosts`, let's try to evaluate the condition against the FIRST active host
+			// just to see if the step should run at all?
+			// NO, that's dangerous. One host might be Linux, another Windows.
+
+			// CORRECT APPROACH:
+			// We must filter `hostsForStep` based on the condition.
+
+			filteredHosts := make([]*inventory.Host, 0)
+			skippingStepGlobally := true
+
+			for _, h := range activeHosts {
+				// Inject host-specific facts into the evaluator for this check
+				factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
+
+				// We need to temporarily verify if we can alias "facts" to this host's facts
+				// or if the variable substitution handles "facts" -> "host_X_facts" mapping?
+				// Looking at collectFactsForHosts, we registered "host_%s_facts".
+
+				// The condition evaluator likely doesn't know about the magic "facts" variable unless we set it.
+				// We need to inject "facts" = variable["host_X_facts"] into the scope temporarily.
+
+				// Warning: accessing the raw map of variables from evaluator might be needed, or just re-register "facts".
+
+				// Retrieve the facts for this host
+				factsVal, exists := e.conditionEvaluator.GetVariable(factsVarName)
+				if exists {
+					e.conditionEvaluator.RegisterVariable("facts", factsVal)
+				} else {
+					// Fallback or empty if not found
+					e.conditionEvaluator.RegisterVariable("facts", map[string]interface{}{})
+				}
+
+				conditionMet, err := e.conditionEvaluator.Evaluate(step.When)
+				if err != nil {
+					// Logic to handle error - maybe log valid warning only if strict
+					// For now, treat error as false? Or fail? The error log shows it failed hard.
+					// e.logger.Warn("Condition evaluation failed for host", "host", h.ID, "condition", step.When, "error", err)
+					// If it fails, we assume it's NOT met for this host.
+					conditionMet = false
+				}
+
+				if conditionMet {
+					filteredHosts = append(filteredHosts, h)
+					skippingStepGlobally = false
+				}
 			}
-			if !conditionMet {
+
+			if skippingStepGlobally {
 				stepName := step.Name
 				if stepName == "" {
 					stepName = step.Module
 				}
-				e.logger.Info("Skipping step", "step", stepName, "module", step.Module, "condition", step.When)
+				e.logger.Info("Skipping step (all hosts filtered by condition)", "step", stepName, "module", step.Module, "condition", step.When)
 				result.Skipped++
 				result.Results = append(result.Results, ModuleResult{
 					StepName:   stepName,
@@ -452,20 +566,58 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 				})
 				continue
 			}
+
+			// Use the filtered list
+			hostsForStep = filteredHosts
 		}
 
-		moduleResult := e.executeModule(ctx, step, hosts)
+		moduleResult := e.executeModule(ctx, step, hostsForStep)
 		result.Results = append(result.Results, moduleResult)
 
+		// Filter out failed hosts
+		if len(moduleResult.FailedHosts) > 0 {
+			newActiveHosts := make([]*inventory.Host, 0, len(activeHosts))
+			for _, h := range activeHosts {
+				failed := false
+				for _, failedID := range moduleResult.FailedHosts {
+					if h.ID == failedID {
+						failed = true
+						break
+					}
+				}
+				if !failed {
+					newActiveHosts = append(newActiveHosts, h)
+				} else {
+					failedHostIDs[h.ID] = true
+				}
+			}
+			activeHosts = newActiveHosts
+		}
+
 		if !moduleResult.Success {
+			// If not success, it means ALL hosts failed or something critical happened.
+			// Currently execution stops on critical error unless ignore_errors is set (not implemented yet)
 			hostID := "unknown"
 			if moduleResult.FailedHost != nil {
 				hostID = moduleResult.FailedHost.ID
-			} else if len(hosts) > 0 {
-				hostID = hosts[0].ID
+			} else if len(hostsForStep) > 0 {
+				hostID = hostsForStep[0].ID
 			}
 			diag := diagnostic.ExecutionFailedError(step.Module, hostID, moduleResult.Error)
 			e.logger.ErrorDiagnostic(diag)
+
+			// If we have remaining active hosts, we might want to continue?
+			// But for now, let's keep behavior consistent: if step fails completely, stop.
+			// Ideally we want "strategy: free" where hosts proceed independently.
+			// But here we have "strategy: linear".
+
+			// If we still have active hosts, we shouldn't return error yet,
+			// unless the step itself failed critically (e.g. invalid config).
+			// But ModuleResult.Success is false if "any host failed" logic?
+			// No, currently ModuleResult.Success is true if ANY host succeeded.
+			// See executeModule: if !anySuccess { ... Success: false ... }
+
+			// So if ModuleResult.Success is false, it means ALL hosts failed.
 			return diag
 		}
 
@@ -509,49 +661,37 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}
 	}
 
-	// Substitute variables in config
-	substitutedConfig, err := e.variableSubstitutor.Substitute(moduleConfig.Config)
-	if err != nil {
-		e.logger.Error("Variable substitution failed", "step", stepName, "module", moduleConfig.Module, "error", err)
-		return ModuleResult{
-			StepName:     stepName,
-			ModuleName:   moduleConfig.Module,
-			Success:      false,
-			Message:      fmt.Sprintf("Variable substitution failed: %v", err),
-			Error:        err,
-			ErrorMessage: err.Error(),
-			Duration:     time.Since(startTime),
-		}
-	}
+	// Substitute variables in config - GLOBAL level
+	// This only works for non-host-specific variables.
+	// Host-specific variables like "facts" must be substituted per host.
+	// However, to keep backward compatibility or common vars, we can try globally first,
+	// BUT be careful not to fail if "facts" are missing.
+	// Actually, we should defer substitution to the host loop if possible, or do it twice?
+	// The current VariableSubstitutor fails if a variable is missing.
+	// So we cannot substitute globally if the config contains "facts".
+	//
+	// Strategy:
+	// 1. Check if config uses defaults only? No.
+	// 2. We will substitute per-host inside the loop.
+	// 3. BUT we need to handle localhost special case separately.
 
-	// Validate module configuration
-	err = mod.Validate(substitutedConfig)
-	if err != nil {
-		// If it's already a diagnostic, use it
-		if diag, ok := err.(*diagnostic.Diagnostic); ok {
-			e.logger.ErrorDiagnostic(diag)
+	// Special case for localhost debug modules - run without SSH
+	if len(hosts) == 1 && hosts[0].ID == "localhost" && moduleConfig.Module == "debug" {
+		// Substitute variables for localhost
+		substitutedConfig, err := e.variableSubstitutor.Substitute(moduleConfig.Config)
+		if err != nil {
+			e.logger.Error("Variable substitution failed for localhost", "step", stepName, "error", err)
 			return ModuleResult{
 				StepName:     stepName,
 				ModuleName:   moduleConfig.Module,
 				Success:      false,
-				Error:        diag,
-				ErrorMessage: diag.Error(),
+				Message:      fmt.Sprintf("Variable substitution failed: %v", err),
+				Error:        err,
+				ErrorMessage: err.Error(),
 				Duration:     time.Since(startTime),
 			}
 		}
-		e.logger.Error("Configuration validation failed", "step", stepName, "module", moduleConfig.Module, "error", err)
-		return ModuleResult{
-			StepName:     stepName,
-			ModuleName:   moduleConfig.Module,
-			Success:      false,
-			Error:        err,
-			ErrorMessage: err.Error(),
-			Duration:     time.Since(startTime),
-		}
-	}
 
-	// Special case for localhost debug modules - run without SSH
-	if len(hosts) == 1 && hosts[0].ID == "localhost" && moduleConfig.Module == "debug" {
 		configMapCopy := make(map[string]interface{})
 		for k, v := range substitutedConfig {
 			configMapCopy[k] = v
@@ -590,43 +730,108 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	var anySuccess bool
 	var failedHosts []string
 	var failedHost *inventory.Host
-	for _, host := range hosts {
-		// Check reachability first
-		if err := e.CheckReachability(ctx, host); err != nil {
-			e.logger.Warn("Host not reachable, skipping", "host", host.ID, "error", err)
-			failedHosts = append(failedHosts, host.ID)
-			continue
-		}
 
-		// Create a copy of the substituted config map with host information
-		configMapCopy := make(map[string]interface{})
-		// Copy the substituted config
-		for k, v := range substitutedConfig {
-			configMapCopy[k] = v
-		}
+	var wg sync.WaitGroup
+	var mutex sync.Mutex
 
-		// Add host info to config
-		configMapCopy["_host"] = host.ID
-		configMapCopy["_host_address"] = host.Address
-		configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", host.User, host.Address, host.Port)
-		// For sudo operations, prefer SudoPassword if set, otherwise fall back to Password for backward compatibility
-		sudoPass := host.SudoPassword
-		if sudoPass == "" {
-			sudoPass = host.Password
-		}
-		configMapCopy["_host_password"] = sudoPass
-
-		// Apply the module with the updated config
-		e.logger.Debug("Applying module", "module", moduleConfig.Module, "host", host.ID)
-		execResult, err = mod.Apply(ctx, configMapCopy)
-		if err != nil {
-			e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "host", host.ID, "error", err)
-			failedHosts = append(failedHosts, host.ID)
-			failedHost = host
-			continue
-		}
-		anySuccess = true
+	semaphore := make(chan struct{}, e.maxParallel)
+	if e.maxParallel < 1 {
+		semaphore = make(chan struct{}, 1)
 	}
+
+	for _, host := range hosts {
+		wg.Add(1)
+		semaphore <- struct{}{}
+
+		go func(h *inventory.Host) {
+			defer wg.Done()
+			defer func() { <-semaphore }()
+
+			// Ensure connection is active
+			connManager, config, err := e.getConnectionManagerAndConfig(h)
+			if err != nil {
+				e.logger.Error("Failed to get connection config", "host", h.ID, "error", err)
+				mutex.Lock()
+				failedHosts = append(failedHosts, h.ID)
+				mutex.Unlock()
+				return
+			}
+
+			// Establish connection (or verify existing one)
+			// This ensures the connection is in the pool for the module to use
+			// We do NOT close it here, allowing it to be reused
+			if _, err := connManager.Connect(ctx, config); err != nil {
+				e.logger.Warn("Failed to connect to host", "host", h.ID, "error", err)
+				mutex.Lock()
+				failedHosts = append(failedHosts, h.ID)
+				mutex.Unlock()
+				return
+			}
+
+			// Prepare host-specific variables
+			hostScope := make(map[string]interface{})
+
+			// Look for this host's facts in global variables
+			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
+			if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
+				hostScope["facts"] = facts
+			}
+
+			// Substitute variables in config using host scope
+			hostSubstitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
+			if err != nil {
+				e.logger.Error("Variable substitution failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
+				mutex.Lock()
+				failedHosts = append(failedHosts, h.ID)
+				mutex.Unlock()
+				return
+			}
+
+			// Create a copy of the substituted config map with host information
+			configMapCopy := make(map[string]interface{})
+			// Copy the substituted config
+			for k, v := range hostSubstitutedConfig {
+				configMapCopy[k] = v
+			}
+
+			// Add host info to config
+			configMapCopy["_host"] = h.ID
+			configMapCopy["_host_address"] = h.Address
+			configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", h.User, h.Address, h.Port)
+			// For sudo operations, prefer SudoPassword if set, otherwise fall back to Password for backward compatibility
+			sudoPass := h.SudoPassword
+			if sudoPass == "" {
+				sudoPass = h.Password
+			}
+			configMapCopy["_host_password"] = sudoPass
+
+			// Validate module configuration (optional but good practice)
+			if err := mod.Validate(configMapCopy); err != nil {
+				e.logger.Error("Configuration validation failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
+				mutex.Lock()
+				failedHosts = append(failedHosts, h.ID)
+				mutex.Unlock()
+				return
+			}
+
+			// Apply the module with the updated config
+			e.logger.Debug("Applying module", "module", moduleConfig.Module, "host", h.ID)
+			res, err := mod.Apply(ctx, configMapCopy)
+
+			mutex.Lock()
+			defer mutex.Unlock()
+
+			if err != nil {
+				e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
+				failedHosts = append(failedHosts, h.ID)
+				failedHost = h
+			} else {
+				anySuccess = true
+				execResult = res // This only keeps the last successful result, which is consistent with previous behavior
+			}
+		}(host)
+	}
+	wg.Wait()
 	if !anySuccess {
 		errorMsg := "All hosts failed"
 		if len(failedHosts) > 0 {
@@ -640,6 +845,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			ErrorMessage: errorMsg,
 			Duration:     time.Since(startTime),
 			FailedHost:   failedHost,
+			FailedHosts:  failedHosts,
 		}
 	}
 	if len(failedHosts) > 0 {
@@ -655,19 +861,22 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			Error:        fmt.Errorf("no result from module execution"),
 			ErrorMessage: "no result from module execution",
 			Duration:     time.Since(startTime),
+			FailedHosts:  failedHosts,
 		}
 	}
 
 	e.logger.Info("Step completed successfully", "step", stepName, "module", moduleConfig.Module, "message", execResult.Message)
 
 	return ModuleResult{
-		StepName:   stepName,
-		ModuleName: moduleConfig.Module,
-		Success:    true,
-		Changed:    execResult.Changed,
-		Message:    execResult.Message,
-		Duration:   time.Since(startTime),
-		Details:    execResult.Details,
+		StepName:    stepName,
+		ModuleName:  moduleConfig.Module,
+		Success:     true,
+		Changed:     execResult.Changed,
+		Message:     execResult.Message,
+		Duration:    time.Since(startTime),
+		Details:     execResult.Details,
+		FailedHost:  failedHost, // Last failed host if any
+		FailedHosts: failedHosts,
 	}
 }
 

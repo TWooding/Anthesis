@@ -3,6 +3,7 @@ package executor
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/twooding/anthesis/internal/logger"
 )
@@ -10,6 +11,7 @@ import (
 // VariableSubstitutor handles variable substitution in configuration
 type VariableSubstitutor struct {
 	variables map[string]interface{}
+	mutex     sync.RWMutex
 	logger    logger.Logger
 }
 
@@ -23,15 +25,48 @@ func NewVariableSubstitutor(logger logger.Logger) *VariableSubstitutor {
 
 // RegisterVariable registers a variable for substitution
 func (vs *VariableSubstitutor) RegisterVariable(name string, value interface{}) {
+	vs.mutex.Lock()
+	defer vs.mutex.Unlock()
 	vs.variables[name] = value
 	vs.logger.Debug("Registered substitution variable", "name", name)
 }
 
+// GetVariable retrieves a registered variable
+func (vs *VariableSubstitutor) GetVariable(name string) (interface{}, bool) {
+	vs.mutex.RLock()
+	defer vs.mutex.RUnlock()
+	val, ok := vs.variables[name]
+	return val, ok
+}
+
 // Substitute substitutes variables in a configuration map
 func (vs *VariableSubstitutor) Substitute(config map[string]interface{}) (map[string]interface{}, error) {
+	vs.mutex.RLock()
+	defer vs.mutex.RUnlock()
+	return vs.substituteWithMap(config, vs.variables)
+}
+
+// SubstituteWithScope substitutes variables using global variables merged with scope
+func (vs *VariableSubstitutor) SubstituteWithScope(config map[string]interface{}, scope map[string]interface{}) (map[string]interface{}, error) {
+	vs.mutex.RLock()
+	merged := make(map[string]interface{})
+	for k, v := range vs.variables {
+		merged[k] = v
+	}
+	vs.mutex.RUnlock()
+
+	for k, v := range scope {
+		merged[k] = v
+	}
+
+	return vs.substituteWithMap(config, merged)
+}
+
+// substituteWithMap substitutes variables using a provided map
+func (vs *VariableSubstitutor) substituteWithMap(config map[string]interface{}, variables map[string]interface{}) (map[string]interface{}, error) {
 	result := make(map[string]interface{})
 	for k, v := range config {
-		substituted, err := vs.substituteValue(v)
+		substituted, err := vs.substituteValue(v, variables)
 		if err != nil {
 			return nil, err
 		}
@@ -41,18 +76,18 @@ func (vs *VariableSubstitutor) Substitute(config map[string]interface{}) (map[st
 }
 
 // substituteValue substitutes variables in a value
-func (vs *VariableSubstitutor) substituteValue(value interface{}) (interface{}, error) {
+func (vs *VariableSubstitutor) substituteValue(value interface{}, variables map[string]interface{}) (interface{}, error) {
 	switch v := value.(type) {
 	case string:
-		return vs.substituteString(v)
+		return vs.substituteString(v, variables)
 	case map[string]interface{}:
-		substituted, err := vs.Substitute(v)
+		substituted, err := vs.substituteWithMap(v, variables)
 		if err != nil {
 			return nil, err
 		}
 		return substituted, nil
 	case []interface{}:
-		substituted, err := vs.substituteSlice(v)
+		substituted, err := vs.substituteSlice(v, variables)
 		if err != nil {
 			return nil, err
 		}
@@ -63,10 +98,10 @@ func (vs *VariableSubstitutor) substituteValue(value interface{}) (interface{}, 
 }
 
 // substituteSlice substitutes variables in a slice
-func (vs *VariableSubstitutor) substituteSlice(slice []interface{}) ([]interface{}, error) {
+func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, variables map[string]interface{}) ([]interface{}, error) {
 	result := make([]interface{}, len(slice))
 	for i, v := range slice {
-		substituted, err := vs.substituteValue(v)
+		substituted, err := vs.substituteValue(v, variables)
 		if err != nil {
 			return nil, err
 		}
@@ -76,7 +111,7 @@ func (vs *VariableSubstitutor) substituteSlice(slice []interface{}) ([]interface
 }
 
 // substituteString substitutes {{var.field}} patterns in a string
-func (vs *VariableSubstitutor) substituteString(s string) (string, error) {
+func (vs *VariableSubstitutor) substituteString(s string, variables map[string]interface{}) (string, error) {
 	result := s
 
 	// Find and replace all {{var.field}} patterns
@@ -94,7 +129,7 @@ func (vs *VariableSubstitutor) substituteString(s string) (string, error) {
 
 		// Extract variable reference
 		varRef := strings.TrimSpace(result[start+2 : end-2])
-		replacement, err := vs.resolveVariable(varRef)
+		replacement, err := vs.resolveVariable(varRef, variables)
 		if err != nil {
 			return "", err
 		}
@@ -107,7 +142,7 @@ func (vs *VariableSubstitutor) substituteString(s string) (string, error) {
 }
 
 // resolveVariable resolves a variable reference like "var.field"
-func (vs *VariableSubstitutor) resolveVariable(varRef string) (string, error) {
+func (vs *VariableSubstitutor) resolveVariable(varRef string, variables map[string]interface{}) (string, error) {
 	parts := strings.Split(varRef, ".")
 	if len(parts) != 2 {
 		return "", fmt.Errorf("invalid variable reference format: expected 'var.field', got '%s'", varRef)
@@ -116,7 +151,7 @@ func (vs *VariableSubstitutor) resolveVariable(varRef string) (string, error) {
 	varName := parts[0]
 	field := parts[1]
 
-	varData, exists := vs.variables[varName]
+	varData, exists := variables[varName]
 	if !exists {
 		return "", fmt.Errorf("variable not found: %s", varName)
 	}

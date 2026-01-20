@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"strings"
 
 	"github.com/twooding/anthesis/internal/logger"
 	"golang.org/x/crypto/bcrypt"
@@ -53,6 +54,8 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		auth_method TEXT,
 		groups TEXT,
 		metadata TEXT,
+		tags TEXT,
+		connector_type TEXT,
 		status TEXT DEFAULT 'unknown',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -64,9 +67,20 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 
 	// Migration: Add sudo_password column if it doesn't exist (for existing databases)
 	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN sudo_password TEXT`)
-	if err != nil {
-		// Column might already exist, which is fine
-		logger.Debug("sudo_password column may already exist", "error", err)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add sudo_password column", "error", err)
+	}
+
+	// Migration: Add tags column if it doesn't exist
+	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN tags TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add tags column", "error", err)
+	}
+
+	// Migration: Add connector_type column if it doesn't exist
+	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN connector_type TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add connector_type column", "error", err)
 	}
 
 	// Create executions table

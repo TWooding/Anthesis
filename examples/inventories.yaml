@@ -20,6 +20,7 @@ hosts:
     auth_method: key
     key_file: ~/.ssh/id_rsa
 ---
+
 apiVersion: anthesis/v1
 kind: Inventory
 metadata:

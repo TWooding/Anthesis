@@ -103,6 +103,16 @@ func (h *Host) UnmarshalYAML(value *yaml.Node) error {
 		}
 	}
 
+	// Handle tags
+	h.Tags = make(map[string]string)
+	if tags, ok := raw["tags"].(map[string]interface{}); ok {
+		for k, v := range tags {
+			if vs, ok := v.(string); ok {
+				h.Tags[k] = vs
+			}
+		}
+	}
+
 	// Handle metadata/vars - check for both 'metadata' and 'vars' fields
 	h.Metadata = make(map[string]string)
 	if metadata, ok := raw["metadata"].(map[string]interface{}); ok {

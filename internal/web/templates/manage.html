@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,6 +12,7 @@
             margin: 0;
             padding: 0;
         }
+
         .header {
             background-color: #007bff;
             color: white;
@@ -19,9 +21,11 @@
             justify-content: space-between;
             align-items: center;
         }
+
         .header h1 {
             margin: 0;
         }
+
         .logout-btn {
             background-color: #dc3545;
             color: white;
@@ -30,14 +34,17 @@
             border-radius: 4px;
             cursor: pointer;
         }
+
         .logout-btn:hover {
             background-color: #c82333;
         }
+
         .nav {
             background-color: #343a40;
             color: white;
             padding: 0.5rem;
         }
+
         .nav a {
             color: white;
             text-decoration: none;
@@ -45,37 +52,48 @@
             padding: 0.5rem;
             border-radius: 4px;
         }
+
         .nav a:hover {
             background-color: #495057;
         }
+
         .container {
             max-width: 1200px;
             margin: 2rem auto;
             padding: 0 1rem;
         }
+
         .content {
             background: white;
             padding: 2rem;
             border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
         }
+
         .content h2 {
             margin-top: 0;
             color: #333;
         }
-        .playbook-list, .inventory-list {
+
+        .playbook-list,
+        .inventory-list {
             margin-top: 2rem;
         }
-        .playbook-item, .host-item {
+
+        .playbook-item,
+        .host-item {
             background: #f8f9fa;
             padding: 1rem;
             margin-bottom: 1rem;
             border-radius: 4px;
             border-left: 4px solid #007bff;
         }
-        .playbook-item h3, .host-item h3 {
+
+        .playbook-item h3,
+        .host-item h3 {
             margin: 0 0 0.5rem 0;
         }
+
         .btn {
             background-color: #007bff;
             color: white;
@@ -85,33 +103,43 @@
             cursor: pointer;
             margin-right: 0.5rem;
         }
+
         .btn:hover {
             background-color: #0056b3;
         }
+
         .btn-danger {
             background-color: #dc3545;
         }
+
         .btn-danger:hover {
             background-color: #c82333;
         }
+
         .form-group {
             margin-bottom: 1rem;
         }
+
         .form-group label {
             display: block;
             margin-bottom: 0.5rem;
             font-weight: bold;
         }
-        .form-group input, .form-group textarea, .form-group select {
+
+        .form-group input,
+        .form-group textarea,
+        .form-group select {
             width: 100%;
             padding: 0.5rem;
             border: 1px solid #ccc;
             border-radius: 4px;
         }
+
         .form-group textarea {
             height: 200px;
             font-family: monospace;
         }
+
         .modal {
             display: none;
             position: fixed;
@@ -120,9 +148,10 @@
             top: 0;
             width: 100%;
             height: 100%;
-            background-color: rgba(0,0,0,0.4);
+            background-color: rgba(0, 0, 0, 0.4);
             overflow: auto;
         }
+
         .modal-content {
             background-color: #fefefe;
             margin: 5% auto;
@@ -131,11 +160,13 @@
             border-radius: 8px;
             width: 80%;
             max-width: 600px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
         }
+
         .execution-list {
             margin-top: 2rem;
         }
+
         .execution-item {
             background: #f8f9fa;
             padding: 1rem;
@@ -143,27 +174,34 @@
             border-radius: 4px;
             border-left: 4px solid #17a2b8;
         }
+
         .execution-item h3 {
             margin: 0 0 0.5rem 0;
             color: #333;
         }
+
         .execution-item .status {
             font-weight: bold;
         }
+
         .execution-item .status.success {
             color: #28a745;
         }
+
         .execution-item .status.failed {
             color: #dc3545;
         }
+
         .execution-item .status.running {
             color: #ffc107;
         }
+
         .execution-details {
             margin-top: 0.5rem;
             font-size: 0.9em;
             color: #666;
         }
+
         .execution-results {
             margin-top: 1rem;
             background: #fff;
@@ -175,6 +213,7 @@
             font-family: monospace;
             white-space: pre-wrap;
         }
+
         .close {
             color: #aaa;
             float: right;
@@ -182,11 +221,13 @@
             font-weight: bold;
             cursor: pointer;
         }
+
         .close:hover {
             color: black;
         }
     </style>
 </head>
+
 <body>
     <div class="header">
         <h1>{{.Title}}</h1>
@@ -234,15 +275,16 @@
                 <div class="form-group">
                     <label>Log Level:</label>
                     <select id="setting-log-level">
-                        <option value="debug" {{if eq .Config.LogLevel "debug"}}selected{{end}}>Debug</option>
-                        <option value="info" {{if eq .Config.LogLevel "info"}}selected{{end}}>Info</option>
-                        <option value="warn" {{if eq .Config.LogLevel "warn"}}selected{{end}}>Warn</option>
-                        <option value="error" {{if eq .Config.LogLevel "error"}}selected{{end}}>Error</option>
+                        <option value="debug" {{if eq .Config.LogLevel "debug" }}selected{{end}}>Debug</option>
+                        <option value="info" {{if eq .Config.LogLevel "info" }}selected{{end}}>Info</option>
+                        <option value="warn" {{if eq .Config.LogLevel "warn" }}selected{{end}}>Warn</option>
+                        <option value="error" {{if eq .Config.LogLevel "error" }}selected{{end}}>Error</option>
                     </select>
                 </div>
                 <div class="form-group">
                     <label for="setting-verbose">Verbose Output:</label>
-                    <input type="checkbox" id="setting-verbose" {{if .Config.Verbose}}checked{{end}} style="width: auto;">
+                    <input type="checkbox" id="setting-verbose" {{if .Config.Verbose}}checked{{end}}
+                        style="width: auto;">
                 </div>
                 <div class="form-group">
                     <label for="setting-max-parallel">Max Parallel Executions:</label>
@@ -254,7 +296,8 @@
                 </div>
                 <div class="form-group">
                     <label for="setting-ssh-keepalive">Enable SSH Keep-Alive:</label>
-                    <input type="checkbox" id="setting-ssh-keepalive" {{if .Config.SSHKeepAlive}}checked{{end}} style="width: auto;">
+                    <input type="checkbox" id="setting-ssh-keepalive" {{if .Config.SSHKeepAlive}}checked{{end}}
+                        style="width: auto;">
                 </div>
                 <div class="form-group">
                     <label for="setting-keepalive-duration">Keep-Alive Duration (seconds):</label>
@@ -262,11 +305,11 @@
                 </div>
                 <!-- Store inventories path but read-only for now via web to prevent fs abuse -->
                 <div class="form-group">
-                     <label>Inventories File Path:</label>
-                     <input type="text" value="{{.Config.InventoriesFile}}" disabled style="background-color: #eee;">
-                     <small>To change this, modify the config file directly or use CLI flags.</small>
+                    <label>Inventories File Path:</label>
+                    <input type="text" value="{{.Config.InventoriesFile}}" disabled style="background-color: #eee;">
+                    <small>To change this, modify the config file directly or use CLI flags.</small>
                 </div>
-                
+
                 <button type="submit" class="btn">Save Settings</button>
             </form>
             {{else}}
@@ -328,17 +371,21 @@
                 <div class="form-group">
                     <label for="host-sudo-password">Sudo Password (optional):</label>
                     <input type="password" id="host-sudo-password">
-                    <small style="color: #666;">Password for sudo operations. Required if NOPASSWD sudo is not configured.</small>
+                    <small style="color: #666;">Password for sudo operations. Required if NOPASSWD sudo is not
+                        configured.</small>
                 </div>
                 <div class="form-group">
                     <label for="host-key-file">Key File:</label>
                     <div style="display: flex; gap: 0.5rem;">
-                         <select id="host-key-file-select" onchange="document.getElementById('host-key-file').value = this.value" style="flex: 1;">
+                        <select id="host-key-file-select"
+                            onchange="document.getElementById('host-key-file').value = this.value" style="flex: 1;">
                             <option value="">Select a key...</option>
                         </select>
-                         <button type="button" class="btn" style="padding: 0.5rem;" onclick="loadSSHKeys()" title="Refresh Keys">🔄</button>
+                        <button type="button" class="btn" style="padding: 0.5rem;" onclick="loadSSHKeys()"
+                            title="Refresh Keys">🔄</button>
                     </div>
-                    <input type="text" id="host-key-file" placeholder="Or enter path manually" style="margin-top: 0.5rem;">
+                    <input type="text" id="host-key-file" placeholder="Or enter path manually"
+                        style="margin-top: 0.5rem;">
                 </div>
                 <div class="form-group">
                     <label for="host-auth-method">Auth Method:</label>
@@ -351,6 +398,23 @@
                     <label for="host-groups">Groups:</label>
                     <input type="text" id="host-groups">
                 </div>
+                <div class="form-group">
+                    <label for="host-connector-type">Connector Type:</label>
+                    <select id="host-connector-type">
+                        <option value="">Default (SSH)</option>
+                        <option value="ssh">SSH</option>
+                        <option value="winrm">WinRM</option>
+                        <option value="local">Local</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="host-metadata">Metadata (JSON):</label>
+                    <textarea id="host-metadata" rows="3" placeholder='{"key": "value"}'></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="host-tags">Tags (JSON):</label>
+                    <textarea id="host-tags" rows="3" placeholder='{"key": "value"}'></textarea>
+                </div>
                 <button type="submit" class="btn">Save Host</button>
             </form>
         </div>
@@ -361,10 +425,11 @@
             <span class="close" onclick="closeModal()">&times;</span>
             <h3 id="plan-modal-title">Execution Plan</h3>
             <div id="plan-results">
-                 <pre id="plan-results-content" style="background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; max-height: 400px; overflow-y: auto; white-space: pre-wrap; font-family: monospace;"></pre>
+                <pre id="plan-results-content"
+                    style="background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; max-height: 400px; overflow-y: auto; white-space: pre-wrap; font-family: monospace;"></pre>
             </div>
             <div style="margin-top: 15px; text-align: right;">
-                 <button class="btn" style="background-color: #6c757d;" onclick="closeModal()">Close</button>
+                <button class="btn" style="background-color: #6c757d;" onclick="closeModal()">Close</button>
             </div>
         </div>
     </div>
@@ -373,14 +438,14 @@
         let editingPlaybookId = null;
         let editingHostId = null;
 
-        document.addEventListener('DOMContentLoaded', function() {
-            {{if eq .Title "Playbook Management"}}
+        document.addEventListener('DOMContentLoaded', function () {
+            {{ if eq .Title "Playbook Management" }}
             loadPlaybooks();
-            {{else if eq .Title "Inventory Management"}}
+            {{ else if eq .Title "Inventory Management" }}
             loadInventory();
-            {{else if eq .Title "Execution History"}}
+            {{ else if eq .Title "Execution History" }}
             loadExecutions();
-            {{end}}
+            {{ end }}
         });
 
         function showCreatePlaybookModal() {
@@ -419,17 +484,17 @@
                     const select = document.getElementById('host-key-file-select');
                     // Save current selection if valid
                     const currentVal = document.getElementById('host-key-file').value;
-                    
+
                     select.innerHTML = '<option value="">Select a key...</option>';
-                    
+
                     data.keys.forEach(key => {
                         const opt = document.createElement('option');
                         opt.value = key;
                         // Show only filename for brevity, but value is full path
-                        opt.textContent = key.split(/[\\/]/).pop(); 
+                        opt.textContent = key.split(/[\\/]/).pop();
                         select.appendChild(opt);
                     });
-                    
+
                     // If current text matches an option, select it
                     // Or if specific logic needed, add here.
                 })
@@ -460,6 +525,9 @@
                         document.getElementById('host-key-file').value = host.key_file;
                         document.getElementById('host-auth-method').value = host.auth_method;
                         document.getElementById('host-groups').value = host.groups;
+                        document.getElementById('host-connector-type').value = host.connector_type || "";
+                        document.getElementById('host-metadata').value = host.metadata || "";
+                        document.getElementById('host-tags').value = host.tags || "";
                         document.getElementById('host-modal').style.display = 'block';
                     }
                 });
@@ -471,7 +539,7 @@
             document.getElementById('plan-modal').style.display = 'none';
         }
 
-        document.getElementById('playbook-form').addEventListener('submit', function(e) {
+        document.getElementById('playbook-form').addEventListener('submit', function (e) {
             e.preventDefault();
             const data = {
                 name: document.getElementById('playbook-name').value,
@@ -485,18 +553,18 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(data)
             })
-            .then(response => response.json())
-            .then(result => {
-                if (result.error) {
-                    alert('Error: ' + result.error);
-                } else {
-                    closeModal();
-                    loadPlaybooks();
-                }
-            });
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error: ' + result.error);
+                    } else {
+                        closeModal();
+                        loadPlaybooks();
+                    }
+                });
         });
 
-        document.getElementById('host-form').addEventListener('submit', function(e) {
+        document.getElementById('host-form').addEventListener('submit', function (e) {
             e.preventDefault();
             const data = {
                 id: document.getElementById('host-id').value,
@@ -507,7 +575,10 @@
                 sudo_password: document.getElementById('host-sudo-password').value,
                 key_file: document.getElementById('host-key-file').value,
                 auth_method: document.getElementById('host-auth-method').value,
-                groups: document.getElementById('host-groups').value
+                groups: document.getElementById('host-groups').value,
+                connector_type: document.getElementById('host-connector-type').value,
+                metadata: document.getElementById('host-metadata').value,
+                tags: document.getElementById('host-tags').value
             };
             const method = editingHostId ? 'PUT' : 'POST';
             const url = editingHostId ? `/api/v1/inventory/${editingHostId}` : '/api/v1/inventory';
@@ -516,16 +587,16 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(data)
             })
-            .then(response => response.json())
-            .then(result => {
-                if (result.error) {
-                    alert('Error: ' + result.error);
-                } else {
-                    closeModal();
-                    const selector = document.getElementById('selector-filter').value.trim();
-                    loadInventory(selector);
-                }
-            });
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error: ' + result.error);
+                    } else {
+                        closeModal();
+                        const selector = document.getElementById('selector-filter').value.trim();
+                        loadInventory(selector);
+                    }
+                });
         });
 
         function loadPlaybooks() {
@@ -562,14 +633,14 @@
                     list.innerHTML = '';
                     // Handle both 'hosts' (standard) and potential 'items' (legacy/API variation)
                     const hosts = data.hosts || data.items || [];
-                    
+
                     hosts.forEach(host => {
                         const item = document.createElement('div');
                         item.className = 'host-item';
-                        
+
                         if (host.type === 'range') {
-                             item.style.borderLeftColor = '#28a745'; // Green for ranges
-                             item.innerHTML = `
+                            item.style.borderLeftColor = '#28a745'; // Green for ranges
+                            item.innerHTML = `
                                 <h3>${host.id} <small>(Range)</small></h3>
                                 <p>
                                     <strong>Count:</strong> ${host.count} | 
@@ -582,19 +653,19 @@
                             `;
                         } else {
                             const isYaml = host.source === 'yaml';
-                            
+
                             // Build details string with proper formatting
                             const details = [];
                             details.push(`<strong>Address:</strong> ${host.address}:${host.port || 22}`);
                             if (host.user) details.push(`<strong>User:</strong> ${host.user}`);
-                            
+
                             // Show auth method, default to password if not specified
                             const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
                             details.push(`<strong>Auth:</strong> ${authMethod}`);
-                            
+
                             if (host.groups) details.push(`<strong>Groups:</strong> ${host.groups}`);
                             details.push(`<strong>Status:</strong> ${host.status || 'unknown'}`);
-                            
+
                             item.innerHTML = `
                                 <h3>${host.id} <small>(${host.source})</small></h3>
                                 <p>${details.join(' | ')}</p>
@@ -626,24 +697,24 @@
 
         function executePlaybook(id) {
             if (confirm('Execute this playbook?')) {
-                fetch(`/api/v1/playbooks/${id}/execute`, { 
+                fetch(`/api/v1/playbooks/${id}/execute`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' }
                 })
-                .then(response => response.json())
-                .then(result => {
-                    if (result.error) {
-                        alert('Error: ' + result.error);
-                    } else {
-                        alert(`Playbook execution started!\nExecution ID: ${result.execution_id}`);
-                        // Optionally redirect to executions page
-                        // window.location.href = '/manage/executions';
-                    }
-                })
-                .catch(error => {
-                    console.error('Error executing playbook:', error);
-                    alert('Error executing playbook');
-                });
+                    .then(response => response.json())
+                    .then(result => {
+                        if (result.error) {
+                            alert('Error: ' + result.error);
+                        } else {
+                            alert(`Playbook execution started!\nExecution ID: ${result.execution_id}`);
+                            // Optionally redirect to executions page
+                            // window.location.href = '/manage/executions';
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error executing playbook:', error);
+                        alert('Error executing playbook');
+                    });
             }
         }
 
@@ -651,22 +722,22 @@
             document.getElementById('plan-results-content').textContent = 'Generating plan...';
             document.getElementById('plan-modal').style.display = 'block';
 
-            fetch(`/api/v1/playbooks/${id}/plan`, { 
+            fetch(`/api/v1/playbooks/${id}/plan`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' }
             })
-            .then(response => response.json())
-            .then(result => {
-                if (result.error) {
-                    document.getElementById('plan-results-content').textContent = 'Error: ' + result.error;
-                } else {
-                    document.getElementById('plan-results-content').textContent = result.plan;
-                }
-            })
-            .catch(error => {
-                console.error('Error generating plan:', error);
-                document.getElementById('plan-results-content').textContent = 'Error generating plan';
-            });
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        document.getElementById('plan-results-content').textContent = 'Error: ' + result.error;
+                    } else {
+                        document.getElementById('plan-results-content').textContent = result.plan;
+                    }
+                })
+                .catch(error => {
+                    console.error('Error generating plan:', error);
+                    document.getElementById('plan-results-content').textContent = 'Error generating plan';
+                });
         }
 
         function deleteHost(id) {
@@ -697,9 +768,9 @@
                 const data = JSON.parse(jsonString);
                 // Handle case where it's just an error string or valid JSON but not our struct
                 if (!data || typeof data !== 'object') return `<pre>${jsonString}</pre>`;
-                
+
                 let html = '<div class="execution-logs" style="font-family: \'Consolas\', \'Monaco\', monospace; background: #1e1e1e; color: #d4d4d4; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 13px; line-height: 1.5;">';
-                
+
                 // Show overall stats if available
                 if (data.Duration !== undefined) {
                     html += `<div style="margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 10px; display: flex; gap: 15px;">
@@ -717,13 +788,13 @@
                         const status = r.Skipped ? 'SKIPPED' : (r.Success ? (r.Changed ? 'CHANGED' : 'OK') : 'FAILED');
                         const color = r.Skipped ? '#c586c0' : (r.Success ? (r.Changed ? '#569cd6' : '#6a9955') : '#f44747');
                         const stepName = r.StepName ? r.StepName : (r.ModuleName || 'Unknown Step');
-                        
+
                         html += `<div style="margin-bottom: 8px;">
                             <span style="color: ${color}; font-weight: bold; display: inline-block; width: 70px;">[${status}]</span> 
                             <span style="color: #dcdcaa; font-weight: bold;">${stepName}</span> 
                             <span style="color: #808080;">(${r.ModuleName})</span>
                         </div>`;
-                        
+
                         if (r.Message) {
                             const lines = r.Message.split('\n');
                             lines.forEach(line => {
@@ -732,7 +803,7 @@
                                 }
                             });
                         }
-                        
+
                         if (r.ErrorMessage) {
                             html += `<div style="margin-left: 74px; color: #f44747;">Error: ${r.ErrorMessage}</div>`;
                         } else if (r.Error) {
@@ -746,15 +817,15 @@
                                 errStr = String(r.Error);
                             }
                             html += `<div style="margin-left: 74px; color: #f44747;">Error: ${errStr}</div>`;
-                            
+
                             // Visualize detailed error structure if possible
                             if (r.Error && r.Error.help) {
                                 html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${r.Error.help}</div>`;
-                             }
+                            }
                         }
                     });
                 } else if (data.error) {
-                     html += `<div style="color: #f44747;">${data.error}</div>`;
+                    html += `<div style="color: #f44747;">${data.error}</div>`;
                 }
 
                 html += '</div>';
@@ -780,10 +851,10 @@
                         const item = document.createElement('div');
                         item.className = 'execution-item';
                         const statusClass = exec.status.toLowerCase();
-                        
+
                         // Use our new formatter
                         const resultsHtml = exec.results ? formatExecutionResults(exec.results) : '';
-                        
+
                         const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${exec.id})">Stop</button>` : '';
                         item.innerHTML = `
                             <h3>Execution #${exec.id}</h3>
@@ -810,9 +881,9 @@
         // Settings Form Handler
         const settingsForm = document.getElementById('settings-form');
         if (settingsForm) {
-            settingsForm.addEventListener('submit', function(e) {
+            settingsForm.addEventListener('submit', function (e) {
                 e.preventDefault();
-                
+
                 const data = {
                     LogLevel: document.getElementById('setting-log-level').value,
                     Verbose: document.getElementById('setting-verbose').checked,
@@ -827,20 +898,20 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(data)
                 })
-                .then(response => response.json())
-                .then(result => {
-                    if (result.error) {
-                        alert('Error: ' + result.error);
-                    } else {
-                        alert(result.message || 'Settings updated successfully.');
-                        // Reload to reflect potential changes
-                        location.reload();
-                    }
-                })
-                .catch(error => {
-                    console.error('Error updating settings:', error);
-                    alert('Error updating settings');
-                });
+                    .then(response => response.json())
+                    .then(result => {
+                        if (result.error) {
+                            alert('Error: ' + result.error);
+                        } else {
+                            alert(result.message || 'Settings updated successfully.');
+                            // Reload to reflect potential changes
+                            location.reload();
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error updating settings:', error);
+                        alert('Error updating settings');
+                    });
             });
         }
 

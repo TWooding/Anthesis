@@ -433,18 +433,22 @@ func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				// Single host
 				metadataBytes, _ := json.Marshal(host.Metadata)
 				metadataStr := string(metadataBytes)
+				tagsBytes, _ := json.Marshal(host.Tags)
+				tagsStr := string(tagsBytes)
 				result = append(result, gin.H{
-					"type":        "host",
-					"id":          host.ID,
-					"address":     host.Address,
-					"port":        host.Port,
-					"user":        host.User,
-					"key_file":    host.KeyFile,
-					"auth_method": host.AuthMethod,
-					"groups":      strings.Join(host.Groups, ","),
-					"metadata":    metadataStr,
-					"status":      "unknown", // TODO: get actual status
-					"source":      "yaml",
+					"type":           "host",
+					"id":             host.ID,
+					"address":        host.Address,
+					"port":           host.Port,
+					"user":           host.User,
+					"key_file":       host.KeyFile,
+					"auth_method":    host.AuthMethod,
+					"groups":         strings.Join(host.Groups, ","),
+					"metadata":       metadataStr,
+					"tags":           tagsStr,
+					"connector_type": host.ConnectorType,
+					"status":         "unknown", // TODO: get actual status
+					"source":         "yaml",
 				})
 				i++
 			}
@@ -550,16 +554,18 @@ func (s *Server) GetInventory(c *gin.Context) {
 // addHost adds a new host to the inventory
 func (s *Server) AddHost(c *gin.Context) {
 	var req struct {
-		ID           string `json:"id" binding:"required"`
-		Address      string `json:"address" binding:"required"`
-		Port         int    `json:"port"`
-		User         string `json:"user"`
-		Password     string `json:"password"`
-		SudoPassword string `json:"sudo_password"`
-		KeyFile      string `json:"key_file"`
-		AuthMethod   string `json:"auth_method"`
-		Groups       string `json:"groups"`
-		Metadata     string `json:"metadata"`
+		ID            string `json:"id" binding:"required"`
+		Address       string `json:"address" binding:"required"`
+		Port          int    `json:"port"`
+		User          string `json:"user"`
+		Password      string `json:"password"`
+		SudoPassword  string `json:"sudo_password"`
+		KeyFile       string `json:"key_file"`
+		AuthMethod    string `json:"auth_method"`
+		Groups        string `json:"groups"`
+		Metadata      string `json:"metadata"`
+		Tags          string `json:"tags"`
+		ConnectorType string `json:"connector_type"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -587,8 +593,8 @@ func (s *Server) AddHost(c *gin.Context) {
 	err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", req.ID).Scan(&existingID)
 	if err == nil {
 		// Host exists, update it (UPSERT pattern for idempotency)
-		_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.ID)
+		_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.ID)
 		if err != nil {
 			s.logger.Error("Failed to update host", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -606,9 +612,9 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	// Host doesn't exist, create new one
-	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.ID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata)
+	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.ID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType)
 	if err != nil {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
@@ -629,17 +635,19 @@ func (s *Server) UpdateHost(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
-		ID           string `json:"id"`
-		Address      string `json:"address" binding:"required"`
-		Port         int    `json:"port"`
-		User         string `json:"user"`
-		Password     string `json:"password"`
-		SudoPassword string `json:"sudo_password"`
-		KeyFile      string `json:"key_file"`
-		AuthMethod   string `json:"auth_method"`
-		Groups       string `json:"groups"`
-		Metadata     string `json:"metadata"`
-		Status       string `json:"status"`
+		ID            string `json:"id"`
+		Address       string `json:"address" binding:"required"`
+		Port          int    `json:"port"`
+		User          string `json:"user"`
+		Password      string `json:"password"`
+		SudoPassword  string `json:"sudo_password"`
+		KeyFile       string `json:"key_file"`
+		AuthMethod    string `json:"auth_method"`
+		Groups        string `json:"groups"`
+		Metadata      string `json:"metadata"`
+		Tags          string `json:"tags"`
+		ConnectorType string `json:"connector_type"`
+		Status        string `json:"status"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -657,8 +665,8 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		updateID = req.ID
 	}
 
-	_, err := s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		updateID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Status, id)
+	_, err := s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		updateID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -710,7 +718,8 @@ func (s *Server) GetExecutions(c *gin.Context) {
 	var executions []gin.H
 	for rows.Next() {
 		var id, playbookId int
-		var playbookName, status, startedAt, results string
+		var status, startedAt string
+		var playbookName, results sql.NullString
 		var finishedAt sql.NullString
 		err := rows.Scan(&id, &playbookId, &playbookName, &status, &startedAt, &finishedAt, &results)
 		if err != nil {
@@ -722,13 +731,23 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			finishedAtStr = finishedAt.String
 		}
 
+		playbookNameStr := ""
+		if playbookName.Valid {
+			playbookNameStr = playbookName.String
+		}
+
+		resultsStr := ""
+		if results.Valid {
+			resultsStr = results.String
+		}
+
 		// Clean and format results
-		formattedResults := s.sanitizeAndFormatJSONString(results)
+		formattedResults := s.sanitizeAndFormatJSONString(resultsStr)
 
 		executions = append(executions, gin.H{
 			"id":            id,
 			"playbook_id":   playbookId,
-			"playbook_name": playbookName,
+			"playbook_name": playbookNameStr,
 			"status":        status,
 			"started_at":    startedAt,
 			"finished_at":   finishedAtStr,
@@ -1352,7 +1371,7 @@ func (s *Server) Start() error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Server) loadDatabaseHostsIntoInventory() error {
-	rows, err := s.db.Query("SELECT id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata FROM hosts")
+	rows, err := s.db.Query("SELECT id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type FROM hosts")
 	if err != nil {
 		return fmt.Errorf("failed to query hosts from database: %w", err)
 	}
@@ -1399,10 +1418,10 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 	})
 
 	for rows.Next() {
-		var id, address, user, password, keyFile, authMethod, groupsStr, metadataStr string
-		var sudoPassword sql.NullString
+		var id, address, user, password, keyFile, authMethod, groupsStr string
+		var sudoPassword, connectorType, metadataStr, tagsStr sql.NullString
 		var port int
-		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr)
+		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr, &tagsStr, &connectorType)
 		if err != nil {
 			s.logger.Error("Failed to scan host row", "error", err)
 			continue
@@ -1420,10 +1439,19 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 
 		// Parse metadata
 		var metadata map[string]string
-		if metadataStr != "" {
-			if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
+		if metadataStr.Valid && metadataStr.String != "" {
+			if err := json.Unmarshal([]byte(metadataStr.String), &metadata); err != nil {
 				s.logger.Error("Failed to parse metadata", "host_id", id, "error", err)
 				metadata = make(map[string]string)
+			}
+		}
+
+		// Parse tags
+		var tags map[string]string
+		if tagsStr.Valid && tagsStr.String != "" {
+			if err := json.Unmarshal([]byte(tagsStr.String), &tags); err != nil {
+				s.logger.Error("Failed to parse tags", "host_id", id, "error", err)
+				tags = make(map[string]string)
 			}
 		}
 
@@ -1433,17 +1461,25 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			sudoPass = sudoPassword.String
 		}
 
+		// Extract connector type if valid
+		cType := ""
+		if connectorType.Valid {
+			cType = connectorType.String
+		}
+
 		host := &inventory.Host{
-			ID:           id,
-			Address:      address,
-			Port:         port,
-			User:         user,
-			Password:     password,
-			SudoPassword: sudoPass,
-			KeyFile:      keyFile,
-			AuthMethod:   authMethod,
-			Groups:       groups,
-			Metadata:     metadata,
+			ID:            id,
+			Address:       address,
+			Port:          port,
+			User:          user,
+			Password:      password,
+			SudoPassword:  sudoPass,
+			KeyFile:       keyFile,
+			AuthMethod:    authMethod,
+			Groups:        groups,
+			Metadata:      metadata,
+			Tags:          tags,
+			ConnectorType: cType,
 		}
 
 		dbInventory.AddHost(host)

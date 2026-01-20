@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
@@ -12,6 +13,7 @@ import (
 // ConditionEvaluator handles evaluation of conditional expressions
 type ConditionEvaluator struct {
 	variables map[string]interface{}
+	mutex     sync.RWMutex
 	logger    logger.Logger
 }
 
@@ -25,12 +27,16 @@ func NewConditionEvaluator(logger logger.Logger) *ConditionEvaluator {
 
 // RegisterVariable registers a variable for use in conditions
 func (ce *ConditionEvaluator) RegisterVariable(name string, value interface{}) {
+	ce.mutex.Lock()
+	defer ce.mutex.Unlock()
 	ce.variables[name] = value
 	ce.logger.Debug("Registered condition variable", "name", name)
 }
 
 // Evaluate evaluates a condition expression
 func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
+	ce.mutex.RLock()
+	defer ce.mutex.RUnlock()
 	if condition == "" {
 		return true, nil
 	}
@@ -138,4 +144,12 @@ func (ce *ConditionEvaluator) valueToString(value interface{}) string {
 	default:
 		return fmt.Sprintf("%v", v)
 	}
+}
+
+// GetVariable retrieves a variable value
+func (ce *ConditionEvaluator) GetVariable(name string) (interface{}, bool) {
+	ce.mutex.RLock()
+	defer ce.mutex.RUnlock()
+	val, exists := ce.variables[name]
+	return val, exists
 }
