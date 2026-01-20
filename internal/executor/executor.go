@@ -123,12 +123,13 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	}
 
 	for _, moduleConfig := range pb.Steps {
+		stepName := moduleConfig.Name
+		if stepName == "" {
+			stepName = moduleConfig.Module
+		}
+
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
-			stepName := moduleConfig.Name
-			if stepName == "" {
-				stepName = moduleConfig.Module
-			}
 			diag := diagnostic.ModuleNotFoundError(moduleConfig.Module, stepName, e.registry.List())
 			e.logger.ErrorDiagnostic(diag)
 			return nil, diag
@@ -162,7 +163,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		}
 
 		planned := PlannedModule{
-			Name:      moduleConfig.Module,
+			Name:      stepName,
 			Type:      moduleConfig.Module,
 			HostPlans: hostPlans,
 		}
