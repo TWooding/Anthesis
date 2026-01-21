@@ -2,8 +2,12 @@
 
 [![Go Report Card](https://goreportcard.com/badge/github.com/anthesis/anthesis)](https://goreportcard.com/report/github.com/anthesis/anthesis)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+![WIP](https://img.shields.io/badge/status-WIP-orange.svg)
+![Go](https://img.shields.io/badge/go-%2300ADD8.svg?&style=flat&logo=go&logoColor=white)
 
 Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and cloud-native architecture.
+
+**Note:** This project is a work in progress (WIP). Syntax and features may change without notice.
 
 ## Quickstart
 
@@ -18,7 +22,7 @@ kind: Playbook
 metadata:
   name: hello
   version: "1.0.0"
-targets: [local]
+targets: [localhost]
 steps:
   - name: greet
     module: debug
@@ -34,7 +38,7 @@ metadata:
   name: local
   
 hosts:
-  - id: localhost
+  - hostname: localhost
     address: 127.0.0.1
     connector_type: local
 EOF
@@ -193,7 +197,7 @@ metadata:
   description: "Production environment"
 
 hosts:
-  - id: web-01
+  - hostname: web-01
     address: 192.168.1.10
     port: 22
     user: admin
@@ -203,7 +207,7 @@ hosts:
     groups:
       - webservers
   
-  - id: app-01
+  - hostname: app-01
     address: 192.168.1.20
     port: 5986
     user: Administrator
