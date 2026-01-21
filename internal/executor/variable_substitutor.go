@@ -144,7 +144,7 @@ func (vs *VariableSubstitutor) substituteString(s string, variables map[string]i
 // resolveVariable resolves a variable reference like "var.field"
 func (vs *VariableSubstitutor) resolveVariable(varRef string, variables map[string]interface{}) (string, error) {
 	parts := strings.Split(varRef, ".")
-	
+
 	if len(parts) == 1 {
 		val, exists := variables[varRef]
 		if !exists {
