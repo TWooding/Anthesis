@@ -19,6 +19,18 @@ import (
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
+// expandTilde expands ~ to the user's home directory in a platform-agnostic way
+func expandTilde(path string) (string, error) {
+	if strings.HasPrefix(path, "~") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("failed to get user home directory: %w", err)
+		}
+		return strings.Replace(path, "~", home, 1), nil
+	}
+	return path, nil
+}
+
 // Executor manages the execution of playbooks
 type Executor struct {
 	logger              logger.Logger
@@ -473,7 +485,13 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 				}
 				if connType == connector.ConnectionTypeSSH {
 					if host.KeyFile != "" {
-						testConfig.PrivateKeyPath = host.KeyFile
+						expanded := host.KeyFile
+						if strings.HasPrefix(host.KeyFile, "~") {
+							if exp, err := expandTilde(host.KeyFile); err == nil {
+								expanded = exp
+							}
+						}
+						testConfig.PrivateKeyPath = expanded
 					}
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -507,7 +525,13 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 
 	if connType == connector.ConnectionTypeSSH {
 		if host.KeyFile != "" {
-			config.PrivateKeyPath = host.KeyFile
+			expanded := host.KeyFile
+			if strings.HasPrefix(host.KeyFile, "~") {
+				if exp, err := expandTilde(host.KeyFile); err == nil {
+					expanded = exp
+				}
+			}
+			config.PrivateKeyPath = expanded
 		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
 			config.PrivateKeyPath = defaultKey
 		}
@@ -561,7 +585,13 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 
 	if connType == connector.ConnectionTypeSSH {
 		if host.KeyFile != "" {
-			config.PrivateKeyPath = host.KeyFile
+			expanded := host.KeyFile
+			if strings.HasPrefix(host.KeyFile, "~") {
+				if exp, err := expandTilde(host.KeyFile); err == nil {
+					expanded = exp
+				}
+			}
+			config.PrivateKeyPath = expanded
 		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
 			config.PrivateKeyPath = defaultKey
 		}
