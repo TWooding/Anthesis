@@ -12,14 +12,15 @@ import (
 
 // Playbook represents the main configuration structure
 type Playbook struct {
-	APIVersion string   `yaml:"apiVersion,omitempty"`
-	Kind       string   `yaml:"kind,omitempty"`
-	Metadata   Metadata `yaml:"metadata" validate:"required"`
-	Targets    []string `yaml:"targets" validate:"required,dive,required"`
-	Parallel   int      `yaml:"parallel,omitempty"`
-	Steps      []Step   `yaml:"steps" validate:"required,dive"`
-	filename   string   // internal: source filename for error reporting
-	source     []byte   // internal: source content for error reporting
+	APIVersion string                 `yaml:"apiVersion,omitempty"`
+	Kind       string                 `yaml:"kind,omitempty"`
+	Metadata   Metadata               `yaml:"metadata" validate:"required"`
+	Vars       map[string]interface{} `yaml:"vars,omitempty"`
+	Targets    []string               `yaml:"targets" validate:"required,dive,required"`
+	Parallel   int                    `yaml:"parallel,omitempty"`
+	Steps      []Step                 `yaml:"steps" validate:"required,dive"`
+	filename   string                 // internal: source filename for error reporting
+	source     []byte                 // internal: source content for error reporting
 }
 
 // Metadata contains playbook metadata
@@ -34,7 +35,6 @@ type Metadata struct {
 type Step struct {
 	Name      string                 `yaml:"name,omitempty"`
 	Module    string                 `yaml:"module" validate:"required"`
-	Target    string                 `yaml:"target,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
 	Register  string                 `yaml:"register,omitempty"`
@@ -131,6 +131,9 @@ func (p *Playbook) Validate() error {
 	}
 	if p.Metadata.Version == "" {
 		return diagnostic.PlaybookMissingFieldError(filename, "metadata.version", source)
+	}
+	if p.Metadata.Description == "" {
+		return diagnostic.PlaybookMissingFieldError(filename, "metadata.description", source)
 	}
 	if len(p.Targets) == 0 {
 		return diagnostic.PlaybookNoTargetsError(filename, source)

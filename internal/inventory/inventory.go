@@ -650,6 +650,9 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 	if name == "" {
 		return fmt.Errorf("inventory metadata name is required")
 	}
+	if config.Metadata.Description == "" {
+		return fmt.Errorf("inventory metadata description is required")
+	}
 
 	m.logger.Debug("Adding inventory configuration", "name", name, "description", config.Metadata.Description)
 

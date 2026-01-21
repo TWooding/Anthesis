@@ -34,7 +34,6 @@ type FileConfig struct {
 	Owner      string            `yaml:"owner,omitempty" json:"owner,omitempty"`
 	Group      string            `yaml:"group,omitempty" json:"group,omitempty"`
 	Content    string            `yaml:"content,omitempty" json:"content,omitempty"`
-	Source     string            `yaml:"source,omitempty" json:"source,omitempty"` // Local file to copy
 	Backup     bool              `yaml:"backup,omitempty" json:"backup,omitempty"`
 	Recursive  bool              `yaml:"recursive,omitempty" json:"recursive,omitempty"`
 	Force      bool              `yaml:"force,omitempty" json:"force,omitempty"`
@@ -105,9 +104,6 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfg.Path))
 		if cfg.Content != "" {
 			changes = append(changes, "Set file content")
-		}
-		if cfg.Source != "" {
-			changes = append(changes, fmt.Sprintf("Copy file from %s", cfg.Source))
 		}
 		willChange = true
 	case "directory":
@@ -229,9 +225,6 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 	if content, ok := configMap["content"].(string); ok {
 		cfg.Content = content
 	}
-	if source, ok := configMap["source"].(string); ok {
-		cfg.Source = source
-	}
 	if backup, ok := configMap["backup"].(bool); ok {
 		cfg.Backup = backup
 	}
@@ -261,8 +254,8 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, conn connector.Conne
 			return false, fmt.Errorf("failed to create directory %s: %w", dir, err)
 		}
 
-		// Create empty file if no content/source
-		if cfg.Content == "" && cfg.Source == "" {
+		// Create empty file if no content
+		if cfg.Content == "" {
 			cmd := fmt.Sprintf("touch '%s'", cfg.Path)
 			if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 				return false, fmt.Errorf("failed to execute touch %s: %w", cfg.Path, err)
@@ -278,8 +271,6 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, conn connector.Conne
 			return false, fmt.Errorf("failed to write file content to %s: %w", cfg.Path, err)
 		}
 		changed = true
-	} else if cfg.Source != "" {
-		return false, fmt.Errorf("copying from source is not supported for remote connections yet")
 	}
 
 	return changed, nil

@@ -50,7 +50,12 @@ kind: Playbook                       # Always "Playbook"
 metadata:
   name: playbook-name                # Lowercase, hyphens allowed
   version: "1.0.0"                   # Must be quoted
-  description: "What this does"      # Optional but recommended
+  description: "What this does"      # Required for documentation
+
+vars:                                # Optional: Playbook-level variables
+  app_user: "appuser"
+  app_port: 8080
+  environment: "production"
 
 parallel: 10                         # Optional: Max concurrent hosts (default: 0 = unlimited)
 
@@ -83,7 +88,6 @@ Each step in a playbook follows this structure:
 ```yaml
 - name: descriptive-step-name        # Optional: For logging/debugging
   module: module-name                # Required: debug, file, package, service, shell, transfer
-  target: specific-group             # Optional: Override playbook targets
   depends_on:                        # Optional: Dependencies
     - previous-step-name
     - another-step
@@ -97,7 +101,6 @@ Each step in a playbook follows this structure:
 
 - `name`: Human-readable identifier for the step
 - `module`: One of: `debug`, `file`, `package`, `service`, `shell`, `transfer`
-- `target`: Override which hosts/groups to run on
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
@@ -297,14 +300,6 @@ Manage files and directories.
       port=8080
       debug=false
 
-# Copy a file from local machine
-- name: deploy-file
-  module: file
-  config:
-    path: /opt/myapp/app.jar         # Destination on remote
-    source: ./build/app.jar          # Source on local machine
-    state: file
-
 # Delete a file or directory
 - name: cleanup
   module: file
@@ -361,7 +356,7 @@ Copy files from the local host to remote machines.
 Install and manage software packages.
 
 ```yaml
-# Install a single package
+# Install packages
 - name: install-nginx
   module: package
   config:
@@ -473,23 +468,73 @@ Execute shell commands.
 
 ## Variables and Facts
 
-### Using Variables
+### Playbook Variables
 
-Variables use `{{ variable_name }}` syntax:
+Define variables in the playbook's `vars` section:
 
 ```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: my-playbook
+  version: "1.0.0"
+  description: "Example with variables"
+
+vars:
+  app_user: "appuser"
+  app_port: 8080
+  install_path: "/opt/myapp"
+
+targets:
+  - production
+
 steps:
   - name: show-variable
     module: debug
     config:
-      message: "User is {{ app_user }}"
+      message: "User is {{ app_user }} on port {{ app_port }}"
 
   - name: create-user-dir
     module: file
     config:
-      path: "/home/{{ app_user }}"
+      path: "{{ install_path }}"
       state: directory
 ```
+
+### Registered Variables
+
+You can save step results using `register` and access them in subsequent steps:
+
+```yaml
+steps:
+  - name: get-hostname
+    module: shell
+    register: hostname_result
+    config:
+      command: "hostname"
+
+  - name: show-hostname
+    module: debug
+    config:
+      message: "Hostname is {{ hostname_result.stdout }}"
+```
+
+**Register Result Structure:**
+
+Registered variables contain the following fields:
+- `{{ variable.stdout }}` - Standard output from the command
+- `{{ variable.stderr }}` - Standard error output
+- `{{ variable.exit_code }}` - Command exit code (0 = success)
+- `{{ variable.changed }}` - Boolean indicating if step made changes
+
+### Using Variables
+
+Variables use `{{ variable_name }}` syntax and can come from:
+1. Playbook `vars` section
+2. Inventory group variables
+3. Inventory host variables
+4. Registered step results
+5. System facts
 
 ### System Facts
 

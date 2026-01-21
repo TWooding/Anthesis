@@ -64,36 +64,40 @@ func (p *PackageModule) Validate(config any) error {
 		return diagnostic.ModuleValidationError("package", "configuration must be a map")
 	}
 
-	// Check if it's a single package or multiple packages
-	if packages, exists := configMap["packages"]; exists {
-		packagesList, ok := packages.([]interface{})
+	// Only array-based syntax is supported now
+	packages, exists := configMap["packages"]
+	if !exists {
+		return diagnostic.ModuleValidationError("package", "packages field is required (must be a list)")
+	}
+
+	packagesList, ok := packages.([]interface{})
+	if !ok {
+		return fmt.Errorf("packages must be a list")
+	}
+
+	if len(packagesList) == 0 {
+		return fmt.Errorf("packages list cannot be empty")
+	}
+
+	for i, pkg := range packagesList {
+		pkgMap, ok := pkg.(map[string]interface{})
 		if !ok {
-			return fmt.Errorf("packages must be a list")
+			return fmt.Errorf("package %d must be a map", i)
 		}
 
-		for i, pkg := range packagesList {
-			pkgMap, ok := pkg.(map[string]interface{})
-			if !ok {
-				return fmt.Errorf("package %d must be a map", i)
-			}
-
-			if err := p.validateSinglePackage(pkgMap); err != nil {
-				return fmt.Errorf("package %d: %w", i, err)
-			}
+		if err := p.validateSinglePackage(pkgMap); err != nil {
+			return fmt.Errorf("package %d: %w", i, err)
 		}
+	}
 
-		if packageManager, exists := configMap["package_manager"]; exists {
-			pm, ok := packageManager.(string)
-			if !ok {
-				return fmt.Errorf("package_manager must be a string")
-			}
-			if !isValidPackageManager(pm) {
-				return fmt.Errorf("invalid package_manager: %s", pm)
-			}
+	if packageManager, exists := configMap["package_manager"]; exists {
+		pm, ok := packageManager.(string)
+		if !ok {
+			return fmt.Errorf("package_manager must be a string")
 		}
-	} else {
-		// Single package configuration
-		return p.validateSinglePackage(configMap)
+		if !isValidPackageManager(pm) {
+			return fmt.Errorf("invalid package_manager: %s", pm)
+		}
 	}
 
 	return nil
@@ -133,38 +137,23 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 	changes := []string{}
 	willChange := true
 
-	if packages, exists := configMap["packages"]; exists {
-		packagesList := packages.([]interface{})
-		for _, pkg := range packagesList {
-			pkgMap := pkg.(map[string]interface{})
-			name := pkgMap["name"].(string)
-			state := pkgMap["state"].(string)
-
-			switch state {
-			case "present":
-				changes = append(changes, fmt.Sprintf("Install package %s", name))
-			case "absent":
-				changes = append(changes, fmt.Sprintf("Remove package %s", name))
-			case "latest":
-				changes = append(changes, fmt.Sprintf("Install/upgrade package %s to latest", name))
-			}
-		}
-	} else {
-		// Single package
-		name := configMap["name"].(string)
-		state := configMap["state"].(string)
+	packagesList := configMap["packages"].([]interface{})
+	for _, pkg := range packagesList {
+		pkgMap := pkg.(map[string]interface{})
+		name := pkgMap["name"].(string)
+		state := pkgMap["state"].(string)
 
 		switch state {
-		// Log with version number if provided
 		case "present":
-			changes = append(changes, fmt.Sprintf("Install package %s ", name))
-			if version, exists := configMap["version"]; exists {
-				changes = append(changes, fmt.Sprintf("Version: %s", version))
+			msg := fmt.Sprintf("Install package %s", name)
+			if version, exists := pkgMap["version"]; exists {
+				msg += fmt.Sprintf(" (version: %s)", version)
 			}
+			changes = append(changes, msg)
 		case "absent":
-			changes = append(changes, fmt.Sprintf("Uninstall package %s", name))
+			changes = append(changes, fmt.Sprintf("Remove package %s", name))
 		case "latest":
-			changes = append(changes, fmt.Sprintf("Upgrade package %s", name))
+			changes = append(changes, fmt.Sprintf("Install/upgrade package %s to latest", name))
 		}
 	}
 
@@ -245,48 +234,25 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		packageManager = specifiedPM
 	}
 
-	if packages, exists := configMap["packages"]; exists {
-		// Handle multiple packages
-		packagesList, ok := packages.([]interface{})
+	// Handle packages
+	packagesList, ok := configMap["packages"].([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("packages must be a list")
+	}
+
+	for _, pkg := range packagesList {
+		pkgMap, ok := pkg.(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("packages must be a list")
+			return nil, fmt.Errorf("package must be a map, got %T", pkg)
 		}
 
-		for _, pkg := range packagesList {
-			pkgMap, ok := pkg.(map[string]interface{})
-			if !ok {
-				return nil, fmt.Errorf("package must be a map, got %T", pkg)
-			}
-
-			name, ok := pkgMap["name"].(string)
-			if !ok {
-				return nil, fmt.Errorf("package name is required")
-			}
-
-			state := "present"
-			if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
-				state = stateVal
-			}
-
-			pkgChanged, err := p.handlePackage(ctx, conn, packageManager, name, state, escConfig)
-			if err != nil {
-				return nil, err
-			}
-
-			if pkgChanged {
-				changed = true
-				results = append(results, fmt.Sprintf("Package %s %s", name, state))
-			}
-		}
-	} else {
-		// Handle single package
-		name, ok := configMap["name"].(string)
+		name, ok := pkgMap["name"].(string)
 		if !ok {
 			return nil, fmt.Errorf("package name is required")
 		}
 
 		state := "present"
-		if stateVal, ok := configMap["state"].(string); ok && stateVal != "" {
+		if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
 			state = stateVal
 		}
 

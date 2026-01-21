@@ -288,7 +288,6 @@ func TestStepValidation(t *testing.T) {
 			name: "valid full step",
 			step: Step{
 				Module:    "debug",
-				Target:    "localhost",
 				DependsOn: []string{"other-step"},
 				When:      "condition == true",
 				Config:    map[string]interface{}{"message": "test"},
@@ -298,7 +297,6 @@ func TestStepValidation(t *testing.T) {
 		{
 			name: "missing module",
 			step: Step{
-				Target: "localhost",
 				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: true,
@@ -308,7 +306,6 @@ func TestStepValidation(t *testing.T) {
 			name: "empty module",
 			step: Step{
 				Module: "",
-				Target: "localhost",
 				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: true,
@@ -318,7 +315,6 @@ func TestStepValidation(t *testing.T) {
 			name: "step with all optional fields",
 			step: Step{
 				Module:    "file",
-				Target:    "remote-host",
 				DependsOn: []string{"setup"},
 				When:      "ansible_os_family == 'Debian'",
 				Config: map[string]interface{}{

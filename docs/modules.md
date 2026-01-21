@@ -35,7 +35,6 @@ The File module handles file and directory operations across different operating
 ```yaml
 - name: create-config-file
   module: file
-  target: webservers
   config:
     path: /etc/myapp/config.yml        # Required: File/directory path
     state: file                        # Required: present, absent, directory, file
@@ -43,7 +42,6 @@ The File module handles file and directory operations across different operating
     owner: root                        # Optional: File owner (Unix only)
     group: root                        # Optional: File group (Unix only)
     content: "# Configuration content" # Optional: File content
-    source: /local/path/to/file        # Optional: Copy from local file
     backup: true                       # Optional: Backup existing file
     recursive: true                    # Optional: Create parent directories
     force: false                       # Optional: Force overwrite
@@ -55,13 +53,14 @@ The File module handles file and directory operations across different operating
 - `directory`: Ensure directory exists
 - `absent`: Remove file or directory
 
+**Note:** To copy files from the local machine to remote machines, use the `transfer` module instead.
+
 #### Examples
 
 ```yaml
 # Create a directory
 - name: create-app-directory
   module: file
-  target: webservers
   config:
     path: /opt/myapp
     state: directory
@@ -70,7 +69,6 @@ The File module handles file and directory operations across different operating
 # Create a configuration file
 - name: deploy-config
   module: file
-  target: webservers
   config:
     path: /etc/myapp/app.conf
     state: file
@@ -82,7 +80,6 @@ The File module handles file and directory operations across different operating
 # Remove temporary files
 - name: cleanup-temp
   module: file
-  target: webservers
   config:
     path: /tmp/installation
     state: absent
@@ -98,7 +95,6 @@ The Transfer module copies files from the local host machine to remote target ma
 ```yaml
 - name: deploy-application
   module: transfer
-  target: webservers
   config:
     src: /local/path/to/file.txt       # Required: Source file path on host
     dest: /remote/path/to/file.txt     # Required: Destination path on remote
@@ -119,7 +115,6 @@ The Transfer module copies files from the local host machine to remote target ma
 # Deploy configuration file
 - name: deploy-app-config
   module: transfer
-  target: webservers
   config:
     src: ./config/production.yml
     dest: /etc/myapp/config.yml
@@ -128,7 +123,6 @@ The Transfer module copies files from the local host machine to remote target ma
 # Copy executable binary
 - name: deploy-binary
   module: transfer
-  target: webservers
   config:
     src: ./build/myapp
     dest: /usr/local/bin/myapp
@@ -137,7 +131,6 @@ The Transfer module copies files from the local host machine to remote target ma
 # Transfer file with ownership
 - name: deploy-web-config
   module: transfer
-  target: webservers
   config:
     src: ./nginx.conf
     dest: /etc/nginx/sites-available/myapp
@@ -213,14 +206,6 @@ The Package module manages software packages across different package managers a
         state: absent
       - name: ftp
         state: absent
-
-# Install specific version
-- name: install-nodejs
-  module: package
-  config:
-    name: nodejs
-    state: present
-    version: "16.14.0"
 ```
 
 ### Service Module (`service`)
@@ -240,7 +225,6 @@ The Service module manages system services across different init systems and ope
 ```yaml
 - name: manage-service
   module: service
-  targets: "webservers"
   config:
     name: "nginx"                       # Required: Service name
     state: "started"                    # Required: started, stopped, restarted, reloaded
