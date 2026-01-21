@@ -14,4 +14,3 @@ connection:
     keep_alive: true
     keep_alive_duration: 300 # seconds
 
-# Configuration options are now fully implemented and used by the application
