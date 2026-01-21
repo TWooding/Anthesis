@@ -201,6 +201,9 @@ func (t *TransferModule) parseConfig(config any) (*TransferConfig, error) {
 	if group, ok := rawCfg["group"].(string); ok {
 		cfg.Group = group
 	}
+	return cfg, nil
+}
+
 // parseMode parses a file mode string (octal or symbolic)
 func parseMode(modeStr string) (os.FileMode, error) {
 	// Try parsing as octal
@@ -264,10 +267,6 @@ try {
 	}
 
 	return nil
-}
-
-
-	return cfg, nil
 }
 
 func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn connector.Connection, cfg *TransferConfig) error {
