@@ -40,9 +40,12 @@ with better performance, developer experience, and cloud-native architecture.`,
 			return fmt.Errorf("failed to initialize application: %w", err)
 		}
 
+		// Use the logger from the container
+		log := appContainer.Logger()
+
 		// Log config file if used
 		if cfgUsed := appContainer.Config().ConfigFileUsed(); cfgUsed != "" {
-			fmt.Println("Using config file:", cfgUsed)
+			log.Info("Using config file", "path", cfgUsed)
 		}
 
 		return nil
