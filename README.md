@@ -66,224 +66,36 @@ EOF
 - **Scheduled Jobs**: Automate playbook execution with cron-based scheduling
 - **Web Interface**: User-friendly web UI for managing playbooks, inventory, and scheduled jobs
 
-## Quick Start
-
-1. **Build from source**:
-
-```bash
-go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
-```
-
-2. **Create a playbook** (`webserver.yaml`):
-
-```yaml
-apiVersion: anthesis/v1
-kind: Playbook
-metadata:
-  name: webserver-setup
-  version: "1.0.0"
-  description: Setup web servers with NGINX
-
-targets:
-  - home
-
-steps:
-  - name: install-nginx
-    module: package
-    config:
-      packages:
-        - name: nginx
-          state: present
-```
-
-3. **Apply the playbook**:
-
-```bash
-# 1. Preview changes (Plan)
-anthesis plan webserver.yaml
-
-# 2. Apply changes (Push)
-anthesis apply webserver.yaml
-
-# OR: Run as Agent (Pull)
-anthesis agent --source ./webserver.yaml --interval 5m
-```
-
-4. **Learn the syntax**: See the [Syntax Guide](docs/syntax-guide.md) for complete reference with examples.
-
-For more details, see [Usage Guide](docs/usage.md).
 
 ## Architecture
 
-Anthesis follows a modular architecture with clear separation of concerns:
-
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│      CLI        │    │    Executor     │    │    Modules      │
-│   (Commands)    │    │  (Execution)    │    │   (Registry)    │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-         │                       │                       │
-         └───────────────────────┼───────────────────────┘
-                                 │
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Inventory     │    │   Connectors    │    │    Logger       │
-│  Management     │    │ (SSH/WinRM/Loc) │    │   (Zap)         │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-         │                       │                       │
-         └───────────────────────┼───────────────────────┘
-                                 │
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Web Interface │    │   Scheduler     │    │   Database      │
-│   (Dashboard)   │    │  (Cron Jobs)    │    │   (SQLite)      │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-```
+Anthesis follows a modular architecture with clear separation of concerns, designed for high performance and cloud-native environments. See [Infrastructure](docs/infrastructure.md) for detailed architecture and implementation details.
 
 ## Core Components
 
 ### Playbooks
 
-Playbooks define the desired state of your infrastructure using a declarative YAML syntax:
-
-```yaml
-apiVersion: anthesis/v1
-kind: Playbook
-metadata:
-  name: web-application
-  version: "1.0.0"
-  description: Web application deployment
-
-targets:
-  - production
-
-steps:
-  - name: install-nginx
-    module: package
-    config:
-      packages:
-        - name: nginx
-          state: present
-  
-  - name: configure-service
-    module: service
-    config:
-      name: nginx
-      state: started
-      enabled: true
-```
+Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/syntax-guide.md) for complete syntax reference and examples.
 
 ### Modules
 
-Modules are reusable components that encapsulate specific functionality:
-
-```go
-type Module interface {
-    Name() string
-    Version() string
-    Apply(ctx context.Context, config interface{}) (*ApplyResult, error)
-    Plan(ctx context.Context, config interface{}) (*PlanResult, error)
-    Validate(config interface{}) error
-}
-```
+Modules are reusable components that encapsulate specific functionality. See [Modules Documentation](docs/modules.md) for built-in modules and how to create custom ones.
 
 ### Inventory
 
-Inventory management with support for static hosts, multiple connector types, and planned dynamic discovery:
-
-```yaml
-apiVersion: anthesis/v1
-kind: Inventory
-metadata:
-  name: production
-  description: "Production environment"
-
-hosts:
-  - hostname: web-01
-    address: 192.168.1.10
-    port: 22
-    user: admin
-    connector_type: ssh  # SSH for Linux
-    auth_method: ssh_key
-    key_file: ~/.ssh/id_rsa
-    groups:
-      - webservers
-  
-  - hostname: app-01
-    address: 192.168.1.20
-    port: 5986
-    user: Administrator
-    connector_type: winrm  # WinRM for Windows
-    password: "SecurePass"
-    groups:
-      - appservers
-
-groups:
-  - name: webservers
-    vars:
-      nginx_port: 80
-  - name: appservers
-    vars:
-      iis_port: 8080
-```
+Inventory management supports static hosts with multiple connector types (SSH, WinRM, local). See [Multi-Inventory Guide](docs/multi-inventory.md) for advanced inventory management.
 
 ### Scheduled Jobs
 
-Anthesis supports automated playbook execution through a cron-based scheduling system using the modern [gocron](https://github.com/go-co-op/gocron) library. Schedule playbooks to run at specific times or intervals through the web interface.
-
-**Features:**
-- Cron expression support with seconds precision
-- Enable/disable scheduled jobs
-- View execution history and status
-- Real-time scheduling with next run times
-
-**Example Cron Expressions:**
-- `0 0 * * *` - Daily at midnight
-- `0 */2 * * *` - Every 2 hours
-- `0 9 * * 1` - Every Monday at 9:00 AM
-- `*/30 * * * *` - Every 30 seconds
+Automate playbook execution with cron-based scheduling using the gocron library. Schedule playbooks through the web interface with support for cron expressions.
 
 ### Web Interface
 
-Anthesis includes a comprehensive web interface for managing your infrastructure automation:
-
-**Dashboard:**
-- Real-time statistics (playbooks, hosts, executions, scheduled jobs)
-- Quick access to management sections
-- System health monitoring
-
-**Management Sections:**
-- **Playbook Management**: Upload, edit, and organize playbooks
-- **Inventory Management**: Manage hosts and connection details
-- **Execution History**: View past playbook runs and results
-- **Scheduled Jobs**: Create and manage automated playbook execution
-- **System Settings**: Configure application preferences
-
-**Features:**
-- User authentication and session management
-- Responsive design for desktop and mobile
-- RESTful API for programmatic access
-- Real-time updates and status monitoring
+A comprehensive web UI for managing playbooks, inventory, executions, and scheduled jobs. Includes a dashboard with real-time statistics and RESTful API access. See [Web API Documentation](docs/api.md) for API details.
 
 ## Configuration
 
-Anthesis can be configured through:
-
-1. Configuration files (`.anthesis.yaml`)
-2. Environment variables
-3. Command-line flags
-
-Example configuration:
-
-```yaml
-log_level: info
-max_parallel: 10
-
-connection:
-  ssh:
-    timeout: 30
-    keep_alive: true
-    default_user: admin
-    default_key_file: ~/.ssh/id_rsa
-```
+Anthesis can be configured through configuration files (`.anthesis.yaml`), environment variables, or command-line flags. See [Usage Guide](docs/usage.md) for configuration options.
 
 ## Development
 
