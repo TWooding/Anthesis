@@ -86,9 +86,9 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 
 	return &PlanResult{
 		WillChange: true,
-		Chshell":   cfg.Shell,
-			"anges:    changes,
+		Changes:    changes,
 		Details: map[string]interface{}{
+			"shell":   cfg.Shell,
 			"command": cfg.Command,
 			"chdir":   cfg.Chdir,
 			"run_as":  cfg.RunAs,
@@ -191,7 +191,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 			if cfg.Shell != "" {
 				shell = cfg.Shell
 			}
-			
+
 			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
 			wrappedCmd := fmt.Sprintf("%s -c '%s'", shell, escapedCmd)
 
@@ -208,11 +208,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	} else if cfg.Shell != "" {
 		// Wrap command in specific shell if provided (and not using RunAs)
 		escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
-		cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)	cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
-			} else {
-				cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
-			}
-		}
+		cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)
 	}
 
 	// Execute the command
