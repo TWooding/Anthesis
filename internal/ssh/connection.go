@@ -429,27 +429,108 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 		return fmt.Errorf("connection is closed")
 	}
 
-	// Read local file
-	data, err := os.ReadFile(localPath)
+	// Check if source is a directory
+	info, err := os.Stat(localPath)
 	if err != nil {
-		return fmt.Errorf("failed to read local file: %w", err)
+		return fmt.Errorf("failed to stat local path: %w", err)
 	}
 
+	if info.IsDir() {
+		return c.copyDir(ctx, localPath, remotePath, mode)
+	}
+
+	// For a file, we can stream it
 	// Create remote directory if needed
 	remoteDir := path.Dir(remotePath)
 	if remoteDir != "." {
-		// Use raw session to avoid deadlock (ExecuteCommand locks mutex which is already held)
+		// Properly quote the remote directory
+		quotedRemoteDir := fmt.Sprintf("'%s'", strings.ReplaceAll(remoteDir, "'", "'\\''"))
+		// Use raw session to avoid deadlock
 		session, err := c.client.NewSession()
 		if err != nil {
 			return fmt.Errorf("failed to create session for mkdir: %w", err)
 		}
-		// session.CombinedOutput calls Run, which closes the session
-		if output, err := session.CombinedOutput(fmt.Sprintf("mkdir -p %s", remoteDir)); err != nil {
+		if output, err := session.CombinedOutput(fmt.Sprintf("mkdir -p %s", quotedRemoteDir)); err != nil {
 			return fmt.Errorf("failed to create remote directory: %w, output: %s", err, string(output))
 		}
 	}
 
-	// Use SCP to copy file
+	// Properly quote the remote path for shell execution
+	quotedRemotePath := fmt.Sprintf("'%s'", strings.ReplaceAll(remotePath, "'", "'\\''"))
+
+	// Open local file for streaming
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open local file: %w", err)
+	}
+	defer f.Close()
+
+	// Try using SCP first
+	err = c.copyFileSCPStream(ctx, quotedRemotePath, remotePath, info.Size(), mode, f)
+	if err != nil {
+		// Check if it's a "command not found" error (exit status 127)
+		if strings.Contains(err.Error(), "status 127") {
+			c.logger.Debug("SCP not available on remote host, falling back to cat", "host", c.host, "path", remotePath)
+			// Reset file pointer for fallback
+			if _, seekErr := f.Seek(0, 0); seekErr != nil {
+				return fmt.Errorf("SCP failed and cannot reset file pointer for fallback: %w", seekErr)
+			}
+			if fallbackErr := c.copyFileCatStream(ctx, quotedRemotePath, mode, f); fallbackErr != nil {
+				return fmt.Errorf("both SCP and fallback transfer failed. SCP: %v, Fallback: %w", err, fallbackErr)
+			}
+		} else {
+			return fmt.Errorf("SCP failed: %w", err)
+		}
+	}
+
+	c.lastUsed = time.Now()
+	c.logger.Debug("File copied", "local", localPath, "remote", remotePath, "host", c.host)
+
+	return nil
+}
+
+// copyDir recursively copies a directory to the remote host
+func (c *Connection) copyDir(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
+	// Create the remote directory
+	quotedRemotePath := fmt.Sprintf("'%s'", strings.ReplaceAll(remotePath, "'", "'\\''"))
+	session, err := c.client.NewSession()
+	if err != nil {
+		return fmt.Errorf("failed to create session for mkdir: %w", err)
+	}
+	if output, err := session.CombinedOutput(fmt.Sprintf("mkdir -p %s", quotedRemotePath)); err != nil {
+		return fmt.Errorf("failed to create remote directory: %w, output: %s", err, string(output))
+	}
+
+	// List local entries
+	entries, err := os.ReadDir(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to read local directory: %w", err)
+	}
+
+	for _, entry := range entries {
+		src := path.Join(localPath, entry.Name())
+		dest := path.Join(remotePath, entry.Name())
+
+		// We need to release the lock while calling CopyFile recursively because it locks too
+		// Actually, CopyFile is a method on c, so we can't easily recurse without deadlock if we hold the lock.
+		// However, we are ALREADY holding the lock in CopyFile.
+		// I'll create an unexported version or just handle it here.
+
+		// Let's release the lock briefly or use an internal version.
+		c.mutex.Unlock()
+		subErr := c.CopyFile(ctx, src, dest, mode)
+		c.mutex.Lock()
+
+		if subErr != nil {
+			return subErr
+		}
+	}
+
+	return nil
+}
+
+// copyFileSCPStream implements file transfer using the SCP protocol with streaming
+func (c *Connection) copyFileSCPStream(ctx context.Context, quotedPath, remotePath string, size int64, mode os.FileMode, data io.Reader) error {
 	session, err := c.client.NewSession()
 	if err != nil {
 		return fmt.Errorf("failed to create session: %w", err)
@@ -457,7 +538,7 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	defer session.Close()
 
 	// Set up SCP command
-	scpCommand := fmt.Sprintf("scp -t %s", remotePath)
+	scpCommand := fmt.Sprintf("scp -t %s", quotedPath)
 
 	stdin, err := session.StdinPipe()
 	if err != nil {
@@ -469,13 +550,13 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	}
 
 	// Send file header
-	header := fmt.Sprintf("C%04o %d %s\n", mode, len(data), path.Base(remotePath))
+	header := fmt.Sprintf("C%04o %d %s\n", mode&0777, size, path.Base(remotePath))
 	if _, err := stdin.Write([]byte(header)); err != nil {
 		return fmt.Errorf("failed to write SCP header: %w", err)
 	}
 
 	// Send file data
-	if _, err := stdin.Write(data); err != nil {
+	if _, err := io.Copy(stdin, data); err != nil {
 		return fmt.Errorf("failed to write file data: %w", err)
 	}
 
@@ -485,15 +566,34 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	}
 
 	stdin.Close()
+	return session.Wait()
+}
 
-	if err := session.Wait(); err != nil {
-		return fmt.Errorf("SCP failed: %w", err)
+// copyFileCatStream implements file transfer using cat and stdin redirection with streaming
+func (c *Connection) copyFileCatStream(ctx context.Context, quotedPath string, mode os.FileMode, data io.Reader) error {
+	session, err := c.client.NewSession()
+	if err != nil {
+		return fmt.Errorf("failed to create session: %w", err)
+	}
+	defer session.Close()
+
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("failed to create stdin pipe: %w", err)
 	}
 
-	c.lastUsed = time.Now()
-	c.logger.Debug("File copied", "local", localPath, "remote", remotePath, "host", c.host)
+	// Use cat to write the file, then chmod to set permissions
+	catCommand := fmt.Sprintf("cat > %s && chmod %04o %s", quotedPath, mode&0777, quotedPath)
+	if err := session.Start(catCommand); err != nil {
+		return fmt.Errorf("failed to start cat command: %w", err)
+	}
 
-	return nil
+	if _, err := io.Copy(stdin, data); err != nil {
+		return fmt.Errorf("failed to write file data: %w", err)
+	}
+
+	stdin.Close()
+	return session.Wait()
 }
 
 // Close closes the SSH connection

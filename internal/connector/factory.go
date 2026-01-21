@@ -147,13 +147,22 @@ func (c *LocalConnection) Close() error {
 	return nil
 }
 
-// CopyFile copies a file locally
+// CopyFile copies a file or directory locally
 func (c *LocalConnection) CopyFile(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
 	// For local connection, src is localPath and dest is remotePath (also local)
 
 	// Check if src == dest
 	if localPath == remotePath {
 		return nil
+	}
+
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to stat source: %w", err)
+	}
+
+	if info.IsDir() {
+		return c.copyDir(localPath, remotePath, mode)
 	}
 
 	// Open source
@@ -179,6 +188,28 @@ func (c *LocalConnection) CopyFile(ctx context.Context, localPath, remotePath st
 	// Copy content
 	if _, err := io.Copy(destFile, srcFile); err != nil {
 		return fmt.Errorf("failed to copy content: %w", err)
+	}
+
+	return nil
+}
+
+func (c *LocalConnection) copyDir(src, dest string, mode os.FileMode) error {
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return fmt.Errorf("failed to create destination directory: %w", err)
+	}
+
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return fmt.Errorf("failed to read source directory: %w", err)
+	}
+
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		destPath := filepath.Join(dest, entry.Name())
+
+		if err := c.CopyFile(context.Background(), srcPath, destPath, mode); err != nil {
+			return err
+		}
 	}
 
 	return nil

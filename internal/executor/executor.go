@@ -142,6 +142,10 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		hosts = []*inventory.Host{} // Continue with empty list
 	}
 
+	// Collect system facts for hosts to resolve variables in plan
+	// We ignore the ModuleResult as we only want the side effect of registering facts
+	_, _ = e.collectFactsForHosts(ctx, hosts)
+
 	for _, moduleConfig := range pb.Steps {
 		stepName := moduleConfig.Name
 		if stepName == "" {
@@ -159,9 +163,24 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		hostPlans := make(map[string]HostPlan)
 
 		for _, host := range hosts {
+			// Prepare host-specific variables
+			hostScope := make(map[string]interface{})
+			factsVarName := fmt.Sprintf("host_%s_facts", host.ID)
+			if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
+				hostScope["facts"] = facts
+			}
+
+			// Substitute variables in config using host scope
+			substitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
+			if err != nil {
+				e.logger.Warn("Failed to substitute variables for plan", "module", moduleConfig.Module, "host", host.ID, "error", err)
+				// Fallback to original config if substitution fails
+				substitutedConfig = moduleConfig.Config
+			}
+
 			// Prepare config with host info
 			config := make(map[string]interface{})
-			for k, v := range moduleConfig.Config {
+			for k, v := range substitutedConfig {
 				config[k] = v
 			}
 			config["_host"] = host.ID

@@ -295,7 +295,7 @@ $p = ConvertTo-SecureString '%s' -AsPlainText -Force
 $c = New-Object Management.Automation.PSCredential ('%s', $p)
 $s = New-PSSession -ComputerName '%s' -Port %d -Credential $c -SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck)
 try {
-    Copy-Item -Path '%s' -Destination '%s' -ToSession $s -Force
+    Copy-Item -Path '%s' -Destination '%s' -ToSession $s -Force -Recurse
 } finally {
     Remove-PSSession $s
 }
