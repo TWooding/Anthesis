@@ -6,7 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -436,7 +436,7 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	}
 
 	// Create remote directory if needed
-	remoteDir := filepath.Dir(remotePath)
+	remoteDir := path.Dir(remotePath)
 	if remoteDir != "." {
 		// Use raw session to avoid deadlock (ExecuteCommand locks mutex which is already held)
 		session, err := c.client.NewSession()
@@ -469,7 +469,7 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	}
 
 	// Send file header
-	header := fmt.Sprintf("C%04o %d %s\n", mode, len(data), filepath.Base(remotePath))
+	header := fmt.Sprintf("C%04o %d %s\n", mode, len(data), path.Base(remotePath))
 	if _, err := stdin.Write([]byte(header)); err != nil {
 		return fmt.Errorf("failed to write SCP header: %w", err)
 	}

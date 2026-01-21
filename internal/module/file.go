@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -255,7 +255,7 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, conn connector.Conne
 
 	if !fileExists {
 		// Create directory structure
-		dir := filepath.Dir(cfg.Path)
+		dir := path.Dir(cfg.Path)
 		cmd := fmt.Sprintf("mkdir -p '%s'", dir)
 		if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 			return false, fmt.Errorf("failed to create directory %s: %w", dir, err)
