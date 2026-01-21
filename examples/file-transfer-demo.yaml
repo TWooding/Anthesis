@@ -17,14 +17,14 @@ steps:
   - name: transfer-file
     module: transfer
     config:
-      src: /tmp/test-file.txt
+      src: test-file.txt
       dest: /tmp/transferred-file.txt
       mode: "0644"
 
   - name: transfer-file-with-ownership
     module: transfer
     config:
-      src: /tmp/test-file.txt
+      src: test-file.txt
       dest: /tmp/owned-file.txt
       mode: "0644"
       owner: "user"
