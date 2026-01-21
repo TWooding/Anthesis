@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -134,6 +136,43 @@ func (c *LocalConnection) IsAlive() bool {
 
 // Close closes the connection
 func (c *LocalConnection) Close() error {
+	return nil
+}
+
+// CopyFile copies a file locally
+func (c *LocalConnection) CopyFile(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
+	// For local connection, src is localPath and dest is remotePath (also local)
+
+	// Check if src == dest
+	if localPath == remotePath {
+		return nil
+	}
+
+	// Open source
+	srcFile, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open source file: %w", err)
+	}
+	defer srcFile.Close()
+
+	// Ensure destination directory exists
+	destDir := filepath.Dir(remotePath)
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return fmt.Errorf("failed to create destination directory: %w", err)
+	}
+
+	// Create destination
+	destFile, err := os.OpenFile(remotePath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return fmt.Errorf("failed to create destination file: %w", err)
+	}
+	defer destFile.Close()
+
+	// Copy content
+	if _, err := io.Copy(destFile, srcFile); err != nil {
+		return fmt.Errorf("failed to copy content: %w", err)
+	}
+
 	return nil
 }
 

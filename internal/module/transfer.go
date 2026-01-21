@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +15,6 @@ import (
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/ssh"
 	"github.com/twooding/anthesis/internal/winrm"
 )
 
@@ -164,20 +161,9 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 			}
 		}
 
-		// Attempt to transfer file based on connection type
-		var transferErr error
-		if sshConn, ok := conn.(*ssh.Connection); ok {
-			transferErr = sshConn.CopyFile(ctx, cfg.Src, cfg.Dest, mode)
-		} else if sshWrapper, ok := conn.(*ssh.SSHConnectionWrapper); ok {
-			transferErr = sshWrapper.Connection.CopyFile(ctx, cfg.Src, cfg.Dest, mode)
-		} else if winrmConn, ok := conn.(*winrm.Connection); ok {
-			transferErr = t.transferToWindows(ctx, winrmConn, cfg.Src, cfg.Dest)
-		} else {
-			transferErr = fmt.Errorf("file transfer not supported for this connection type: %T", conn)
-		}
-
-		if transferErr != nil {
-			return nil, fmt.Errorf("failed to transfer file: %w", transferErr)
+		// Attempt to transfer file using generic interface
+		if err := conn.CopyFile(ctx, cfg.Src, cfg.Dest, mode); err != nil {
+			return nil, fmt.Errorf("failed to transfer file: %w", err)
 		}
 		t.logger.Info("File transferred successfully", "src", cfg.Src, "dest", cfg.Dest, "host", hostID)
 	}
@@ -262,46 +248,6 @@ func parseMode(modeStr string) (os.FileMode, error) {
 	}
 
 	return 0, fmt.Errorf("must be octal (e.g., '0644') or symbolic (e.g., 'rwxr-xr-x')")
-}
-
-func (t *TransferModule) transferToWindows(ctx context.Context, conn *winrm.Connection, src, dest string) error {
-	// Use PowerShell Copy-Item -ToSession as recommended
-	// We need to construct a PowerShell script to run locally that establishes a session
-	// and copies the file.
-
-	// Determine absolute path for source
-	absSrc, err := filepath.Abs(src)
-	if err != nil {
-		return fmt.Errorf("failed to get absolute path of source: %w", err)
-	}
-
-	// Determine if we should use 'pwsh' (Core) or 'powershell' (Windows)
-	shellBin := "powershell"
-	if _, err := exec.LookPath("pwsh"); err == nil {
-		shellBin = "pwsh"
-	}
-
-	// Construct the command
-	// Note: Careful with escaping.
-	// We create a secure string for password, credential object, session, then copy.
-	psScript := fmt.Sprintf(`
-$p = ConvertTo-SecureString '%s' -AsPlainText -Force
-$c = New-Object Management.Automation.PSCredential ('%s', $p)
-$s = New-PSSession -ComputerName '%s' -Port %d -Credential $c -SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck)
-try {
-    Copy-Item -Path '%s' -Destination '%s' -ToSession $s -Force
-} finally {
-    Remove-PSSession $s
-}
-`, strings.ReplaceAll(conn.Password(), "'", "''"), conn.User(), conn.Host(), conn.Port(), strings.ReplaceAll(absSrc, "'", "''"), strings.ReplaceAll(dest, "'", "''"))
-
-	cmd := exec.CommandContext(ctx, shellBin, "-NoProfile", "-NonInteractive", "-Command", psScript)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("PowerShell transfer failed: %w. Output: %s", err, string(output))
-	}
-
-	return nil
 }
 
 func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn connector.Connection, cfg *TransferConfig) error {

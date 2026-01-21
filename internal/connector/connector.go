@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"os"
 	"time"
 )
 
@@ -48,6 +49,9 @@ type Connection interface {
 	User() string
 
 	// IsAlive checks if the connection is still active
+
+	// CopyFile copies a local file to the remote host
+	CopyFile(ctx context.Context, localPath string, remotePath string, mode os.FileMode) error
 	IsAlive() bool
 }
 

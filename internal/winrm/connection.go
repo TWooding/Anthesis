@@ -3,6 +3,9 @@ package winrm
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -264,6 +267,47 @@ func (c *Connection) IsAlive() bool {
 	c.mutex.RLock()
 	defer c.mutex.RUnlock()
 	return true // Stub always returns true
+}
+
+// CopyFile copies a file to the remote Windows host
+func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
+	// Use PowerShell Copy-Item -ToSession as recommended
+	// We need to construct a PowerShell script to run locally that establishes a session
+	// and copies the file.
+
+	// Determine absolute path for source
+	absSrc, err := filepath.Abs(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to get absolute path of source: %w", err)
+	}
+
+	// Determine if we should use 'pwsh' (Core) or 'powershell' (Windows)
+	shellBin := "powershell"
+	if _, err := exec.LookPath("pwsh"); err == nil {
+		shellBin = "pwsh"
+	}
+
+	// Construct the command
+	// Note: Careful with escaping.
+	// We create a secure string for password, credential object, session, then copy.
+	psScript := fmt.Sprintf(`
+$p = ConvertTo-SecureString '%s' -AsPlainText -Force
+$c = New-Object Management.Automation.PSCredential ('%s', $p)
+$s = New-PSSession -ComputerName '%s' -Port %d -Credential $c -SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck)
+try {
+    Copy-Item -Path '%s' -Destination '%s' -ToSession $s -Force
+} finally {
+    Remove-PSSession $s
+}
+`, strings.ReplaceAll(c.password, "'", "''"), c.user, c.host, c.port, strings.ReplaceAll(absSrc, "'", "''"), strings.ReplaceAll(remotePath, "'", "''"))
+
+	cmd := exec.CommandContext(ctx, shellBin, "-NoProfile", "-NonInteractive", "-Command", psScript)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("PowerShell transfer failed: %w. Output: %s", err, string(output))
+	}
+
+	return nil
 }
 
 // CleanupConnections closes idle connections
