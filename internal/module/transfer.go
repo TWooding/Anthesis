@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,94 +117,100 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
+	matches, err := filepath.Glob(cfg.Src)
+	if err != nil {
+		return nil, fmt.Errorf("failed to glob src %s: %w", cfg.Src, err)
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("no files match pattern %s", cfg.Src)
+	}
+
+	isMultiple := len(matches) > 1
+	if isMultiple {
+		if !strings.HasSuffix(cfg.Dest, "/") && !strings.HasSuffix(cfg.Dest, "\\") {
+			cfg.Dest += "/"
+		}
+	}
+
 	changes := []string{}
 	willChange := false
 
-	src := cfg.Src
-	copyContentsOnly := false
-	if strings.HasSuffix(src, "/*") || strings.HasSuffix(src, "\\*") {
-		src = src[:len(src)-2]
-		copyContentsOnly = true
-	}
-
-	// Check if source file exists locally
-	info, err := os.Stat(src)
-	if err != nil {
-		return nil, fmt.Errorf("failed to access source file %s: %w", src, err)
-	}
-
-	effectiveDest := cfg.Dest
-	// If src is a directory and dest ends with a slash, we should copy the directory INTO the destination
-	// UNLESS it's a "contents only" copy (e.g. dir/*)
-	if info.IsDir() && !copyContentsOnly && (strings.HasSuffix(cfg.Dest, "/") || strings.HasSuffix(cfg.Dest, "\\")) {
-		effectiveDest = fmt.Sprintf("%s/%s", strings.TrimRight(cfg.Dest, "/\\"), info.Name())
-	}
-
-	// Get remote metadata for idempotency check
-	remoteMetadata, _ := t.getRemoteMetadata(ctx, conn, effectiveDest)
-
-	upToDate := false
-	var localEntries map[string]int64
-	if !info.IsDir() {
-		// Calculate local hash
-		localHash, err := t.calculateLocalHash(src)
+	for _, match := range matches {
+		info, err := os.Stat(match)
 		if err != nil {
-			t.logger.Debug("Failed to calculate local hash", "src", src, "error", err)
-			willChange = true // Assume we need to transfer if we can't check
-		} else {
-			// Get remote hash
-			remoteHash, err := t.getRemoteHash(ctx, conn, effectiveDest)
-			if err != nil {
-				t.logger.Debug("Failed to get remote hash", "dest", effectiveDest, "error", err)
-				willChange = true // Assume we need to transfer if we can't check
-			} else if localHash == remoteHash {
-				upToDate = true
-			}
+			return nil, fmt.Errorf("failed to stat %s: %w", match, err)
 		}
-	} else {
-		// Directory comparison (Overlay check)
-		var err error
-		localEntries, err = t.getLocalDirEntries(src)
-		if err != nil {
-			t.logger.Debug("Failed to get local dir entries", "src", src, "error", err)
-			willChange = true
-		} else {
-			remoteEntries, err := t.getRemoteDirEntries(ctx, conn, effectiveDest)
+
+		effectiveDest := cfg.Dest
+		if isMultiple || strings.HasSuffix(cfg.Dest, "/") || strings.HasSuffix(cfg.Dest, "\\") {
+			effectiveDest = filepath.Join(strings.TrimRight(cfg.Dest, "/\\"), filepath.Base(match))
+		}
+		// Normalize path separators for remote systems
+		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
+		// Normalize path separators for remote systems
+		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
+
+		// Get remote metadata for idempotency check
+		remoteMetadata, _ := t.getRemoteMetadata(ctx, conn, effectiveDest)
+
+		upToDate := false
+		var localEntries map[string]int64
+		if !info.IsDir() {
+			// Calculate local hash
+			localHash, err := t.calculateLocalHash(match)
 			if err != nil {
-				// Likely directory doesn't exist or error
-				t.logger.Debug("Failed to get remote dir entries", "dest", effectiveDest, "error", err)
-				willChange = true
+				t.logger.Debug("Failed to calculate local hash", "src", match, "error", err)
+				willChange = true // Assume we need to transfer if we can't check
 			} else {
-				// Check if all local entries exist in remote with same size
-				allMatch := true
-				for name, size := range localEntries {
-					if rSize, ok := remoteEntries[name]; !ok || rSize != size {
-						allMatch = false
-						break
-					}
-				}
-				if allMatch {
+				// Get remote hash
+				remoteHash, err := t.getRemoteHash(ctx, conn, effectiveDest)
+				if err != nil {
+					t.logger.Debug("Failed to get remote hash", "dest", effectiveDest, "error", err)
+					willChange = true // Assume we need to transfer if we can't check
+				} else if localHash == remoteHash {
 					upToDate = true
 				}
 			}
-		}
-	}
-
-	if !upToDate && !willChange {
-		msg := fmt.Sprintf("Transfer file %s to %s", src, effectiveDest)
-		if info.IsDir() {
-			if copyContentsOnly {
-				msg = fmt.Sprintf("Sync contents of directory %s to %s", src, effectiveDest)
+		} else {
+			// Directory comparison (Overlay check)
+			var err error
+			localEntries, err = t.getLocalDirEntries(match)
+			if err != nil {
+				t.logger.Debug("Failed to get local dir entries", "src", match, "error", err)
+				willChange = true
 			} else {
-				msg = fmt.Sprintf("Sync directory %s to %s", src, effectiveDest)
+				remoteEntries, err := t.getRemoteDirEntries(ctx, conn, effectiveDest)
+				if err != nil {
+					// Likely directory doesn't exist or error
+					t.logger.Debug("Failed to get remote dir entries", "dest", effectiveDest, "error", err)
+					willChange = true
+				} else {
+					// Check if all local entries exist in remote with same size
+					allMatch := true
+					for name, size := range localEntries {
+						if rSize, ok := remoteEntries[name]; !ok || rSize != size {
+							allMatch = false
+							break
+						}
+					}
+					if allMatch {
+						upToDate = true
+					}
+				}
 			}
 		}
-		changes = append(changes, msg)
-		willChange = true
-	}
 
-	if cfg.Mode != "" {
-		if !copyContentsOnly {
+		if !upToDate {
+			msg := fmt.Sprintf("Transfer %s to %s", match, effectiveDest)
+			if info.IsDir() {
+				msg = fmt.Sprintf("Sync directory %s to %s", match, effectiveDest)
+			}
+			changes = append(changes, msg)
+			willChange = true
+		}
+
+		// Check permissions and ownership
+		if cfg.Mode != "" {
 			currentMode := ""
 			if remoteMetadata != nil {
 				currentMode = remoteMetadata.mode
@@ -214,43 +221,18 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 			actual := strings.TrimPrefix(currentMode, "0")
 
 			if actual != desired {
-				msg := fmt.Sprintf("Set permissions to %s", cfg.Mode)
+				msg := fmt.Sprintf("Set permissions for %s to %s", effectiveDest, cfg.Mode)
 				if cfg.Recursive && info.IsDir() {
-					msg = fmt.Sprintf("Set permissions to %s recursively", cfg.Mode)
+					msg = fmt.Sprintf("Set permissions for %s to %s recursively", effectiveDest, cfg.Mode)
 				}
 				changes = append(changes, msg)
 				if !willChange {
 					willChange = true
 				}
 			}
-		} else if localEntries != nil {
-			// Check permissions for each file in the glob
-			var names []string
-			for n := range localEntries {
-				names = append(names, n)
-			}
-			sort.Strings(names)
-
-			for _, name := range names {
-				childDest := fmt.Sprintf("%s/%s", strings.TrimRight(effectiveDest, "/\\"), name)
-				childMeta, _ := t.getRemoteMetadata(ctx, conn, childDest)
-				currentMode := ""
-				if childMeta != nil {
-					currentMode = childMeta.mode
-				}
-				desired := strings.TrimPrefix(cfg.Mode, "0")
-				actual := strings.TrimPrefix(currentMode, "0")
-
-				if actual != desired {
-					changes = append(changes, fmt.Sprintf("Set permissions for %s to %s", childDest, cfg.Mode))
-					willChange = true
-				}
-			}
 		}
-	}
 
-	if cfg.Owner != "" || cfg.Group != "" {
-		if !copyContentsOnly {
+		if cfg.Owner != "" || cfg.Group != "" {
 			currentOwner := ""
 			currentGroup := ""
 			if remoteMetadata != nil {
@@ -270,46 +252,12 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 						ownerDetail = fmt.Sprintf(":%s", cfg.Group)
 					}
 				}
-				msg := fmt.Sprintf("Set ownership to %s", ownerDetail)
+				msg := fmt.Sprintf("Set ownership for %s to %s", effectiveDest, ownerDetail)
 				if cfg.Recursive && info.IsDir() {
-					msg = fmt.Sprintf("Set ownership to %s recursively", ownerDetail)
+					msg = fmt.Sprintf("Set ownership for %s to %s recursively", effectiveDest, cfg.Recursive)
 				}
 				changes = append(changes, msg)
 				if !willChange {
-					willChange = true
-				}
-			}
-		} else if localEntries != nil {
-			// Check ownership for each file in the glob
-			var names []string
-			for n := range localEntries {
-				names = append(names, n)
-			}
-			sort.Strings(names)
-
-			for _, name := range names {
-				childDest := fmt.Sprintf("%s/%s", strings.TrimRight(effectiveDest, "/\\"), name)
-				childMeta, _ := t.getRemoteMetadata(ctx, conn, childDest)
-				currentOwner := ""
-				currentGroup := ""
-				if childMeta != nil {
-					currentOwner = childMeta.owner
-					currentGroup = childMeta.group
-				}
-
-				ownerChanged := cfg.Owner != "" && currentOwner != cfg.Owner
-				groupChanged := cfg.Group != "" && currentGroup != cfg.Group
-
-				if ownerChanged || groupChanged {
-					ownerDetail := cfg.Owner
-					if cfg.Group != "" {
-						if cfg.Owner != "" {
-							ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
-						} else {
-							ownerDetail = fmt.Sprintf(":%s", cfg.Group)
-						}
-					}
-					changes = append(changes, fmt.Sprintf("Set ownership for %s to %s", childDest, ownerDetail))
 					willChange = true
 				}
 			}
@@ -317,14 +265,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 	}
 
 	if !willChange {
-		msg := fmt.Sprintf("File %s is up to date at %s", src, effectiveDest)
-		if info.IsDir() {
-			if copyContentsOnly {
-				msg = fmt.Sprintf("Directory contents of %s are up to date at %s", src, effectiveDest)
-			} else {
-				msg = fmt.Sprintf("Directory %s is up to date at %s", src, effectiveDest)
-			}
-		}
+		msg := fmt.Sprintf("All files matching %s are up to date at %s", cfg.Src, cfg.Dest)
 		changes = append(changes, msg)
 	}
 
@@ -333,7 +274,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		Changes:    changes,
 		Details: map[string]interface{}{
 			"src":            cfg.Src,
-			"dest":           effectiveDest,
+			"dest":           cfg.Dest,
 			"mode":           cfg.Mode,
 			"owner":          cfg.Owner,
 			"group":          cfg.Group,
@@ -358,147 +299,118 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
-	src := cfg.Src
-	copyContentsOnly := false
-	if strings.HasSuffix(src, "/*") || strings.HasSuffix(src, "\\*") {
-		src = src[:len(src)-2]
-		copyContentsOnly = true
-	}
-
-	// Check if source file exists locally
-	info, err := os.Stat(src)
+	matches, err := filepath.Glob(cfg.Src)
 	if err != nil {
-		return nil, fmt.Errorf("failed to access source file %s: %w", src, err)
+		return nil, fmt.Errorf("failed to glob src %s: %w", cfg.Src, err)
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("no files match pattern %s", cfg.Src)
 	}
 
-	effectiveDest := cfg.Dest
-	// If src is a directory and dest ends with a slash, we should copy the directory INTO the destination
-	// UNLESS it's a "contents only" copy (e.g. dir/*)
-	if info.IsDir() && !copyContentsOnly && (strings.HasSuffix(cfg.Dest, "/") || strings.HasSuffix(cfg.Dest, "\\")) {
-		effectiveDest = fmt.Sprintf("%s/%s", strings.TrimRight(cfg.Dest, "/\\"), info.Name())
+	isMultiple := len(matches) > 1
+	if isMultiple {
+		if !strings.HasSuffix(cfg.Dest, "/") && !strings.HasSuffix(cfg.Dest, "\\") {
+			cfg.Dest += "/"
+		}
 	}
-
-	t.logger.Debug("Starting file transfer check", "host", hostID, "src", src, "dest", effectiveDest)
 
 	transferred := false
-	upToDate := false
-	var localEntries map[string]int64
-
-	if !info.IsDir() {
-		// Calculate local hash
-		localHash, err := t.calculateLocalHash(src)
-		if err != nil {
-			return nil, fmt.Errorf("failed to calculate local hash: %w", err)
-		}
-
-		// Try to get remote hash
-		remoteHash, _ := t.getRemoteHash(ctx, conn, effectiveDest)
-
-		if localHash != "" && localHash == remoteHash {
-			upToDate = true
-		}
-	} else {
-		// Directory check
-		var err error
-		localEntries, err = t.getLocalDirEntries(src)
-		if err == nil {
-			remoteEntries, err := t.getRemoteDirEntries(ctx, conn, effectiveDest)
-			if err == nil {
-				allMatch := true
-				for name, size := range localEntries {
-					if rSize, ok := remoteEntries[name]; !ok || rSize != size {
-						allMatch = false
-						break
-					}
-				}
-				if allMatch {
-					upToDate = true
-				}
-			}
-		}
-	}
-
-	if upToDate {
-		t.logger.Info("Resource up to date, skipping transfer", "src", src, "dest", effectiveDest)
-	} else {
-		// Parse mode
-		mode := os.FileMode(0644) // default
-		if cfg.Mode != "" {
-			if parsedMode, err := parseMode(cfg.Mode); err == nil {
-				mode = parsedMode
-			}
-		}
-
-		if err := conn.CopyFile(ctx, src, effectiveDest, mode); err != nil {
-			return nil, fmt.Errorf("failed to transfer file: %w", err)
-		}
-		transferred = true
-	}
-
 	metadataChanged := false
-	// Set permissions and ownership if specified (Unix only)
-	if _, isWinRM := conn.(*winrm.Connection); !isWinRM {
-		if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" || cfg.Recursive {
-			if !copyContentsOnly {
-				// Create a temporary config for metadata update with adjusted dest
-				metaCfg := *cfg
-				metaCfg.Dest = effectiveDest
 
-				changed, err := t.setPermissionsAndOwnership(ctx, conn, &metaCfg)
-				if err != nil {
-					return nil, fmt.Errorf("failed to set permissions/ownership: %w", err)
-				}
-				metadataChanged = changed
-			} else if localEntries != nil {
-				// Iterate and set permissions/ownership for each synced file
-				var filenames []string
-				for n := range localEntries {
-					filenames = append(filenames, n)
-				}
-				sort.Strings(filenames)
-
-				for _, name := range filenames {
-					childDest := fmt.Sprintf("%s/%s", strings.TrimRight(effectiveDest, "/\\"), name)
-					childCfg := *cfg
-					childCfg.Dest = childDest
-					// Pass recursive flag through if set, it will apply to the child if it's a dir
-
-					cChanged, err := t.setPermissionsAndOwnership(ctx, conn, &childCfg)
-					if err != nil {
-						return nil, fmt.Errorf("failed to set permissions/ownership for %s: %w", name, err)
-					}
-					if cChanged {
-						metadataChanged = true
-					}
-				}
-			} else if copyContentsOnly {
-				// Should not happen if localEntries populated via IsDir check (implied by copyContentsOnly)
-				// But just in case localEntries failed to populate
-				t.logger.Debug("Skipping metadata update for content files, local entry list missing", "src", src)
-			}
+	for _, match := range matches {
+		info, err := os.Stat(match)
+		if err != nil {
+			return nil, fmt.Errorf("failed to stat %s: %w", match, err)
 		}
-	}
 
-	message := fmt.Sprintf("Transferred file %s to %s", src, effectiveDest)
-	if info.IsDir() {
-		if copyContentsOnly {
-			message = fmt.Sprintf("Synced contents of directory %s to %s", src, effectiveDest)
+		effectiveDest := cfg.Dest
+		if isMultiple || strings.HasSuffix(cfg.Dest, "/") || strings.HasSuffix(cfg.Dest, "\\") {
+			effectiveDest = filepath.Join(strings.TrimRight(cfg.Dest, "/\\"), filepath.Base(match))
+		}
+		// Normalize path separators for remote systems
+		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
+
+		t.logger.Debug("Starting file transfer", "host", hostID, "src", match, "dest", effectiveDest)
+
+		upToDate := false
+		var localEntries map[string]int64
+
+		if !info.IsDir() {
+			// Calculate local hash
+			localHash, err := t.calculateLocalHash(match)
+			if err != nil {
+				return nil, fmt.Errorf("failed to calculate local hash: %w", err)
+			}
+
+			// Try to get remote hash
+			remoteHash, _ := t.getRemoteHash(ctx, conn, effectiveDest)
+
+			if localHash != "" && localHash == remoteHash {
+				upToDate = true
+			}
 		} else {
-			message = fmt.Sprintf("Synced directory %s to %s", src, effectiveDest)
+			// Directory check
+			var err error
+			localEntries, err = t.getLocalDirEntries(match)
+			if err == nil {
+				remoteEntries, err := t.getRemoteDirEntries(ctx, conn, effectiveDest)
+				if err == nil {
+					allMatch := true
+					for name, size := range localEntries {
+						if rSize, ok := remoteEntries[name]; !ok || rSize != size {
+							allMatch = false
+							break
+						}
+					}
+					if allMatch {
+						upToDate = true
+					}
+				}
+			}
+		}
+
+		if upToDate {
+			t.logger.Info("Resource up to date, skipping transfer", "src", match, "dest", effectiveDest)
+		} else {
+			// Parse mode
+			mode := os.FileMode(0644) // default
+			if cfg.Mode != "" {
+				if parsedMode, err := parseMode(cfg.Mode); err == nil {
+					mode = parsedMode
+				}
+			}
+
+			if err := conn.CopyFile(ctx, match, effectiveDest, mode); err != nil {
+				return nil, fmt.Errorf("failed to transfer file: %w", err)
+			}
+			transferred = true
+		}
+
+		// Set permissions and ownership if specified (Unix only)
+		if _, isWinRM := conn.(*winrm.Connection); !isWinRM {
+			if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" || cfg.Recursive {
+				changed, err := t.setPermissionsAndOwnership(ctx, conn, &TransferConfig{
+					Dest:      effectiveDest,
+					Mode:      cfg.Mode,
+					Owner:     cfg.Owner,
+					Group:     cfg.Group,
+					Recursive: cfg.Recursive,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("failed to set permissions/ownership for %s: %w", effectiveDest, err)
+				}
+				if changed {
+					metadataChanged = true
+				}
+			}
 		}
 	}
 
+	message := fmt.Sprintf("Transferred files matching %s to %s", cfg.Src, cfg.Dest)
 	if !transferred && !metadataChanged {
-		message = fmt.Sprintf("File %s is up to date at %s", src, effectiveDest)
-		if info.IsDir() {
-			if copyContentsOnly {
-				message = fmt.Sprintf("Directory contents of %s are up to date at %s", src, effectiveDest)
-			} else {
-				message = fmt.Sprintf("Directory %s is up to date at %s", src, effectiveDest)
-			}
-		}
+		message = fmt.Sprintf("Files matching %s are up to date at %s", cfg.Src, cfg.Dest)
 	} else if !transferred && metadataChanged {
-		message = fmt.Sprintf("Updated permissions/ownership for %s", effectiveDest)
+		message = fmt.Sprintf("Updated permissions/ownership for files matching %s", cfg.Src)
 	}
 
 	return &ApplyResult{
@@ -506,7 +418,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		Message: message,
 		Details: map[string]interface{}{
 			"src":   cfg.Src,
-			"dest":  effectiveDest,
+			"dest":  cfg.Dest,
 			"mode":  cfg.Mode,
 			"owner": cfg.Owner,
 			"group": cfg.Group,
