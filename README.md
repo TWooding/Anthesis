@@ -22,6 +22,7 @@ kind: Playbook
 metadata:
   name: hello
   version: "1.0.0"
+  description: "A simple hello world playbook"
 targets: [localhost]
 steps:
   - name: greet
@@ -36,6 +37,7 @@ apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: local
+  description: "Local development inventory"
   
 hosts:
   - hostname: localhost
