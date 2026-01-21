@@ -12,7 +12,7 @@ steps:
   - name: create-test-file
     module: shell
     config:
-      command: echo "This is a test file to transfer" > /tmp/test-file.txt
+      command: echo "This is a test file to transfer" > test-file.txt
 
   - name: transfer-file
     module: transfer
