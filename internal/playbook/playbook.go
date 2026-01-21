@@ -117,6 +117,21 @@ func (p *Playbook) Validate() error {
 	if len(p.Steps) == 0 {
 		return diagnostic.PlaybookNoStepsError(filename, source)
 	}
+
+	// Validate step names are unique
+	seenSteps := make(map[string]bool)
+	for _, step := range p.Steps {
+		if step.Name != "" {
+			if seenSteps[step.Name] {
+				return diagnostic.NewError(diagnostic.ErrCodePlaybookValidation, fmt.Sprintf("duplicate step name: '%s'", step.Name)).
+					WithLocation(diagnostic.Location{File: filename}).
+					WithSource(source).
+					WithHelp("Step names must be unique within a playbook to ensure reliable logging and referencing in 'depends_on'.")
+			}
+			seenSteps[step.Name] = true
+		}
+	}
+
 	return nil
 }
 

@@ -54,6 +54,8 @@ metadata:
   version: "1.0.0"                   # Must be quoted
   description: "What this does"      # Optional but recommended
 
+parallel: 10                         # Optional: Max concurrent hosts (default: 0 = unlimited)
+
 targets:                             # Which inventories to target
   - production                       # Can list multiple
   - staging
@@ -114,7 +116,7 @@ metadata:
   name: my-inventory
 
 hosts:
-  - id: server1
+  - hostname: server1
     address: 192.168.1.10
     user: admin
 ```
@@ -124,7 +126,7 @@ hosts:
 - `kind`: Must be `Inventory`
 - `metadata.name`: Unique name for this inventory
 - `hosts`: List of hosts
-- `hosts[].id`: Unique identifier for the host
+- `hosts[].hostname`: Unique identifier for the host
 - `hosts[].address`: IP address or hostname
 - `hosts[].user`: SSH/WinRM username
 
@@ -231,7 +233,6 @@ This expands to 5 hosts: `server-01`, `server-02`, `server-03`, `server-04`, `se
 ```
 
 **Important Notes:**
-- Range expansion **only occurs when the `address` field is not specified** to prevent conflicts
 - Use leading zeros (e.g., `[01..99]`) for proper padding and sorting
 - Ranges are expanded at load time, creating individual host entries
 - Connection attempts try hostname first, then fallback to address if specified
@@ -241,12 +242,12 @@ This expands to 5 hosts: `server-01`, `server-02`, `server-03`, `server-04`, `se
 ```yaml
 # Expands to: db-01, db-02, ..., db-99
 hosts:
-  - id: db-[01..99]
+  - hostname: db-[01..99]
     user: admin
 
-# Does NOT expand (address specified)
+# Range with explicit address (useful if DNS resolves hostnames)
 hosts:
-  - id: single-server-[01..05]
+  - hostname: single-server-[01..05]
     address: 192.168.1.100
     user: admin
 ```
@@ -522,7 +523,13 @@ steps:
 
 ### Conditional Execution
 
-Use `when` to run steps conditionally:
+Use `when` to run steps conditionally.
+
+**Supported Operators:**
+- Comparison: `==`, `!=`, `>`, `<`, `>=`, `<=`
+- Strings: `contains` (e.g., `facts.os contains 'Lin'`)
+- Logic: `&&` (AND), `||` (OR)
+- Parentheses: `( ... )` for grouping
 
 ```yaml
 steps:
