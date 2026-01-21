@@ -438,9 +438,14 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	// Create remote directory if needed
 	remoteDir := filepath.Dir(remotePath)
 	if remoteDir != "." {
-		_, err := c.ExecuteCommand(ctx, fmt.Sprintf("mkdir -p %s", remoteDir))
+		// Use raw session to avoid deadlock (ExecuteCommand locks mutex which is already held)
+		session, err := c.client.NewSession()
 		if err != nil {
-			return fmt.Errorf("failed to create remote directory: %w", err)
+			return fmt.Errorf("failed to create session for mkdir: %w", err)
+		}
+		// session.CombinedOutput calls Run, which closes the session
+		if output, err := session.CombinedOutput(fmt.Sprintf("mkdir -p %s", remoteDir)); err != nil {
+			return fmt.Errorf("failed to create remote directory: %w, output: %s", err, string(output))
 		}
 	}
 

@@ -2,12 +2,17 @@ package module
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -20,6 +25,13 @@ import (
 type TransferModule struct {
 	connManager connector.Manager
 	logger      logger.Logger
+	hashCache   sync.Map // map[string]cachedHash
+}
+
+type cachedHash struct {
+	modTime time.Time
+	size    int64
+	hash    string
 }
 
 // TransferConfig represents configuration for file transfer
@@ -123,31 +135,51 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
+	t.logger.Debug("Starting file transfer check", "host", hostID, "src", cfg.Src, "dest", cfg.Dest)
+
 	// Check if source file exists on host
 	if _, err := os.Stat(cfg.Src); os.IsNotExist(err) {
 		return nil, fmt.Errorf("source file does not exist: %s", cfg.Src)
 	}
 
-	// Parse mode
-	mode := os.FileMode(0644) // default
-	if cfg.Mode != "" {
-		if parsedMode, err := parseMode(cfg.Mode); err == nil {
-			mode = parsedMode
-		}
+	// Calculate local hash
+	localHash, err := t.calculateLocalHash(cfg.Src)
+	if err != nil {
+		return nil, fmt.Errorf("failed to calculate local hash: %w", err)
 	}
 
-	// Attempt to transfer file based on connection type
-	var transferErr error
-	if sshConn, ok := conn.(*ssh.Connection); ok {
-		transferErr = sshConn.CopyFile(ctx, cfg.Src, cfg.Dest, mode)
-	} else if winrmConn, ok := conn.(*winrm.Connection); ok {
-		transferErr = t.transferToWindows(ctx, winrmConn, cfg.Src, cfg.Dest)
+	// Try to get remote hash
+	remoteHash, _ := t.getRemoteHash(ctx, conn, cfg.Dest)
+
+	skipped := false
+	if localHash != "" && localHash == remoteHash {
+		skipped = true
+		t.logger.Info("File up to date, skipping transfer", "src", cfg.Src, "dest", cfg.Dest)
 	} else {
-		transferErr = fmt.Errorf("file transfer not supported for this connection type: %T", conn)
-	}
+		// Parse mode
+		mode := os.FileMode(0644) // default
+		if cfg.Mode != "" {
+			if parsedMode, err := parseMode(cfg.Mode); err == nil {
+				mode = parsedMode
+			}
+		}
 
-	if transferErr != nil {
-		return nil, fmt.Errorf("failed to transfer file: %w", transferErr)
+		// Attempt to transfer file based on connection type
+		var transferErr error
+		if sshConn, ok := conn.(*ssh.Connection); ok {
+			transferErr = sshConn.CopyFile(ctx, cfg.Src, cfg.Dest, mode)
+		} else if sshWrapper, ok := conn.(*ssh.SSHConnectionWrapper); ok {
+			transferErr = sshWrapper.Connection.CopyFile(ctx, cfg.Src, cfg.Dest, mode)
+		} else if winrmConn, ok := conn.(*winrm.Connection); ok {
+			transferErr = t.transferToWindows(ctx, winrmConn, cfg.Src, cfg.Dest)
+		} else {
+			transferErr = fmt.Errorf("file transfer not supported for this connection type: %T", conn)
+		}
+
+		if transferErr != nil {
+			return nil, fmt.Errorf("failed to transfer file: %w", transferErr)
+		}
+		t.logger.Info("File transferred successfully", "src", cfg.Src, "dest", cfg.Dest, "host", hostID)
 	}
 
 	// Set permissions and ownership if specified (Unix only)
@@ -159,11 +191,14 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		}
 	}
 
-	t.logger.Info("File transferred successfully", "src", cfg.Src, "dest", cfg.Dest, "host", hostID)
+	message := fmt.Sprintf("File %s transferred to %s", cfg.Src, cfg.Dest)
+	if skipped {
+		message = fmt.Sprintf("File %s is up to date at %s", cfg.Src, cfg.Dest)
+	}
 
 	return &ApplyResult{
-		Changed: true,
-		Message: fmt.Sprintf("File %s transferred to %s", cfg.Src, cfg.Dest),
+		Changed: !skipped,
+		Message: message,
 		Details: map[string]interface{}{
 			"src":   cfg.Src,
 			"dest":  cfg.Dest,
@@ -297,4 +332,72 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 	}
 
 	return nil
+}
+
+func (t *TransferModule) calculateLocalHash(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+
+	// Check cache
+	if val, ok := t.hashCache.Load(path); ok {
+		cached := val.(cachedHash)
+		if cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() {
+			return cached.hash, nil
+		}
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+
+	hash := hex.EncodeToString(h.Sum(nil))
+
+	// Update cache
+	t.hashCache.Store(path, cachedHash{
+		modTime: info.ModTime(),
+		size:    info.Size(),
+		hash:    hash,
+	})
+
+	return hash, nil
+}
+
+func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Connection, path string) (string, error) {
+	if _, ok := conn.(*winrm.Connection); ok {
+		// PowerShell
+		cmd := fmt.Sprintf("Get-FileHash -Path '%s' -Algorithm SHA256 | Select-Object -ExpandProperty Hash", path)
+		res, err := conn.ExecuteCommand(ctx, cmd)
+		if err != nil {
+			return "", err
+		}
+		if res.ExitCode != 0 {
+			return "", nil
+		}
+		return strings.TrimSpace(res.Stdout), nil
+	}
+
+	// Assume Unix-like
+	cmd := fmt.Sprintf("sha256sum '%s' 2>/dev/null || shasum -a 256 '%s' 2>/dev/null", path, path)
+	res, err := conn.ExecuteCommand(ctx, cmd)
+	if err != nil {
+		return "", err
+	}
+	if res.ExitCode != 0 {
+		return "", nil
+	}
+
+	fields := strings.Fields(res.Stdout)
+	if len(fields) > 0 {
+		return fields[0], nil
+	}
+	return "", nil
 }
