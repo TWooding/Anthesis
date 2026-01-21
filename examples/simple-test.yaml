@@ -1,3 +1,5 @@
+apiVersion: anthesis/v1
+kind: Playbook
 metadata:
   name: simple-test
   version: "1.0.0"

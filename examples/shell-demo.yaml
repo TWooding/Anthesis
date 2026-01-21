@@ -1,0 +1,53 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: shell-demo
+  version: "1.0.0"
+  description: Demonstration of the shell module features
+
+targets:
+  - all
+
+steps:
+  - name: simple-command
+    module: shell
+    config:
+      command: "echo 'Hello World'"
+
+  - name: command-with-custom-shell
+    module: shell
+    config:
+      command: "echo $SHELL"
+      shell: "/bin/bash"
+
+  - name: command-with-directory
+    module: shell
+    config:
+      command: "ls -la"
+      chdir: "/var/log"
+
+  - name: command-with-env
+    module: shell
+    config:
+      command: "echo $MY_VAR"
+      environment:
+        MY_VAR: "custom_value"
+
+  - name: create-file-if-missing
+    module: shell
+    config:
+      command: "touch /tmp/created_by_anthesis"
+      creates: "/tmp/created_by_anthesis"
+
+  - name: remove-file-if-exists
+    module: shell
+    config:
+      command: "rm /tmp/created_by_anthesis"
+      removes: "/tmp/created_by_anthesis"
+
+  - name: command-as-another-user
+    module: shell
+    config:
+      command: "whoami"
+      run_as: "root"
+

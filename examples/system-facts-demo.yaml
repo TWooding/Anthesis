@@ -1,3 +1,5 @@
+apiVersion: anthesis/v1
+kind: Playbook
 metadata:
   name: system-facts-demo
   version: "1.0.0"

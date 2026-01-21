@@ -1,3 +1,5 @@
+apiVersion: anthesis/v1
+kind: Playbook
 metadata:
   name: user-management
   version: "1.0.0"

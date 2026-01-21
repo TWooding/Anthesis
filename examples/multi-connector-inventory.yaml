@@ -2,6 +2,8 @@
 # Multi-Connector Inventory Example
 # This demonstrates using different connector types for different hosts
 
+apiVersion: anthesis/v1
+kind: Inventory
 metadata:
   name: multi-connector-inventory
   description: Example inventory showing SSH, WinRM, and local connectors

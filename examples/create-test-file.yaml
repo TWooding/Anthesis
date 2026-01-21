@@ -1,3 +1,5 @@
+apiVersion: anthesis/v1
+kind: Playbook
 metadata:
   name: create-test-file
   version: "1.0.0"
