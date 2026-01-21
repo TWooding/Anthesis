@@ -185,25 +185,28 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 		}
 		osName := strings.TrimSpace(osResult.Stdout)
 
-		if strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS") {
-			// Windows - user switching without password is complex, return error for now
-			shell := "/bin/sh"
-			if cfg.Shell != "" {
-				shell = cfg.Shell
-			}
+		if strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS") || strings.Contains(strings.ToLower(osName), "windows") {
+			// Windows - user switching is not supported via this module yet
+			return nil, fmt.Errorf("run_as is not supported on Windows hosts")
+		}
 
-			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
-			wrappedCmd := fmt.Sprintf("%s -c '%s'", shell, escapedCmd)
+		// Linux/Unix-like systems
+		shell := "/bin/sh"
+		if cfg.Shell != "" {
+			shell = cfg.Shell
+		}
 
-			if cfg.SudoPassword != "" {
-				// Escape single quotes in password for safe echo
-				safePass := strings.ReplaceAll(cfg.SudoPassword, "'", "'\\''")
-				// Use -S to read password from stdin
-				// -k ensures sudo ignores cached credentials and asks for password
-				cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
-			} else {
-				cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
-			}
+		escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
+		wrappedCmd := fmt.Sprintf("%s -c '%s'", shell, escapedCmd)
+
+		if cfg.SudoPassword != "" {
+			// Escape single quotes in password for safe echo
+			safePass := strings.ReplaceAll(cfg.SudoPassword, "'", "'\\''")
+			// Use -S to read password from stdin
+			// -k ensures sudo ignores cached credentials and asks for password
+			cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
+		} else {
+			cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
 		}
 	} else if cfg.Shell != "" {
 		// Wrap command in specific shell if provided (and not using RunAs)

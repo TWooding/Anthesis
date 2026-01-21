@@ -133,33 +133,130 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 }
 
 func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
-	configMap := config.(map[string]interface{})
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("expected config to be a map, got %T", config)
+	}
+
+	// Get host information
+	hostID, hostExists := configMap["_host"].(string)
+	targetOS, _ := configMap["_host_os_family"].(string)
+
+	// Determine if this is a remote operation
+	isRemote := hostExists && hostID != "localhost"
+
+	// Get connection
+	var conn connector.Connection
+	var err error
+
+	if isRemote {
+		if p.connManager == nil {
+			return nil, fmt.Errorf("connection manager not initialized for remote operation")
+		}
+
+		conn, err = p.connManager.GetConnection(hostID)
+	} else {
+		localMgr := connector.NewLocalManager(p.logger)
+		conn, err = localMgr.GetConnection("localhost")
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection: %w", err)
+	}
+
+	// Detect package manager
+	specifiedPM, hasPM := configMap["package_manager"].(string)
+	if !hasPM || specifiedPM == "" {
+		specifiedPM = "auto"
+	}
+
+	var packageManager string
+	if specifiedPM == "auto" {
+		packageManager, err = p.detectPackageManager(ctx, conn, targetOS)
+		if err != nil {
+			p.logger.Debug("Failed to detect package manager", "error", err)
+			// If we can't detect, assume we need to change
+			packageManager = "unknown"
+		}
+	} else {
+		packageManager = specifiedPM
+	}
+
 	changes := []string{}
-	willChange := true
+	willChange := false
 
-	packagesList := configMap["packages"].([]interface{})
+	packagesList, ok := configMap["packages"].([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("packages must be a list")
+	}
+
 	for _, pkg := range packagesList {
-		pkgMap := pkg.(map[string]interface{})
-		name := pkgMap["name"].(string)
-		state := pkgMap["state"].(string)
+		pkgMap, ok := pkg.(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("package must be a map, got %T", pkg)
+		}
 
-		switch state {
-		case "present":
-			msg := fmt.Sprintf("Install package %s", name)
-			if version, exists := pkgMap["version"]; exists {
-				msg += fmt.Sprintf(" (version: %s)", version)
+		name, ok := pkgMap["name"].(string)
+		if !ok {
+			continue
+		}
+
+		state := "present"
+		if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
+			state = stateVal
+		}
+
+		// Check current installation status
+		installed := false
+		if packageManager != "unknown" {
+			installed, err = p.isPackageInstalled(ctx, conn, packageManager, name)
+			if err != nil {
+				p.logger.Debug("Failed to check package status", "package", name, "error", err)
+				// If we can't check, assume we need to change
+				willChange = true
 			}
-			changes = append(changes, msg)
-		case "absent":
-			changes = append(changes, fmt.Sprintf("Remove package %s", name))
-		case "latest":
-			changes = append(changes, fmt.Sprintf("Install/upgrade package %s to latest", name))
+		} else {
+			willChange = true // Can't check, assume change needed
+		}
+
+		if !willChange {
+			switch state {
+			case "present":
+				if !installed {
+					changes = append(changes, fmt.Sprintf("Install package %s", name))
+					willChange = true
+				}
+			case "absent":
+				if installed {
+					changes = append(changes, fmt.Sprintf("Remove package %s", name))
+					willChange = true
+				}
+			case "latest":
+				// For "latest", we always assume we might need to upgrade
+				changes = append(changes, fmt.Sprintf("Ensure package %s is at latest version", name))
+				willChange = true
+			}
+		}
+
+		if !willChange {
+			switch state {
+			case "present":
+				changes = append(changes, fmt.Sprintf("Ensure package %s is installed", name))
+			case "absent":
+				changes = append(changes, fmt.Sprintf("Ensure package %s is removed", name))
+			case "latest":
+				changes = append(changes, fmt.Sprintf("Ensure package %s is at latest version", name))
+			}
 		}
 	}
 
 	return &PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
+		Details: map[string]interface{}{
+			"package_manager": packageManager,
+			"host":            hostID,
+		},
 	}, nil
 }
 
@@ -171,12 +268,11 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 
 	// Get host information from config
 	hostID, hostExists := configMap["_host"].(string)
-	_, addressExists := configMap["_host_address"].(string)
-	hostKey, hostKeyExists := configMap["_host_key"].(string)
 	hostPassword, _ := configMap["_host_password"].(string) // Get sudo password if available
+	targetOS, _ := configMap["_host_os_family"].(string)
 
 	// Determine if this is a remote operation
-	isRemote := hostExists && addressExists && hostID != "localhost"
+	isRemote := hostExists && hostID != "localhost"
 
 	p.logger.Debug("Applying package module", "remote", isRemote, "host", hostID)
 
@@ -189,15 +285,9 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 			return nil, fmt.Errorf("connection manager not initialized for remote operation in PackageModule.Apply")
 		}
 
-		if hostKeyExists {
-			// Use the full connection key if available
-			p.logger.Debug("Looking for connection", "hostKey", hostKey)
-			conn, err = p.connManager.GetConnection(hostKey)
-		} else {
-			// Fall back to host ID
-			p.logger.Debug("Looking for connection", "hostID", hostID)
-			conn, err = p.connManager.GetConnection(hostID)
-		}
+		// Use host ID for connection lookup
+		p.logger.Debug("Looking for connection", "hostID", hostID)
+		conn, err = p.connManager.GetConnection(hostID)
 	} else {
 		// Use local connection
 		localMgr := connector.NewLocalManager(p.logger)
@@ -226,7 +316,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 
 	if specifiedPM == "auto" {
 		// Detect package manager using connection
-		packageManager, err = p.detectPackageManager(ctx, conn)
+		packageManager, err = p.detectPackageManager(ctx, conn, targetOS)
 		if err != nil {
 			return nil, fmt.Errorf("failed to detect package manager: %w", err)
 		}
@@ -275,7 +365,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 	return &ApplyResult{
 		Changed: changed,
 		Message: message,
-		Changes: results, // Add the Changes field
+		Changes: results,
 		Details: map[string]interface{}{
 			"package_manager": packageManager,
 			"host":            hostID,
@@ -285,18 +375,19 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 }
 
 // detectPackageManager detects package manager on the target
-func (p *PackageModule) detectPackageManager(ctx context.Context, conn connector.Connection) (string, error) {
-	// Simple multi-command check.
-	// For Unix-like (SSH/Local Linux/Mac) "which" is standard.
-	// For Windows, "Get-Command" or just checking functionality is needed.
-	// Since we don't know the OS, we can try multiple things or assume Unix for SSH.
-	// For Local execution, we can check runtime.GOOS inside this logic IF we knew it was local.
-	// But we treat conn abstractly.
+func (p *PackageModule) detectPackageManager(ctx context.Context, conn connector.Connection, targetOS string) (string, error) {
+	// If targetOS is Windows, only check Windows PMs
+	if strings.EqualFold(targetOS, "windows") {
+		winCmd := "Get-Command choco -ErrorAction SilentlyContinue; Get-Command winget -ErrorAction SilentlyContinue"
+		res, err := conn.ExecuteCommand(ctx, winCmd)
+		if err == nil && res.ExitCode == 0 {
+			return detectPackageManagerFromOutput(res.Stdout), nil
+		}
+		return "unknown", nil
+	}
 
-	// Command to check for Unix package managers
+	// For Linux/Unix
 	unixCmd := "which apt-get || which yum || which dnf || which pacman || which zypper || which brew"
-
-	// Try checking Unix PMs first
 	res, err := conn.ExecuteCommand(ctx, unixCmd)
 	if err == nil && res.ExitCode == 0 {
 		pm := detectPackageManagerFromOutput(res.Stdout)
@@ -305,25 +396,8 @@ func (p *PackageModule) detectPackageManager(ctx context.Context, conn connector
 		}
 	}
 
-	// Check for Windows PMs (winget, choco).
-	// Currently WinRM stub doesn't execute, but Local Windows would.
-	// And SSH to Windows is possible.
-	// We can try a powershell friendly command or just "which" if maybe supported?
-	// On Windows Local, factory uses PowerShell.
-	// "Get-Command choco"
-
-	winCmd := "Get-Command choco -ErrorAction SilentlyContinue; Get-Command winget -ErrorAction SilentlyContinue"
-	// We run this separately. If conn is bash, this might be invalid syntax or fail.
-	// But 'Get-Command' command not found is a failure.
-
-	res, err = conn.ExecuteCommand(ctx, winCmd)
-	if err == nil && res.ExitCode == 0 {
-		return detectPackageManagerFromOutput(res.Stdout), nil
-	}
-
-	return "", fmt.Errorf("no supported package manager found")
+	return "unknown", nil
 }
-
 func detectPackageManagerFromOutput(output string) string {
 	pmMap := map[string]string{
 		"apt-get": "apt",

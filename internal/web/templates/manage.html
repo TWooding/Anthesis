@@ -438,6 +438,28 @@
         let editingPlaybookId = null;
         let editingHostId = null;
 
+        // Helper function to format error messages
+        function formatError(error) {
+            if (typeof error === 'string') {
+                return error;
+            } else if (error && error.message) {
+                // Diagnostic error format
+                let errorMsg = error.message;
+                if (error.help) {
+                    errorMsg += '\n\nHelp: ' + error.help;
+                }
+                if (error.suggested_fixes && error.suggested_fixes.length > 0) {
+                    errorMsg += '\n\nSuggested fixes:\n' + error.suggested_fixes.join('\n');
+                }
+                if (error.notes && error.notes.length > 0) {
+                    errorMsg += '\n\nNotes:\n' + error.notes.join('\n');
+                }
+                return errorMsg;
+            } else {
+                return JSON.stringify(error);
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
             {{ if eq .Title "Playbook Management" }}
             loadPlaybooks();
@@ -556,7 +578,7 @@
                 .then(response => response.json())
                 .then(result => {
                     if (result.error) {
-                        alert('Error: ' + result.error);
+                        alert('Error: ' + formatError(result.error));
                     } else {
                         closeModal();
                         loadPlaybooks();
@@ -590,7 +612,7 @@
                 .then(response => response.json())
                 .then(result => {
                     if (result.error) {
-                        alert('Error: ' + result.error);
+                        alert('Error: ' + formatError(result.error));
                     } else {
                         closeModal();
                         const selector = document.getElementById('selector-filter').value.trim();
@@ -603,6 +625,10 @@
             fetch('/api/v1/playbooks')
                 .then(response => response.json())
                 .then(data => {
+                    if (!data || !Array.isArray(data)) {
+                        console.error('Invalid data received for playbooks:', data);
+                        return;
+                    }
                     const list = document.getElementById('playbook-list');
                     list.innerHTML = '';
                     data.forEach(pb => {
@@ -618,6 +644,9 @@
                         `;
                         list.appendChild(item);
                     });
+                })
+                .catch(error => {
+                    console.error('Failed to load playbooks:', error);
                 });
         }
 
@@ -629,6 +658,10 @@
             fetch(url)
                 .then(response => response.json())
                 .then(data => {
+                    if (!data) {
+                        console.error('Invalid data received for inventory:', data);
+                        return;
+                    }
                     const list = document.getElementById('inventory-list');
                     list.innerHTML = '';
                     // Handle both 'hosts' (standard) and potential 'items' (legacy/API variation)
@@ -704,7 +737,7 @@
                     .then(response => response.json())
                     .then(result => {
                         if (result.error) {
-                            alert('Error: ' + result.error);
+                            alert('Error: ' + formatError(result.error));
                         } else {
                             alert(`Playbook execution started!\nExecution ID: ${result.execution_id}`);
                             // Optionally redirect to executions page
@@ -729,7 +762,7 @@
                 .then(response => response.json())
                 .then(result => {
                     if (result.error) {
-                        document.getElementById('plan-results-content').textContent = 'Error: ' + result.error;
+                        document.getElementById('plan-results-content').textContent = 'Error: ' + formatError(result.error);
                     } else {
                         document.getElementById('plan-results-content').textContent = result.plan;
                     }
@@ -916,6 +949,10 @@
             fetch('/api/v1/executions')
                 .then(response => response.json())
                 .then(data => {
+                    if (!data || !data.executions) {
+                        console.error('Invalid data received for executions:', data);
+                        return;
+                    }
                     const list = document.getElementById('execution-list');
                     list.innerHTML = '';
                     if (data.executions.length === 0) {
@@ -976,7 +1013,7 @@
                     .then(response => response.json())
                     .then(result => {
                         if (result.error) {
-                            alert('Error: ' + result.error);
+                            alert('Error: ' + formatError(result.error));
                         } else {
                             alert(result.message || 'Settings updated successfully.');
                             // Reload to reflect potential changes
@@ -996,7 +1033,7 @@
                     .then(response => response.json())
                     .then(result => {
                         if (result.error) {
-                            alert('Error: ' + result.error);
+                            alert('Error: ' + formatError(result.error));
                         } else {
                             alert('Execution stopped successfully');
                             loadExecutions(); // Refresh the list
@@ -1015,7 +1052,7 @@
                     .then(response => response.json())
                     .then(result => {
                         if (result.error) {
-                            alert('Error: ' + result.error);
+                            alert('Error: ' + formatError(result.error));
                         } else {
                             alert('Execution history cleared successfully');
                             loadExecutions();

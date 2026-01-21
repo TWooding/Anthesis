@@ -91,20 +91,67 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		return nil, err
 	}
 
-	changes := []string{
-		fmt.Sprintf("Transfer file from %s to %s", cfg.Src, cfg.Dest),
+	// Get host information
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("configuration must be a map")
+	}
+
+	hostID, ok := configMap["_host"].(string)
+	if !ok {
+		return nil, fmt.Errorf("host information not available in config")
+	}
+
+	conn, err := t.connManager.GetConnection(hostID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+	}
+
+	changes := []string{}
+	willChange := false
+
+	// Check if source file exists locally
+	if _, err := os.Stat(cfg.Src); os.IsNotExist(err) {
+		return nil, fmt.Errorf("source file does not exist: %s", cfg.Src)
+	}
+
+	// Calculate local hash
+	localHash, err := t.calculateLocalHash(cfg.Src)
+	if err != nil {
+		t.logger.Debug("Failed to calculate local hash", "src", cfg.Src, "error", err)
+		willChange = true // Assume we need to transfer if we can't check
+	} else {
+		// Get remote hash
+		remoteHash, err := t.getRemoteHash(ctx, conn, cfg.Dest)
+		if err != nil {
+			t.logger.Debug("Failed to get remote hash", "dest", cfg.Dest, "error", err)
+			willChange = true // Assume we need to transfer if we can't check
+		} else if localHash != remoteHash {
+			changes = append(changes, fmt.Sprintf("Transfer file from %s to %s", cfg.Src, cfg.Dest))
+			willChange = true
+		}
 	}
 
 	if cfg.Mode != "" {
 		changes = append(changes, fmt.Sprintf("Set permissions to %s", cfg.Mode))
+		if !willChange {
+			willChange = true // Permissions might need setting even if content is same
+		}
 	}
 
 	if cfg.Owner != "" || cfg.Group != "" {
 		changes = append(changes, fmt.Sprintf("Set ownership to %s:%s", cfg.Owner, cfg.Group))
+		if !willChange {
+			willChange = true // Ownership might need setting even if content is same
+		}
+	}
+
+	if !willChange {
+		changes = append(changes, fmt.Sprintf("File %s is up to date at %s", cfg.Src, cfg.Dest))
 	}
 
 	return &PlanResult{
-		WillChange: true,
+		WillChange: willChange,
 		Changes:    changes,
 		Details: map[string]interface{}{
 			"src":   cfg.Src,

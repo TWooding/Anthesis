@@ -586,6 +586,12 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 			Metadata:     metadata,
 		}
 
+		// Mark as database source
+		if host.Metadata == nil {
+			host.Metadata = make(map[string]string)
+		}
+		host.Metadata["_source"] = "database"
+
 		dbInventory.AddHost(host)
 	}
 

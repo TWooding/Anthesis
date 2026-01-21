@@ -98,6 +98,14 @@ func (m *LocalManager) Connect(ctx context.Context, config ConnectionConfig) (Co
 // GetConnection retrieves the local connection
 func (m *LocalManager) GetConnection(hostID string) (Connection, error) {
 	if m.conn == nil {
+		// Auto-connect for localhost
+		if hostID == "localhost" {
+			conn, err := m.Connect(context.Background(), ConnectionConfig{})
+			if err != nil {
+				return nil, err
+			}
+			return conn, nil
+		}
 		return nil, fmt.Errorf("no local connection established")
 	}
 	return m.conn, nil

@@ -953,7 +953,15 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			// Add host info to config
 			configMapCopy["_host"] = h.ID
 			configMapCopy["_host_address"] = h.Address
-			configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", h.User, h.Address, h.Port)
+			configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", h.User, h.ID, h.Port)
+
+			// Add OS family from facts if available
+			if facts, ok := hostScope["facts"].(map[string]interface{}); ok {
+				if osFamily, ok := facts["os_family"].(string); ok {
+					configMapCopy["_host_os_family"] = osFamily
+				}
+			}
+
 			// For sudo operations, prefer SudoPassword if set, otherwise fall back to Password for backward compatibility
 			sudoPass := h.SudoPassword
 			if sudoPass == "" {

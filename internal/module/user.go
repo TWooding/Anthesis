@@ -86,48 +86,125 @@ func (u *UserModule) Validate(config any) error {
 }
 
 func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("expected config to be a map, got %T", config)
+	}
+
 	cfg, err := u.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	changes := []string{}
-	willChange := true
+	// Get host information
+	hostID, hostExists := configMap["_host"].(string)
+	targetOS, _ := configMap["_host_os_family"].(string)
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
 
-	switch cfg.State {
-	case "present":
-		changes = append(changes, fmt.Sprintf("Ensure user %s exists", cfg.Name))
-		if cfg.UID != nil {
-			changes = append(changes, fmt.Sprintf("  UID: %d", *cfg.UID))
+	// Determine if this is a remote operation
+	isRemote := hostExists && hostID != "localhost"
+
+	changes := []string{}
+	willChange := false
+
+	// Check current user state
+	var exists bool
+	var currentUID, currentGID int
+	var currentGroup, currentHome, currentShell, currentComment string
+
+	if isRemote {
+		if u.connManager == nil {
+			return nil, fmt.Errorf("connection manager not initialized for remote operation")
 		}
-		if cfg.GID != nil {
-			changes = append(changes, fmt.Sprintf("  GID: %d", *cfg.GID))
+
+		var conn connector.Connection
+		conn, err = u.connManager.GetConnection(hostID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
-		if cfg.Group != "" {
-			changes = append(changes, fmt.Sprintf("  Primary group: %s", cfg.Group))
+
+		exists, currentUID, currentGID, currentGroup, currentHome, currentShell, currentComment, err = u.checkRemoteUserState(ctx, conn, cfg.Name, targetOS)
+		if err != nil {
+			u.logger.Debug("Failed to check remote user state", "user", cfg.Name, "host", hostID, "error", err)
+			// If we can't check, assume we need to change
+			willChange = true
 		}
-		if len(cfg.Groups) > 0 {
-			changes = append(changes, fmt.Sprintf("  Supplementary groups: %s", strings.Join(cfg.Groups, ", ")))
+	} else {
+		exists, currentUID, currentGID, currentGroup, currentHome, currentShell, currentComment, err = u.checkLocalUserState(cfg.Name)
+		if err != nil {
+			u.logger.Debug("Failed to check local user state", "user", cfg.Name, "error", err)
+			willChange = true
 		}
-		if cfg.Home != "" {
-			changes = append(changes, fmt.Sprintf("  Home directory: %s", cfg.Home))
+	}
+
+	if !willChange {
+		switch cfg.State {
+		case "present":
+			if !exists {
+				changes = append(changes, fmt.Sprintf("Create user %s", cfg.Name))
+				willChange = true
+			} else {
+				// Check if properties need to change
+				if cfg.UID != nil && *cfg.UID != currentUID {
+					changes = append(changes, fmt.Sprintf("Change UID from %d to %d", currentUID, *cfg.UID))
+					willChange = true
+				}
+				if cfg.GID != nil && *cfg.GID != currentGID {
+					changes = append(changes, fmt.Sprintf("Change GID from %d to %d", currentGID, *cfg.GID))
+					willChange = true
+				}
+				if cfg.Group != "" && cfg.Group != currentGroup {
+					changes = append(changes, fmt.Sprintf("Change primary group from %s to %s", currentGroup, cfg.Group))
+					willChange = true
+				}
+				if cfg.Home != "" && cfg.Home != currentHome {
+					changes = append(changes, fmt.Sprintf("Change home directory from %s to %s", currentHome, cfg.Home))
+					willChange = true
+				}
+				if cfg.Shell != "" && cfg.Shell != currentShell {
+					changes = append(changes, fmt.Sprintf("Change shell from %s to %s", currentShell, cfg.Shell))
+					willChange = true
+				}
+				if cfg.Comment != "" && cfg.Comment != currentComment {
+					changes = append(changes, fmt.Sprintf("Change comment from %s to %s", currentComment, cfg.Comment))
+					willChange = true
+				}
+				// Check groups (simplified)
+				if len(cfg.Groups) > 0 {
+					changes = append(changes, fmt.Sprintf("Update supplementary groups to %s", strings.Join(cfg.Groups, ", ")))
+					willChange = true // Simplified: assume groups need updating
+				}
+			}
+		case "absent":
+			if exists {
+				changes = append(changes, fmt.Sprintf("Remove user %s", cfg.Name))
+				if cfg.Remove {
+					changes = append(changes, "Remove home directory and mail spool")
+				}
+				willChange = true
+			}
 		}
-		if cfg.Shell != "" {
-			changes = append(changes, fmt.Sprintf("  Shell: %s", cfg.Shell))
-		}
-		if cfg.Comment != "" {
-			changes = append(changes, fmt.Sprintf("  Comment: %s", cfg.Comment))
-		}
-	case "absent":
-		changes = append(changes, fmt.Sprintf("Ensure user %s is removed", cfg.Name))
-		if cfg.Remove {
-			changes = append(changes, "  Remove home directory and mail spool")
+	}
+
+	if !willChange {
+		switch cfg.State {
+		case "present":
+			changes = append(changes, fmt.Sprintf("Ensure user %s exists with correct properties", cfg.Name))
+		case "absent":
+			changes = append(changes, fmt.Sprintf("Ensure user %s is absent", cfg.Name))
 		}
 	}
 
 	return &PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
+		Details: map[string]interface{}{
+			"user":  cfg.Name,
+			"state": cfg.State,
+			"host":  hostID,
+		},
 	}, nil
 }
 
@@ -144,13 +221,15 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	// Get host information from config
 	hostID, hostExists := configMap["_host"].(string)
-	_, addressExists := configMap["_host_address"].(string)
-	hostKey, hostKeyExists := configMap["_host_key"].(string)
+	targetOS, _ := configMap["_host_os_family"].(string)
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
 
 	// Determine if this is a remote operation
-	isRemote := hostExists && addressExists && hostID != "localhost"
+	isRemote := hostExists && hostID != "localhost"
 
-	u.logger.Debug("Applying user module", "remote", isRemote, "host", hostID, "user", cfg.Name)
+	u.logger.Debug("Applying user module", "remote", isRemote, "host", hostID, "user", cfg.Name, "targetOS", targetOS)
 
 	var changed bool
 	var message string
@@ -163,20 +242,14 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 		// Get connection
 		var conn connector.Connection
-
-		if hostKeyExists {
-			conn, err = u.connManager.GetConnection(hostKey)
-		} else {
-			conn, err = u.connManager.GetConnection(hostID)
-		}
-
+		conn, err = u.connManager.GetConnection(hostID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
 
-		changed, message, results, err = u.handleRemoteUser(ctx, conn, cfg, hostID)
+		changed, message, results, err = u.handleRemoteUser(ctx, conn, cfg, hostID, targetOS)
 	} else {
-		changed, message, results, err = u.handleLocalUser(ctx, cfg)
+		changed, message, results, err = u.handleLocalUser(ctx, cfg, targetOS)
 	}
 
 	if err != nil {
@@ -294,7 +367,7 @@ func (u *UserModule) parseConfig(config any) (*UserConfig, error) {
 	return cfg, nil
 }
 
-func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig) (bool, string, []string, error) {
+func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig, targetOS string) (bool, string, []string, error) {
 	changed := false
 	var results []string
 
@@ -308,14 +381,14 @@ func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig) (bool
 	case "present":
 		if !exists {
 			// Create user
-			if err := u.createLocalUser(ctx, cfg); err != nil {
+			if err := u.createLocalUser(ctx, cfg, targetOS); err != nil {
 				return false, "", nil, fmt.Errorf("failed to create user: %w", err)
 			}
 			changed = true
 			results = append(results, fmt.Sprintf("Created user %s", cfg.Name))
 		} else {
 			// Modify user if needed
-			userChanged, modResults, err := u.modifyLocalUser(ctx, cfg)
+			userChanged, modResults, err := u.modifyLocalUser(ctx, cfg, targetOS)
 			if err != nil {
 				return false, "", nil, fmt.Errorf("failed to modify user: %w", err)
 			}
@@ -328,7 +401,7 @@ func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig) (bool
 	case "absent":
 		if exists {
 			// Delete user
-			if err := u.deleteLocalUser(ctx, cfg); err != nil {
+			if err := u.deleteLocalUser(ctx, cfg, targetOS); err != nil {
 				return false, "", nil, fmt.Errorf("failed to delete user: %w", err)
 			}
 			changed = true
@@ -344,20 +417,22 @@ func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig) (bool
 	return changed, message, results, nil
 }
 
-func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string) (bool, string, []string, error) {
+func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string) (bool, string, []string, error) {
 	changed := false
 	var results []string
 
 	// Check if user exists on remote host
-	checkCmd := fmt.Sprintf("id -u %s 2>/dev/null", cfg.Name)
-	result, err := conn.ExecuteCommand(ctx, checkCmd)
-	exists := err == nil && result.ExitCode == 0
+	exists, _, _, _, _, _, _, err := u.checkRemoteUserState(ctx, conn, cfg.Name, targetOS)
+	if err != nil {
+		u.logger.Debug("Failed to check remote user state during apply", "user", cfg.Name, "host", hostID, "error", err)
+		// If we can't check, we'll continue and let the creation command fail if it already exists
+	}
 
 	switch cfg.State {
 	case "present":
 		if !exists {
 			// Create user
-			cmd := u.buildUserAddCommand(cfg)
+			cmd := u.buildUserAddCommand(cfg, targetOS)
 			u.logger.Debug("Creating remote user", "host", hostID, "command", cmd)
 			result, err := conn.ExecuteCommand(ctx, cmd)
 			if err != nil || result.ExitCode != 0 {
@@ -367,7 +442,7 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 			results = append(results, fmt.Sprintf("Created user %s on %s", cfg.Name, hostID))
 		} else {
 			// Modify user if needed
-			userChanged, modResults, err := u.modifyRemoteUser(ctx, conn, cfg, hostID)
+			userChanged, modResults, err := u.modifyRemoteUser(ctx, conn, cfg, hostID, targetOS)
 			if err != nil {
 				return false, "", nil, err
 			}
@@ -380,7 +455,7 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 	case "absent":
 		if exists {
 			// Delete user
-			cmd := u.buildUserDelCommand(cfg)
+			cmd := u.buildUserDelCommand(cfg, targetOS)
 			u.logger.Debug("Deleting remote user", "host", hostID, "command", cmd)
 			result, err := conn.ExecuteCommand(ctx, cmd)
 			if err != nil || result.ExitCode != 0 {
@@ -410,12 +485,12 @@ func (u *UserModule) userExists(username string) (bool, error) {
 	return true, nil
 }
 
-func (u *UserModule) createLocalUser(ctx context.Context, cfg *UserConfig) error {
-	cmd := u.buildUserAddCommand(cfg)
+func (u *UserModule) createLocalUser(ctx context.Context, cfg *UserConfig, targetOS string) error {
+	cmd := u.buildUserAddCommand(cfg, targetOS)
 	u.logger.Debug("Creating local user", "command", cmd)
 
 	var cmdExec *exec.Cmd
-	if runtime.GOOS == "windows" {
+	if strings.ToLower(targetOS) == "windows" {
 		cmdExec = exec.CommandContext(ctx, "cmd", "/C", cmd)
 	} else {
 		cmdExec = exec.CommandContext(ctx, "sh", "-c", cmd)
@@ -429,17 +504,17 @@ func (u *UserModule) createLocalUser(ctx context.Context, cfg *UserConfig) error
 	return nil
 }
 
-func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig) (bool, []string, error) {
+func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig, targetOS string) (bool, []string, error) {
 	changed := false
 	var results []string
 
 	// Build usermod command for modifications
-	cmd := u.buildUserModCommand(cfg)
+	cmd := u.buildUserModCommand(cfg, targetOS)
 	if cmd != "" {
 		u.logger.Debug("Modifying local user", "command", cmd)
 
 		var cmdExec *exec.Cmd
-		if runtime.GOOS == "windows" {
+		if strings.ToLower(targetOS) == "windows" {
 			cmdExec = exec.CommandContext(ctx, "cmd", "/C", cmd)
 		} else {
 			cmdExec = exec.CommandContext(ctx, "sh", "-c", cmd)
@@ -457,12 +532,12 @@ func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig) (bool
 	return changed, results, nil
 }
 
-func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string) (bool, []string, error) {
+func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string) (bool, []string, error) {
 	changed := false
 	var results []string
 
 	// Build usermod command for modifications
-	cmd := u.buildUserModCommand(cfg)
+	cmd := u.buildUserModCommand(cfg, targetOS)
 	if cmd != "" {
 		u.logger.Debug("Modifying remote user", "host", hostID, "command", cmd)
 		result, err := conn.ExecuteCommand(ctx, cmd)
@@ -477,12 +552,12 @@ func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connec
 	return changed, results, nil
 }
 
-func (u *UserModule) deleteLocalUser(ctx context.Context, cfg *UserConfig) error {
-	cmd := u.buildUserDelCommand(cfg)
+func (u *UserModule) deleteLocalUser(ctx context.Context, cfg *UserConfig, targetOS string) error {
+	cmd := u.buildUserDelCommand(cfg, targetOS)
 	u.logger.Debug("Deleting local user", "command", cmd)
 
 	var cmdExec *exec.Cmd
-	if runtime.GOOS == "windows" {
+	if strings.ToLower(targetOS) == "windows" {
 		cmdExec = exec.CommandContext(ctx, "cmd", "/C", cmd)
 	} else {
 		cmdExec = exec.CommandContext(ctx, "sh", "-c", cmd)
@@ -496,10 +571,10 @@ func (u *UserModule) deleteLocalUser(ctx context.Context, cfg *UserConfig) error
 	return nil
 }
 
-func (u *UserModule) buildUserAddCommand(cfg *UserConfig) string {
+func (u *UserModule) buildUserAddCommand(cfg *UserConfig, targetOS string) string {
 	var args []string
 
-	if runtime.GOOS == "windows" {
+	if strings.ToLower(targetOS) == "windows" {
 		// Windows user creation
 		args = append(args, "net", "user", cfg.Name)
 		if cfg.Password != "" {
@@ -574,10 +649,10 @@ func (u *UserModule) buildUserAddCommand(cfg *UserConfig) string {
 	return strings.Join(args, " ")
 }
 
-func (u *UserModule) buildUserModCommand(cfg *UserConfig) string {
+func (u *UserModule) buildUserModCommand(cfg *UserConfig, targetOS string) string {
 	var args []string
 
-	if runtime.GOOS == "windows" {
+	if strings.ToLower(targetOS) == "windows" {
 		// Windows doesn't have a direct usermod equivalent
 		// We would need to use multiple commands
 		return ""
@@ -647,10 +722,10 @@ func (u *UserModule) buildUserModCommand(cfg *UserConfig) string {
 	return strings.Join(args, " ")
 }
 
-func (u *UserModule) buildUserDelCommand(cfg *UserConfig) string {
+func (u *UserModule) buildUserDelCommand(cfg *UserConfig, targetOS string) string {
 	var args []string
 
-	if runtime.GOOS == "windows" {
+	if strings.ToLower(targetOS) == "windows" {
 		return fmt.Sprintf("net user %s /delete", cfg.Name)
 	}
 
@@ -668,4 +743,64 @@ func (u *UserModule) buildUserDelCommand(cfg *UserConfig) string {
 	args = append(args, cfg.Name)
 
 	return strings.Join(args, " ")
+}
+
+func (u *UserModule) checkRemoteUserState(ctx context.Context, conn connector.Connection, username string, targetOS string) (exists bool, uid, gid int, group, home, shell, comment string, err error) {
+	if strings.ToLower(targetOS) == "windows" {
+		// Check if user exists on Windows
+		checkCmd := fmt.Sprintf("net user %s", username)
+		result, err := conn.ExecuteCommand(ctx, checkCmd)
+		if err != nil || result.ExitCode != 0 {
+			return false, 0, 0, "", "", "", "", nil
+		}
+		exists = true
+		// On Windows, we don't easily get UID/GID/etc via net user in a parsable way here
+		// but we can at least return that it exists.
+		return exists, 0, 0, "", "", "", "", nil
+	}
+
+	// Check if user exists on Unix/Linux
+	checkCmd := fmt.Sprintf("id -u %s 2>/dev/null", username)
+	result, err := conn.ExecuteCommand(ctx, checkCmd)
+	if err != nil || result.ExitCode != 0 {
+		return false, 0, 0, "", "", "", "", nil
+	}
+	exists = true
+
+	// Get user info from /etc/passwd
+	cmd := fmt.Sprintf("getent passwd %s", username)
+	result, err = conn.ExecuteCommand(ctx, cmd)
+	if err != nil || result.ExitCode != 0 {
+		return exists, 0, 0, "", "", "", "", fmt.Errorf("failed to get user info: %v", err)
+	}
+
+	// Parse passwd entry: username:password:uid:gid:comment:home:shell
+	fields := strings.Split(strings.TrimSpace(result.Stdout), ":")
+	if len(fields) >= 7 {
+		if uidVal, err := strconv.Atoi(fields[2]); err == nil {
+			uid = uidVal
+		}
+		if gidVal, err := strconv.Atoi(fields[3]); err == nil {
+			gid = gidVal
+		}
+		comment = fields[4]
+		home = fields[5]
+		shell = fields[6]
+	}
+
+	// Get primary group
+	cmd = fmt.Sprintf("id -gn %s", username)
+	result, err = conn.ExecuteCommand(ctx, cmd)
+	if err == nil && result.ExitCode == 0 {
+		group = strings.TrimSpace(result.Stdout)
+	}
+
+	return exists, uid, gid, group, home, shell, comment, nil
+}
+
+func (u *UserModule) checkLocalUserState(username string) (exists bool, uid, gid int, group, home, shell, comment string, err error) {
+	// For local operations, we'd need to read /etc/passwd directly
+	// This is a simplified implementation
+	exists, err = u.userExists(username)
+	return exists, 0, 0, "", "", "", "", err
 }

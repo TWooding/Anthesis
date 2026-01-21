@@ -96,35 +96,102 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		return nil, err
 	}
 
+	// Get host information
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("configuration must be a map")
+	}
+
+	hostID, ok := configMap["_host"].(string)
+	if !ok {
+		return nil, fmt.Errorf("host information not available in config")
+	}
+
+	// Get connection
+	conn, err := f.connManager.GetConnection(hostID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+	}
+
 	changes := []string{}
 	willChange := false
 
-	switch cfg.State {
-	case "present", "file":
-		changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfg.Path))
-		if cfg.Content != "" {
-			changes = append(changes, "Set file content")
+	// Check current state
+	exists, isDir, currentMode, currentOwner, currentGroup, err := f.checkCurrentState(ctx, conn, cfg.Path)
+	if err != nil {
+		f.logger.Debug("Failed to check current state", "path", cfg.Path, "error", err)
+		// If we can't check, assume we need to change
+		willChange = true
+		switch cfg.State {
+		case "present", "file":
+			changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfg.Path))
+		case "directory":
+			changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfg.Path))
+		case "absent":
+			changes = append(changes, fmt.Sprintf("Remove %s if it exists", cfg.Path))
 		}
-		willChange = true
-	case "directory":
-		changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfg.Path))
-		willChange = true
-	case "absent":
-		changes = append(changes, fmt.Sprintf("Remove %s if it exists", cfg.Path))
-		willChange = true
+	} else {
+		switch cfg.State {
+		case "present", "file":
+			if !exists {
+				changes = append(changes, fmt.Sprintf("Create file %s", cfg.Path))
+				willChange = true
+			} else if isDir {
+				changes = append(changes, fmt.Sprintf("Convert directory %s to file", cfg.Path))
+				willChange = true
+			} else {
+				changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfg.Path))
+			}
+			if cfg.Content != "" {
+				changes = append(changes, "Set file content")
+				// For simplicity, assume content needs to be set if specified
+				willChange = true
+			}
+		case "directory":
+			if !exists {
+				changes = append(changes, fmt.Sprintf("Create directory %s", cfg.Path))
+				willChange = true
+			} else if !isDir {
+				changes = append(changes, fmt.Sprintf("Convert file %s to directory", cfg.Path))
+				willChange = true
+			} else {
+				changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfg.Path))
+			}
+		case "absent":
+			if exists {
+				changes = append(changes, fmt.Sprintf("Remove %s", cfg.Path))
+				willChange = true
+			} else {
+				changes = append(changes, fmt.Sprintf("Ensure %s is absent", cfg.Path))
+			}
+		}
 	}
 
+	// Check permissions
 	if cfg.Mode != "" {
-		changes = append(changes, fmt.Sprintf("Set permissions to %s", cfg.Mode))
+		if currentMode != cfg.Mode {
+			changes = append(changes, fmt.Sprintf("Set permissions to %s", cfg.Mode))
+			willChange = true
+		}
 	}
 
+	// Check ownership
 	if cfg.Owner != "" || cfg.Group != "" {
-		changes = append(changes, fmt.Sprintf("Set ownership to %s:%s", cfg.Owner, cfg.Group))
+		desiredOwner := cfg.Owner
+		desiredGroup := cfg.Group
+		if currentOwner != desiredOwner || currentGroup != desiredGroup {
+			changes = append(changes, fmt.Sprintf("Set ownership to %s:%s", cfg.Owner, cfg.Group))
+			willChange = true
+		}
 	}
 
 	return &PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
+		Details: map[string]interface{}{
+			"path":  cfg.Path,
+			"state": cfg.State,
+		},
 	}, nil
 }
 
@@ -344,4 +411,38 @@ func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connecti
 	}
 
 	return changed, nil
+}
+
+func (f *FileModule) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
+	// Check if path exists
+	cmd := fmt.Sprintf("test -e '%s'", path)
+	res, _ := conn.ExecuteCommand(ctx, cmd)
+	exists = res != nil && res.ExitCode == 0
+
+	if !exists {
+		return false, false, "", "", "", nil
+	}
+
+	// Check if it's a directory
+	cmd = fmt.Sprintf("test -d '%s'", path)
+	res, _ = conn.ExecuteCommand(ctx, cmd)
+	isDir = res != nil && res.ExitCode == 0
+
+	// Get permissions, owner, group using stat
+	cmd = fmt.Sprintf("stat -c '%%a %%U %%G' '%s' 2>/dev/null || ls -ld '%s' | awk '{print substr($1,2,3), $3, $4}'", path, path)
+	res, err = conn.ExecuteCommand(ctx, cmd)
+	if err != nil || res.ExitCode != 0 {
+		f.logger.Debug("Failed to get file metadata", "path", path, "error", err)
+		return exists, isDir, "", "", "", nil // Return what we have
+	}
+
+	// Parse output like "644 user group"
+	parts := strings.Fields(res.Stdout)
+	if len(parts) >= 3 {
+		mode = parts[0]
+		owner = parts[1]
+		group = parts[2]
+	}
+
+	return exists, isDir, mode, owner, group, nil
 }

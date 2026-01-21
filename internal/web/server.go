@@ -23,6 +23,7 @@ import (
 	_ "github.com/glebarez/sqlite"
 	"github.com/spf13/viper"
 	"github.com/twooding/anthesis/internal/config"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
@@ -145,6 +146,16 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	return server
 }
 
+// handleDiagnosticError checks if an error is a diagnostic error and returns structured error data
+func (s *Server) handleDiagnosticError(err error) gin.H {
+	if diag, ok := err.(*diagnostic.Diagnostic); ok {
+		return gin.H{
+			"error": diag.ToStructuredData(),
+		}
+	}
+	return gin.H{"error": err.Error()}
+}
+
 // Implement ServerInterface methods by delegating to handlers
 
 func (s *Server) LoginPage(c *gin.Context) {
@@ -227,7 +238,7 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	// Validate YAML content
 	_, err := playbook.LoadFromBytes([]byte(req.Content))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook YAML: " + err.Error()})
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
 
@@ -313,7 +324,7 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 	// Validate YAML content
 	_, err := playbook.LoadFromBytes([]byte(req.Content))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook YAML: " + err.Error()})
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
 
@@ -435,6 +446,15 @@ func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				metadataStr := string(metadataBytes)
 				tagsBytes, _ := json.Marshal(host.Tags)
 				tagsStr := string(tagsBytes)
+
+				// Determine source based on host metadata
+				source := "yaml"
+				if host.Metadata != nil {
+					if srcVal, ok := host.Metadata["_source"]; ok {
+						source = srcVal
+					}
+				}
+
 				result = append(result, gin.H{
 					"type":           "host",
 					"id":             host.ID,
@@ -448,7 +468,7 @@ func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"tags":           tagsStr,
 					"connector_type": host.ConnectorType,
 					"status":         "unknown", // TODO: get actual status
-					"source":         "yaml",
+					"source":         source,
 				})
 				i++
 			}
@@ -868,7 +888,7 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 	pb, err := playbook.LoadFromBytes([]byte(content))
 	if err != nil {
 		s.logger.Error("Failed to load playbook", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook content"})
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
 
@@ -1035,7 +1055,7 @@ func (s *Server) PlanPlaybook(c *gin.Context) {
 	pb, err := playbook.LoadFromBytes([]byte(content))
 	if err != nil {
 		s.logger.Error("Failed to load playbook", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook content"})
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
 
@@ -1481,6 +1501,12 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			Tags:          tags,
 			ConnectorType: cType,
 		}
+
+		// Mark as database source
+		if host.Metadata == nil {
+			host.Metadata = make(map[string]string)
+		}
+		host.Metadata["_source"] = "database"
 
 		dbInventory.AddHost(host)
 	}
