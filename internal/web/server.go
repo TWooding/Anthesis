@@ -197,7 +197,7 @@ func (s *Server) ListPlaybooks(c *gin.Context) {
 	}
 	defer rows.Close()
 
-	var playbooks []gin.H
+	playbooks := []gin.H{}
 	for rows.Next() {
 		var id int
 		var name, description string
@@ -735,7 +735,7 @@ func (s *Server) GetExecutions(c *gin.Context) {
 	}
 	defer rows.Close()
 
-	var executions []gin.H
+	executions := []gin.H{}
 	for rows.Next() {
 		var id, playbookId int
 		var status, startedAt string

@@ -625,13 +625,17 @@
             fetch('/api/v1/playbooks')
                 .then(response => response.json())
                 .then(data => {
-                    if (!data || !Array.isArray(data)) {
-                        console.error('Invalid data received for playbooks:', data);
+                    const list = document.getElementById('playbook-list');
+                    if (!list) return;
+                    list.innerHTML = '';
+
+                    const playbooks = Array.isArray(data) ? data : [];
+                    if (playbooks.length === 0) {
+                        list.innerHTML = '<p>No playbooks found.</p>';
                         return;
                     }
-                    const list = document.getElementById('playbook-list');
-                    list.innerHTML = '';
-                    data.forEach(pb => {
+
+                    playbooks.forEach(pb => {
                         const item = document.createElement('div');
                         item.className = 'playbook-item';
                         item.innerHTML = `
@@ -949,17 +953,17 @@
             fetch('/api/v1/executions')
                 .then(response => response.json())
                 .then(data => {
-                    if (!data || !data.executions) {
-                        console.error('Invalid data received for executions:', data);
-                        return;
-                    }
                     const list = document.getElementById('execution-list');
+                    if (!list) return;
                     list.innerHTML = '';
-                    if (data.executions.length === 0) {
+
+                    const executions = (data && data.executions) ? data.executions : [];
+                    if (executions.length === 0) {
                         list.innerHTML = '<p>No executions found.</p>';
                         return;
                     }
-                    data.executions.forEach(exec => {
+
+                    executions.forEach(exec => {
                         const item = document.createElement('div');
                         item.className = 'execution-item';
                         const statusClass = exec.status.toLowerCase();
@@ -1054,7 +1058,6 @@
                         if (result.error) {
                             alert('Error: ' + formatError(result.error));
                         } else {
-                            alert('Execution history cleared successfully');
                             loadExecutions();
                         }
                     })
