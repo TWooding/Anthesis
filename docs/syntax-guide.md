@@ -344,6 +344,16 @@ Copy files from the local host to remote machines.
     mode: "644"
     owner: "root"
     group: "root"
+
+# Transfer directory contents (glob pattern)
+- name: deploy-static-files
+  module: transfer
+  config:
+    src: ./static/*                  # Copy contents of 'static' folder to 'html' folder
+    dest: /var/www/html/
+    mode: "0644"                     # Permissions applied to all synced files
+    owner: "www-data"                # Ownership applied to all synced files
+    recursive: true                  # Recursively apply permissions
 ```
 
 **Requirements:**
