@@ -16,9 +16,10 @@ import (
 
 // Connection represents a WinRM connection to a Windows host
 type Connection struct {
-	host string
-	port int
-	user string
+	host     string
+	port     int
+	user     string
+	password string
 	// client   *winrm.Client // TODO: Enable when WinRM library is available
 	lastUsed time.Time
 	mutex    sync.RWMutex
@@ -101,6 +102,7 @@ func (cm *ConnectionManager) createConnection(config connector.ConnectionConfig)
 		host:     config.Host,
 		port:     port,
 		user:     config.User,
+		password: config.Password,
 		lastUsed: time.Now(),
 		logger:   cm.logger,
 	}
@@ -245,6 +247,16 @@ func (c *Connection) Host() string {
 // User returns the username
 func (c *Connection) User() string {
 	return c.user
+}
+
+// Password returns the password
+func (c *Connection) Password() string {
+	return c.password
+}
+
+// Port returns the port
+func (c *Connection) Port() int {
+	return c.port
 }
 
 // IsAlive checks if the connection is still active

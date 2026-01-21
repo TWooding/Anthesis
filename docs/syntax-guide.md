@@ -82,7 +82,7 @@ Each step in a playbook follows this structure:
 
 ```yaml
 - name: descriptive-step-name        # Optional: For logging/debugging
-  module: module-name                # Required: debug, file, package, service, shell
+  module: module-name                # Required: debug, file, package, service, shell, transfer
   target: specific-group             # Optional: Override playbook targets
   depends_on:                        # Optional: Dependencies
     - previous-step-name
@@ -96,7 +96,7 @@ Each step in a playbook follows this structure:
 **Field explanations:**
 
 - `name`: Human-readable identifier for the step
-- `module`: One of: `debug`, `file`, `package`, `service`, `shell`
+- `module`: One of: `debug`, `file`, `package`, `service`, `shell`, `transfer`
 - `target`: Override which hosts/groups to run on
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
@@ -323,6 +323,43 @@ Manage files and directories.
 - `file` or `present`: Ensure file exists
 - `directory`: Ensure directory exists
 - `absent`: Remove file/directory
+
+### transfer Module
+
+Copy files from the local host to remote machines.
+
+```yaml
+# Copy a file to remote machine
+- name: deploy-config
+  module: transfer
+  config:
+    src: ./config/production.yml     # Source file on host
+    dest: /etc/myapp/config.yml      # Destination on remote
+    mode: "644"                      # Optional: File permissions
+
+# Copy executable with execute permissions
+- name: deploy-binary
+  module: transfer
+  config:
+    src: ./build/myapp
+    dest: /usr/local/bin/myapp
+    mode: "755"
+
+# Transfer file with ownership
+- name: deploy-web-config
+  module: transfer
+  config:
+    src: ./nginx.conf
+    dest: /etc/nginx/sites-available/myapp
+    mode: "644"
+    owner: "root"
+    group: "root"
+```
+
+**Requirements:**
+- Source file must exist on the host machine
+- Currently supports SSH connections (SCP protocol)
+- Destination directory must exist on remote machine
 
 ### package Module
 

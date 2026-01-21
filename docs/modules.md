@@ -22,6 +22,7 @@ steps:
 - `package` - Install/remove software packages
 - `service` - Manage system services
 - `shell` - Execute shell commands
+- `transfer` - Copy files from host to remote machines
 
 ## Core Modules
 
@@ -86,6 +87,64 @@ The File module handles file and directory operations across different operating
     path: /tmp/installation
     state: absent
     recursive: true
+```
+
+### Transfer Module (`transfer`)
+
+The Transfer module copies files from the local host machine to remote target machines using secure protocols.
+
+#### Configuration
+
+```yaml
+- name: deploy-application
+  module: transfer
+  target: webservers
+  config:
+    src: /local/path/to/file.txt       # Required: Source file path on host
+    dest: /remote/path/to/file.txt     # Required: Destination path on remote
+    mode: "644"                        # Optional: File permissions (octal)
+    owner: "www-data"                  # Optional: File owner (Unix only)
+    group: "www-data"                  # Optional: File group (Unix only)
+```
+
+#### Requirements
+
+- Source file must exist on the host machine
+- Currently supports SSH connections (SCP protocol)
+- Destination directory must exist on remote machine (will be created if needed)
+
+#### Examples
+
+```yaml
+# Deploy configuration file
+- name: deploy-app-config
+  module: transfer
+  target: webservers
+  config:
+    src: ./config/production.yml
+    dest: /etc/myapp/config.yml
+    mode: "644"
+
+# Copy executable binary
+- name: deploy-binary
+  module: transfer
+  target: webservers
+  config:
+    src: ./build/myapp
+    dest: /usr/local/bin/myapp
+    mode: "755"
+
+# Transfer file with ownership
+- name: deploy-web-config
+  module: transfer
+  target: webservers
+  config:
+    src: ./nginx.conf
+    dest: /etc/nginx/sites-available/myapp
+    mode: "644"
+    owner: "root"
+    group: "root"
+
 ```
 
 ### Package Module (`package`)

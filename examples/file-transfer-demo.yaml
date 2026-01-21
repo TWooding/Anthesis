@@ -1,0 +1,36 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: file-transfer-demo
+  version: "1.0.0"
+  description: Demonstrate file transfer from host to remote machine
+
+targets:
+  - localhost
+
+steps:
+  - name: create-test-file
+    module: shell
+    config:
+      command: echo "This is a test file to transfer" > /tmp/test-file.txt
+
+  - name: transfer-file
+    module: transfer
+    config:
+      src: /tmp/test-file.txt
+      dest: /tmp/transferred-file.txt
+      mode: "0644"
+
+  - name: transfer-file-with-ownership
+    module: transfer
+    config:
+      src: /tmp/test-file.txt
+      dest: /tmp/owned-file.txt
+      mode: "0644"
+      owner: "user"
+      group: "group"
+
+  - name: verify-transfer
+    module: shell
+    config:
+      command: ls -la /tmp/transferred-file.txt /tmp/owned-file.txt && cat /tmp/transferred-file.txt

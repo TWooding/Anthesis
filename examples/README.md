@@ -37,6 +37,13 @@ File and directory operations
 - Set permissions
 - Copy files
 
+### [file-transfer-demo.yaml](file-transfer-demo.yaml)
+File transfer from host to remote machines
+- Copy files using SCP
+- Set file permissions on remote
+- Set file ownership on remote (Linux/macOS)
+- Verify file transfer
+
 ### [system-facts-demo.yaml](system-facts-demo.yaml)
 Using system facts for conditional execution
 - Automatic system information collection

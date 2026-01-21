@@ -43,6 +43,12 @@ type ConnectionManager struct {
 	interactive bool
 }
 
+// Ensure Connection implements connector.Connection interface
+var _ connector.Connection = (*Connection)(nil)
+
+// Ensure ConnectionManager implements connector.Manager interface
+var _ connector.Manager = (*ConnectionManager)(nil)
+
 // ConnectionConfig holds SSH connection configuration
 type ConnectionConfig struct {
 	Host            string
@@ -395,6 +401,23 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 
 	// Execute
 	return c.ExecuteCommand(ctx, escalatedCmd)
+}
+
+// Host returns the host identifier
+func (c *Connection) Host() string {
+	return c.host
+}
+
+// User returns the username
+func (c *Connection) User() string {
+	return c.user
+}
+
+// IsAlive checks if the connection is still active
+func (c *Connection) IsAlive() bool {
+	c.mutex.RLock()
+	defer c.mutex.RUnlock()
+	return c.client != nil
 }
 
 // CopyFile copies a file to the remote host using SCP
