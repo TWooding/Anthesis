@@ -863,7 +863,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			}
 		}
 
-		e.logger.Debug(fmt.Sprintf("Step %s successfully applied locally", stepName))
+		e.logger.Info("Step completed successfully", "step", stepName, "module", moduleConfig.Module, "message", execResult.Message)
 
 		// Create host results map for data consistency
 		hostResults := make(map[string]interface{})
