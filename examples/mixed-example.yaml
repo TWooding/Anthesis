@@ -12,7 +12,7 @@ hosts:
     user: test
     connector_type: local
     groups:
-     - test
+      - test
 
 groups:
   test:

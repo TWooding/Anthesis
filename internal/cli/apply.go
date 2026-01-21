@@ -50,6 +50,13 @@ func runApply(ctx context.Context, playbookPath string) error {
 		log.Info("Description", "text", pb.Metadata.Description)
 	}
 
+	// Load any inventories from the same file
+	invMgr := appContainer.InventoryManager()
+	if err := invMgr.LoadInventoriesFromFile(playbookPath); err != nil {
+		log.Warn("Failed to load inventories from playbook file", "error", err)
+		// Continue anyway, as inventories might be loaded from config
+	}
+
 	if planOnly {
 		// Generate and display plan
 		plan, err := executor.Plan(ctx, pb)

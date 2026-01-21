@@ -278,6 +278,34 @@ anthesis --inventories inventories.yaml inventories list development-inventory
 anthesis --inventories inventories.yaml apply deploy.yml --inventory production-inventory
 ```
 
+### Mixed Configuration Files
+
+Anthesis also supports mixing inventories and playbooks in the same file. This allows for completely self-contained automation scripts.
+
+```yaml
+# Mixed file: inventories + playbook
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: production
+  # ... inventory config
+
+---
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: deploy
+  # ... playbook config
+```
+
+**Usage:**
+```bash
+anthesis apply mixed-config.yaml
+```
+
+This loads the inventory and executes the playbook from the same file.
+
 ### Key Benefits Demonstrated
 
 1. **Single Source of Truth**: All inventory configurations in one file

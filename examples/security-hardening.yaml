@@ -20,20 +20,20 @@ steps:
         # Secure SSH Configuration
         Port 22
         Protocol 2
-        
+
         # Authentication
         PermitRootLogin no
         PasswordAuthentication no
         PubkeyAuthentication yes
         AuthorizedKeysFile .ssh/authorized_keys
-        
+
         # Security settings
         PermitEmptyPasswords no
         MaxAuthTries 3
         MaxSessions 2
         ClientAliveInterval 300
         ClientAliveCountMax 2
-        
+
         # Disable unused features
         X11Forwarding no
         AllowTcpForwarding no

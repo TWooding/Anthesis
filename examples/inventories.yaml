@@ -11,6 +11,7 @@ metadata:
   labels:
     environment: test
     team: platform
+
 hosts:
   - hostname: server-[01..05]
     connector_type: ssh
@@ -18,7 +19,9 @@ hosts:
     user: admin
     auth_method: key
     key_file: ~/.ssh/id_rsa
+
 ---
+
 apiVersion: anthesis/v1
 kind: Inventory
 metadata:

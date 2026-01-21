@@ -3,6 +3,7 @@ package playbook
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -68,11 +69,36 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 	pb.source = data
 
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true) // Strict parsing to catch typos
 
-	if err := decoder.Decode(&pb); err != nil {
-		// Try to extract line/column info from YAML error
-		return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
+	// Loop through documents to find the Playbook
+	for {
+		var doc interface{}
+		if err := decoder.Decode(&doc); err != nil {
+			if err == io.EOF {
+				return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, fmt.Errorf("no Playbook document found in YAML"), string(data))
+			}
+			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
+		}
+
+		if docMap, ok := doc.(map[string]interface{}); ok {
+			if kind, ok := docMap["kind"].(string); ok && kind == "Playbook" {
+				// Found the Playbook, marshal back to bytes and decode properly
+				docBytes, err := yaml.Marshal(doc)
+				if err != nil {
+					return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
+				}
+				decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes))
+				decoder2.KnownFields(true)
+				if err := decoder2.Decode(&pb); err != nil {
+					return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
+				}
+				break
+			}
+		}
+	}
+
+	if pb.Kind == "" {
+		return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, fmt.Errorf("no Playbook document found in YAML"), string(data))
 	}
 
 	if err := pb.Validate(); err != nil {

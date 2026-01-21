@@ -827,6 +827,60 @@ myproject/
     state: restarted
 ```
 
+### Example 4: Mixed Configuration File
+
+Anthesis supports defining both inventories and playbooks in a single YAML file using document separators. This is useful for self-contained automation scripts.
+
+**Mixed File** (`deploy.yaml`):
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: local-inventory
+  version: "1.0.0"
+  description: Local test inventory
+
+hosts:
+  - hostname: localhost
+    address: 127.0.0.1
+    port: 22
+    user: test
+    connector_type: local
+    groups:
+     - test
+
+groups:
+  test:
+    vars:
+      env: test_env
+
+---
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: deploy-playbook
+  version: "1.0.0"
+  description: Deploy application
+
+targets:
+  - test
+
+parallel: 2
+
+steps:
+  - name: debug
+    module: debug
+    config:
+      message: "Deploying to {{ env }}"
+```
+
+**Run the mixed file:**
+```bash
+anthesis apply deploy.yaml
+```
+
+This loads the inventory and executes the playbook from the same file.
+
 ## Next Steps
 
 - See [modules.md](modules.md) for complete module reference
