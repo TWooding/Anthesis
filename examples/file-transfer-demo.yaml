@@ -29,8 +29,3 @@ steps:
       mode: "0644"
       owner: "user"
       group: "group"
-
-  - name: verify-transfer
-    module: shell
-    config:
-      command: ls -la /tmp/transferred-file.txt /tmp/owned-file.txt && cat /tmp/transferred-file.txt
