@@ -217,6 +217,8 @@ hosts:
 
 ### Host Range Syntax
 
+> **Note:** This is an **Anthesis-specific extension** to YAML. Standard YAML parsers may treat these strings as literals. Anthesis explicitly parses and expands this syntax during the inventory loading process.
+
 Anthesis supports range syntax for defining multiple hosts with sequential IDs. This is useful for managing large numbers of similar servers.
 
 **Basic Range:**

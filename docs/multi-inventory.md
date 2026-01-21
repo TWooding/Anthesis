@@ -66,7 +66,7 @@ metadata:
 - Different scaling parameters per environment
 - Environment-specific discovery rules
 - Isolated groups and variables
-- **Range syntax support** for defining sequential hosts (e.g., `web-[01..100]`)
+- **Range syntax support** (Anthesis extension) for defining sequential hosts (e.g., `web-[01..100]`)
 
 ### 4. **Label-Based Selection**
 - Filter inventories by labels
