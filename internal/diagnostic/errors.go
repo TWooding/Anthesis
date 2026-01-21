@@ -24,6 +24,7 @@ const (
 	ErrCodeModuleInvalidState = "E103"
 	ErrCodeModuleExecution    = "E104"
 	ErrCodeModuleConfig       = "E105"
+	ErrCodeModuleDeprecated   = "E106" // For deprecated features like single package syntax
 
 	// Inventory errors (E200-E299)
 	ErrCodeInventoryNotFound     = "E200"
@@ -70,11 +71,26 @@ func PlaybookParseError(filename string, line, col int, yamlErr error, source st
 }
 
 func PlaybookMissingFieldError(filename string, fieldName string, source string) *Diagnostic {
-	return NewError(ErrCodePlaybookMissingField, fmt.Sprintf("required field '%s' is missing", fieldName)).
+	d := NewError(ErrCodePlaybookMissingField, fmt.Sprintf("required field '%s' is missing", fieldName)).
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source).
-		WithHelp(fmt.Sprintf("Add the required field '%s' to your playbook.", fieldName)).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#playbook-structure")
+		WithHelp(fmt.Sprintf("Add the required field '%s' to your playbook.", fieldName))
+
+	// Add specific fixes based on field name
+	switch fieldName {
+	case "metadata.name":
+		d.WithSuggestedFix("metadata:\n  name: my-playbook-name")
+	case "metadata.version":
+		d.WithSuggestedFix("metadata:\n  version: \"1.0.0\"")
+	case "metadata.description":
+		d.WithSuggestedFix("metadata:\n  description: \"Describe what this playbook does\"")
+	case "targets":
+		d.WithSuggestedFix("targets:\n  - production  # or your inventory name")
+	case "steps":
+		d.WithSuggestedFix("steps:\n  - name: first-step\n    module: debug\n    config:\n      message: Hello")
+	}
+
+	return d.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#playbook-structure")
 }
 
 func PlaybookInvalidAPIVersionError(filename string, version string, line int, source string) *Diagnostic {
@@ -115,15 +131,29 @@ func PlaybookNoStepsError(filename string, source string) *Diagnostic {
 
 func ModuleNotFoundError(moduleName, stepName string, availableModules []string) *Diagnostic {
 	modulesList := strings.Join(availableModules, ", ")
-	return NewError(ErrCodeModuleNotFound, fmt.Sprintf("module '%s' not found", moduleName)).
+
+	diag := NewError(ErrCodeModuleNotFound, fmt.Sprintf("module '%s' not found", moduleName)).
 		WithNote(fmt.Sprintf("Referenced in step: %s", stepName)).
 		WithHelp(fmt.Sprintf("Available modules: %s\nCheck the module name for typos.", modulesList)).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md")
+		WithDebugInfo("requested_module", moduleName).
+		WithDebugInfo("step_name", stepName)
+
+	// Find closest matches using fuzzy string matching
+	closestMatches := findClosestMatches(moduleName, availableModules, 3)
+	if len(closestMatches) > 0 {
+		for _, match := range closestMatches {
+			diag.WithSuggestedFix(fmt.Sprintf("Did you mean '%s' instead of '%s'?", match, moduleName))
+		}
+	}
+
+	return diag.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md")
 }
 
 func ModuleValidationError(moduleName, reason string) *Diagnostic {
 	return NewError(ErrCodeModuleValidation, fmt.Sprintf("module '%s' validation failed", moduleName)).
 		WithNote(reason).
+		WithHelp("Review the module documentation for required fields and valid values").
+		WithSimilarIssue("Common causes: typos in field names, incorrect data types, missing required fields").
 		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#%s", moduleName))
 }
 
@@ -147,6 +177,14 @@ func ConnectionFailedError(hostID, connType string, err error) *Diagnostic {
 		WithNote(fmt.Sprintf("Connection type: %s", connType)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Check that:\n  - The host is reachable (ping/network)\n  - The port is correct (SSH: 22, WinRM: 5985/5986)\n  - Firewall rules allow the connection\n  - Credentials are correct").
+		WithSuggestedFix("Test connection manually: ssh user@host (for SSH) or Test-WSMan -ComputerName host (for WinRM)").
+		WithSimilarIssue("'Connection refused' usually means the service isn't running on the target").
+		WithSimilarIssue("'No route to host' means network/firewall issue").
+		WithSimilarIssue("'Connection timeout' means host is unreachable or firewall blocking").
+		WithDebugInfo("host", hostID).
+		WithDebugInfo("connector", connType).
+		WithRelatedError(ErrCodeConnectionTimeout).
+		WithRelatedError(ErrCodeConnectionAuth).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/connector-architecture.md")
 }
 
@@ -154,6 +192,13 @@ func ConnectionAuthError(hostID, authMethod string) *Diagnostic {
 	return NewError(ErrCodeConnectionAuth, fmt.Sprintf("authentication failed for host '%s'", hostID)).
 		WithNote(fmt.Sprintf("Authentication method: %s", authMethod)).
 		WithHelp("Check your credentials:\n  - For SSH key: Verify key file path and permissions (should be 600)\n  - For password: Verify the password is correct\n  - Ensure the user has login permissions on the remote host").
+		WithSuggestedFix("For SSH key: chmod 600 ~/.ssh/id_rsa && ssh-add ~/.ssh/id_rsa").
+		WithSuggestedFix("For password auth: Verify with manual SSH login first").
+		WithSimilarIssue("'Permission denied (publickey)' means SSH key auth failed - check key file path").
+		WithSimilarIssue("'Permission denied (password)' means wrong password or password auth disabled").
+		WithDebugInfo("host", hostID).
+		WithDebugInfo("auth_method", authMethod).
+		WithRelatedError(ErrCodeConnectionFailed).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/connector-architecture.md#authentication")
 }
 
@@ -177,6 +222,10 @@ func VariableNotFoundError(varName, context string) *Diagnostic {
 	return NewError(ErrCodeVariableNotFound, fmt.Sprintf("variable '%s' not found", varName)).
 		WithNote(fmt.Sprintf("Context: %s", context)).
 		WithHelp("Variables must be defined before use. Use the 'register' field to save output from a previous step, or check for typos in the variable name.").
+		WithSuggestedFix("Define the variable in playbook 'vars:' section").
+		WithSuggestedFix("Register it from a previous step using 'register: " + varName + "'").
+		WithSuggestedFix("Check if it should be a fact: try 'facts." + varName + "'").
+		WithRelatedError(ErrCodeVariableInvalidType).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#variables")
 }
 
@@ -208,4 +257,53 @@ func InventoryNoHostsError(inventoryName string) *Diagnostic {
 	return NewError(ErrCodeInventoryNoHosts, fmt.Sprintf("no hosts found in inventory '%s'", inventoryName)).
 		WithHelp("Add hosts to your inventory file under 'hosts' or ensure dynamic sources are configured correctly.").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/multi-inventory.md#static-hosts")
+}
+
+// Syntax Migration Helpers - for breaking changes
+
+// PackageSingleConfigError helps users migrate from old single package syntax
+func PackageSingleConfigError(moduleName, stepName string) *Diagnostic {
+	return NewError(ErrCodeModuleDeprecated, "single package configuration is no longer supported").
+		WithNote(fmt.Sprintf("Step '%s' uses deprecated package module syntax", stepName)).
+		WithHelp("The package module now requires array syntax for all configurations.").
+		WithSuggestedFix("Change from:\\n  config:\\n    name: nginx\\n    state: present\\n\\nTo:\\n  config:\\n    packages:\\n      - name: nginx\\n        state: present").
+		WithSimilarIssue("This change ensures consistency across all package operations").
+		WithRelatedError(ErrCodeModuleValidation).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#package-module")
+}
+
+// FileSourceParameterError helps users migrate from source parameter to transfer module
+func FileSourceParameterError(stepName string) *Diagnostic {
+	return NewError(ErrCodeModuleDeprecated, "'source' parameter is no longer supported in file module").
+		WithNote(fmt.Sprintf("Step '%s' uses deprecated 'source' parameter", stepName)).
+		WithHelp("The file module now only operates on remote files. Use the 'transfer' module to copy files from local to remote.").
+		WithSuggestedFix("Change from:\\n  module: file\\n  config:\\n    path: /remote/path\\n    source: ./local/file\\n\\nTo:\\n  module: transfer\\n  config:\\n    src: ./local/file\\n    dest: /remote/path").
+		WithSimilarIssue("This separation makes the distinction between local and remote operations clearer").
+		WithRelatedError(ErrCodeModuleConfig).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#transfer-module")
+}
+
+// StepTargetFieldError helps users migrate from step-level target to playbook-level targets
+func StepTargetFieldError(stepName string) *Diagnostic {
+	return NewError(ErrCodeModuleDeprecated, "'target' field at step level is no longer supported").
+		WithNote(fmt.Sprintf("Step '%s' uses deprecated 'target' field", stepName)).
+		WithHelp("Use playbook-level 'targets' (plural) instead. Step-level targeting has been removed for consistency.").
+		WithSuggestedFix("Remove 'target: specific-group' from the step and use:\\n\\ntargets:\\n  - specific-group\\n\\nat the playbook level instead.").
+		WithSimilarIssue("If you need different hosts for different steps, create separate playbooks").
+		WithRelatedError(ErrCodePlaybookValidation).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#playbook-structure")
+}
+
+// RegisterVariableAccessError helps users with correct variable access syntax
+func RegisterVariableAccessError(varName, attemptedAccess string) *Diagnostic {
+	return NewError(ErrCodeVariableNotFound, fmt.Sprintf("incorrect access to registered variable '%s'", varName)).
+		WithNote(fmt.Sprintf("Attempted access: %s", attemptedAccess)).
+		WithHelp("Registered variables contain result data. Access specific fields using dot notation.").
+		WithSuggestedFix(fmt.Sprintf("For command output, use: {{ %s.stdout }}", varName)).
+		WithSuggestedFix(fmt.Sprintf("For error output, use: {{ %s.stderr }}", varName)).
+		WithSuggestedFix(fmt.Sprintf("For exit code, use: {{ %s.exit_code }}", varName)).
+		WithSuggestedFix(fmt.Sprintf("To check if changed, use: {{ %s.changed }}", varName)).
+		WithSimilarIssue("Variables from 'register' are objects with multiple fields, not simple values").
+		WithRelatedError(ErrCodeVariableInvalidType).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#registered-variables")
 }

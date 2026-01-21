@@ -68,6 +68,7 @@ type ModuleResult struct {
 	Duration     time.Duration
 	Error        error                  // Keep for internal use
 	ErrorMessage string                 // Serialized version for JSON
+	Diagnostic   interface{}            // Structured diagnostic data (diagnostic.DiagnosticData)
 	Details      map[string]interface{} // Details from ApplyResult
 	HostResults  map[string]interface{} // Results per host (map[string]*module.ApplyResult) - using interface{} to avoid circular imports if any, but module is fine
 	FailedHost   *inventory.Host        // Host that failed, if applicable
@@ -800,6 +801,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			Success:      false,
 			Error:        diag,
 			ErrorMessage: diag.Error(),
+			Diagnostic:   diag.ToStructuredData(),
 			Duration:     time.Since(startTime),
 		}
 	}
@@ -824,6 +826,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		substitutedConfig, err := e.variableSubstitutor.Substitute(moduleConfig.Config)
 		if err != nil {
 			e.logger.Error("Variable substitution failed for localhost", "step", stepName, "error", err)
+			diag := diagnostic.VariableNotFoundError(err.Error(), stepName)
 			return ModuleResult{
 				StepName:     stepName,
 				ModuleName:   moduleConfig.Module,
@@ -831,6 +834,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 				Message:      fmt.Sprintf("Variable substitution failed: %v", err),
 				Error:        err,
 				ErrorMessage: err.Error(),
+				Diagnostic:   diag.ToStructuredData(),
 				Duration:     time.Since(startTime),
 			}
 		}
@@ -845,12 +849,14 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		execResult, err := mod.Apply(ctx, configMapCopy)
 		if err != nil {
 			e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "error", err)
+			diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hosts[0].ID, err)
 			return ModuleResult{
 				StepName:     stepName,
 				ModuleName:   moduleConfig.Module,
 				Success:      false,
 				Error:        err,
 				ErrorMessage: err.Error(),
+				Diagnostic:   diag.ToStructuredData(),
 				Duration:     time.Since(startTime),
 				FailedHost:   hosts[0],
 				FailedHosts:  []string{hosts[0].ID},
@@ -988,12 +994,19 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		if len(failedHosts) > 0 {
 			errorMsg = fmt.Sprintf("Failed hosts: %s", strings.Join(failedHosts, ", "))
 		}
+		// Create a diagnostic for the execution failure
+		hostID := "unknown"
+		if failedHost != nil {
+			hostID = failedHost.ID
+		}
+		diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hostID, fmt.Errorf("%s", errorMsg))
 		return ModuleResult{
 			StepName:     stepName,
 			ModuleName:   moduleConfig.Module,
 			Success:      false,
 			Error:        fmt.Errorf("%s", errorMsg),
 			ErrorMessage: errorMsg,
+			Diagnostic:   diag.ToStructuredData(),
 			Duration:     time.Since(startTime),
 			FailedHost:   failedHost,
 			FailedHosts:  failedHosts,
@@ -1005,12 +1018,15 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 
 	// Check if execResult is nil (this could happen if no hosts were processed)
 	if execResult == nil {
+		errorMsg := "no result from module execution"
+		diag := diagnostic.ExecutionFailedError(moduleConfig.Module, "unknown", fmt.Errorf("%s", errorMsg))
 		return ModuleResult{
 			StepName:     stepName,
 			ModuleName:   moduleConfig.Module,
 			Success:      false,
-			Error:        fmt.Errorf("no result from module execution"),
-			ErrorMessage: "no result from module execution",
+			Error:        fmt.Errorf("%s", errorMsg),
+			ErrorMessage: errorMsg,
+			Diagnostic:   diag.ToStructuredData(),
 			Duration:     time.Since(startTime),
 			FailedHosts:  failedHosts,
 		}

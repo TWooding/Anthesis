@@ -823,6 +823,81 @@
                                 html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${r.Error.help}</div>`;
                             }
                         }
+
+                        // Display detailed diagnostic information if available
+                        if (r.Diagnostic) {
+                            const diag = r.Diagnostic;
+                            html += `<div style="margin-left: 74px; margin-top: 8px; padding: 10px; background: #252526; border-left: 3px solid #f44747; border-radius: 3px;">`;
+                            
+                            // Error code and message
+                            html += `<div style="color: #f44747; font-weight: bold; margin-bottom: 8px;">`;
+                            html += `${diag.severity}[${diag.code}]: ${diag.message}`;
+                            html += `</div>`;
+
+                            // Location if available
+                            if (diag.location) {
+                                html += `<div style="color: #569cd6; font-size: 0.9em; margin-bottom: 8px;">`;
+                                html += `→ ${diag.location.File}:${diag.location.Line}:${diag.location.Column}`;
+                                html += `</div>`;
+                            }
+
+                            // Source snippet if available
+                            if (diag.source_snippet) {
+                                html += `<pre style="margin: 8px 0; padding: 8px; background: #1e1e1e; border-radius: 3px; overflow-x: auto; font-size: 0.9em;">${diag.source_snippet}</pre>`;
+                            }
+
+                            // Notes
+                            if (diag.notes && diag.notes.length > 0) {
+                                diag.notes.forEach(note => {
+                                    html += `<div style="color: #569cd6; margin: 4px 0;">`;
+                                    html += `<span style="color: #569cd6;">ℹ</span> <strong>Note:</strong> ${note}`;
+                                    html += `</div>`;
+                                });
+                            }
+
+                            // Help message
+                            if (diag.help) {
+                                html += `<div style="color: #4ec9b0; margin: 8px 0; padding: 8px; background: #1e1e1e; border-left: 2px solid #4ec9b0; border-radius: 3px;">`;
+                                html += `<strong>💡 Help:</strong> ${diag.help.replace(/\n/g, '<br>')}`;
+                                html += `</div>`;
+                            }
+
+                            // Suggested fixes
+                            if (diag.suggested_fixes && diag.suggested_fixes.length > 0) {
+                                html += `<div style="margin: 8px 0;">`;
+                                html += `<div style="color: #4ec9b0; font-weight: bold; margin-bottom: 4px;">✓ Suggested Fixes:</div>`;
+                                diag.suggested_fixes.forEach((fix, idx) => {
+                                    html += `<div style="color: #4ec9b0; margin-left: 10px; font-size: 0.9em;">${idx + 1}. ${fix.replace(/\n/g, '<br>&nbsp;&nbsp;&nbsp;')}</div>`;
+                                });
+                                html += `</div>`;
+                            }
+
+                            // Similar issues
+                            if (diag.similar_issues && diag.similar_issues.length > 0) {
+                                html += `<div style="margin: 8px 0;">`;
+                                html += `<div style="color: #dcdcaa; font-weight: bold; margin-bottom: 4px;">⚠ Similar Issues:</div>`;
+                                diag.similar_issues.forEach(issue => {
+                                    html += `<div style="color: #ce9178; margin-left: 10px; font-size: 0.9em;">• ${issue}</div>`;
+                                });
+                                html += `</div>`;
+                            }
+
+                            // Documentation link
+                            if (diag.docs_url) {
+                                html += `<div style="margin-top: 8px;">`;
+                                html += `<a href="${diag.docs_url}" target="_blank" style="color: #569cd6; text-decoration: none;">📚 View Documentation →</a>`;
+                                html += `</div>`;
+                            }
+
+                            // Related errors
+                            if (diag.related_errors && diag.related_errors.length > 0) {
+                                html += `<div style="margin-top: 8px; color: #808080; font-size: 0.9em;">`;
+                                html += `See also: ${diag.related_errors.map(e => '[' + e + ']').join(', ')}`;
+                                html += `</div>`;
+                            }
+
+                            html += `</div>`;
+                        }
                     });
                 } else if (data.error) {
                     html += `<div style="color: #f44747;">${data.error}</div>`;

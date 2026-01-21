@@ -107,3 +107,131 @@ func findSubstring(s, substr string) bool {
 	}
 	return false
 }
+
+func TestEnhancedDiagnosticFeatures(t *testing.T) {
+	// Test suggested fixes
+	diag := NewError("E100", "test error").
+		WithSuggestedFix("Try fixing with option A").
+		WithSuggestedFix("Or try option B")
+
+	if len(diag.SuggestedFixes) != 2 {
+		t.Errorf("Expected 2 suggested fixes, got %d", len(diag.SuggestedFixes))
+	}
+
+	// Test similar issues
+	diag.WithSimilarIssue("Common mistake: typo in field name")
+	if len(diag.SimilarIssues) != 1 {
+		t.Errorf("Expected 1 similar issue, got %d", len(diag.SimilarIssues))
+	}
+
+	// Test debug info
+	diag.WithDebugInfo("module", "test").WithDebugInfo("host", "localhost")
+	if len(diag.DebugInfo) != 2 {
+		t.Errorf("Expected 2 debug info entries, got %d", len(diag.DebugInfo))
+	}
+
+	// Test related errors
+	diag.WithRelatedError("E101").WithRelatedError("E102")
+	if len(diag.RelatedErrors) != 2 {
+		t.Errorf("Expected 2 related errors, got %d", len(diag.RelatedErrors))
+	}
+
+	// Test verbose rendering
+	output := diag.RenderWithVerbose(false, true)
+	if !contains(output, "debug info") {
+		t.Error("Expected debug info in verbose output")
+	}
+}
+
+func TestMigrationHelpers(t *testing.T) {
+	// Test package single config error
+	diag := PackageSingleConfigError("package", "install-nginx")
+	if diag.Code != ErrCodeModuleDeprecated {
+		t.Errorf("Expected code %s, got %s", ErrCodeModuleDeprecated, diag.Code)
+	}
+	if len(diag.SuggestedFixes) == 0 {
+		t.Error("Expected suggested fix for migration")
+	}
+
+	// Test file source parameter error
+	diag2 := FileSourceParameterError("deploy-file")
+	if len(diag2.SuggestedFixes) == 0 {
+		t.Error("Expected suggested fix for file module migration")
+	}
+
+	// Test step target field error
+	diag3 := StepTargetFieldError("my-step")
+	if len(diag3.SuggestedFixes) == 0 {
+		t.Error("Expected suggested fix for target field migration")
+	}
+
+	// Test register variable access error
+	diag4 := RegisterVariableAccessError("result", "{{ result }}")
+	if len(diag4.SuggestedFixes) < 3 {
+		t.Error("Expected multiple suggested fixes for variable access")
+	}
+}
+
+func TestEnhancedConnectionError(t *testing.T) {
+	diag := ConnectionFailedError("test-host", "ssh", nil)
+
+	if len(diag.SuggestedFixes) == 0 {
+		t.Error("Expected suggested fixes")
+	}
+
+	if len(diag.SimilarIssues) == 0 {
+		t.Error("Expected similar issues")
+	}
+
+	if len(diag.RelatedErrors) == 0 {
+		t.Error("Expected related errors")
+	}
+
+	if len(diag.DebugInfo) == 0 {
+		t.Error("Expected debug info")
+	}
+}
+func TestFuzzyModuleSuggestions(t *testing.T) {
+	availableModules := []string{"debug", "file", "package", "service", "shell", "transfer"}
+
+	tests := []struct {
+		typo     string
+		expected []string
+	}{
+		{"fle", []string{"file"}},
+		{"debg", []string{"debug"}},
+		{"pakage", []string{"package"}},
+		{"servce", []string{"service"}},
+		{"copy", []string{}}, // No close match
+		{"transfe", []string{"transfer"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.typo, func(t *testing.T) {
+			diag := ModuleNotFoundError(tt.typo, "test-step", availableModules)
+
+			// Check that suggested fixes contain the expected modules
+			if len(tt.expected) > 0 {
+				if len(diag.SuggestedFixes) == 0 {
+					t.Errorf("Expected suggestions for '%s', got none", tt.typo)
+				}
+
+				// Verify at least one expected module is suggested
+				found := false
+				for _, fix := range diag.SuggestedFixes {
+					for _, exp := range tt.expected {
+						if contains(fix, exp) {
+							found = true
+							break
+						}
+					}
+				}
+
+				if !found {
+					t.Errorf("Expected suggestion containing '%v' for typo '%s', got: %v",
+						tt.expected, tt.typo, diag.SuggestedFixes)
+				}
+			}
+		})
+	}
+}
