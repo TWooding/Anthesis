@@ -34,14 +34,12 @@ steps:
 ```
 
 **Required fields:**
+- `apiVersion`: Must be `anthesis/v1`
+- `kind`: Must be `Playbook`
 - `metadata.name`: Unique name for your playbook
 - `metadata.version`: Semantic version (e.g., "1.0.0")
-- `targets`: List of inventory names to run against
+- `targets`: List of inventory names, hostnames, or group names to run against
 - `steps`: List of tasks to execute
-
-**Optional fields:**
-- `apiVersion`: Should be `anthesis/v1` if specified
-- `kind`: Should be `Playbook` if specified
 
 ### Complete Playbook Structure
 
@@ -56,7 +54,7 @@ metadata:
 
 parallel: 10                         # Optional: Max concurrent hosts (default: 0 = unlimited)
 
-targets:                             # Which inventories to target
+targets:                             # Which inventories, hosts, or groups to target
   - production                       # Can list multiple
   - staging
 
@@ -622,7 +620,7 @@ metadata:
   name: production
 
 hosts:
-  - id: web-01
+  - hostname: web-01
     address: 192.168.1.10
     user: ubuntu
     auth_method: ssh_key

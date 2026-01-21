@@ -44,7 +44,7 @@ metadata:
   description: A simple hello world playbook
 
 targets:
-  - home
+  - localhost
 
 steps:
   - name: hello-message
@@ -64,7 +64,7 @@ metadata:
   description: "Local home environment"
 
 hosts:
-  - id: localhost
+  - hostname: localhost
     address: 127.0.0.1
     port: 22
     user: user
