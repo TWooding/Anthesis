@@ -143,7 +143,7 @@ metadata:
     team: platform
 
 hosts:
-  - id: web-01                       # Unique host ID
+  - hostname: web-01                       # Unique host ID
     address: 192.168.1.10            # IP or hostname
     port: 22                         # SSH port (default: 22)
     user: admin                      # Username for connection
@@ -171,7 +171,7 @@ groups:
 **SSH Connection (Linux/macOS):**
 ```yaml
 hosts:
-  - id: linux-server
+  - hostname: linux-server
     address: 10.0.1.10
     port: 22
     user: ubuntu
@@ -183,7 +183,7 @@ hosts:
 **Password Authentication:**
 ```yaml
 hosts:
-  - id: legacy-server
+  - hostname: legacy-server
     address: 10.0.1.20
     user: admin
     connector_type: ssh
@@ -194,7 +194,7 @@ hosts:
 **WinRM Connection (Windows):**
 ```yaml
 hosts:
-  - id: windows-server
+  - hostname: windows-server
     address: 10.0.1.30
     port: 5986
     user: Administrator
@@ -208,7 +208,7 @@ hosts:
 **Local Execution:**
 ```yaml
 hosts:
-  - id: localhost
+  - hostname: localhost
     address: 127.0.0.1
     connector_type: local
 ```
@@ -220,7 +220,7 @@ Anthesis supports range syntax for defining multiple hosts with sequential IDs. 
 **Basic Range:**
 ```yaml
 hosts:
-  - id: server-[01..05]
+  - hostname: server-[01..05]
     user: admin
     auth_method: ssh_key
     key_file: ~/.ssh/id_rsa
@@ -228,12 +228,6 @@ hosts:
 
 This expands to 5 hosts: `server-01`, `server-02`, `server-03`, `server-04`, `server-05`.
 
-**Range with Custom Prefix:**
-```yaml
-hosts:
-  - id: web-[001..100]
-    address: 192.168.1.10  # Optional: if specified, range expansion is disabled
-    user: ubuntu
 ```
 
 **Important Notes:**
