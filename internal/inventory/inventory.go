@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -600,15 +601,19 @@ func NewMultiInventoryManager(logger logger.Logger) *MultiInventoryManager {
 
 // LoadInventoriesFromFile loads multiple inventories from a single YAML file
 func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
-	m.logger.Info("Loading inventories from file", "file", filename)
+	m.logger.Debug("Loading inventories from file", "file", filename)
 
-	file, err := os.Open(filename)
+	data, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Errorf("failed to open inventory file %s: %w", filename, err)
 	}
-	defer file.Close()
 
-	decoder := yaml.NewDecoder(file)
+	return m.LoadInventoriesFromBytes(data, filename)
+}
+
+// LoadInventoriesFromBytes loads multiple inventories from a byte slice
+func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source string) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 
 	inventoryCount := 0
 	for {
@@ -617,7 +622,7 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 			if err == io.EOF {
 				break
 			}
-			return fmt.Errorf("failed to decode inventory from file %s: %w", filename, err)
+			return fmt.Errorf("failed to decode inventory from %s: %w", source, err)
 		}
 
 		if config.Kind != "Inventory" {
@@ -630,7 +635,9 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 		inventoryCount++
 	}
 
-	m.logger.Debug("Inventories loaded successfully", "file", filename, "count", inventoryCount)
+	if inventoryCount > 0 {
+		m.logger.Debug("Inventories loaded successfully", "source", source, "count", inventoryCount)
+	}
 	return nil
 }
 

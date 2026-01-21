@@ -1,0 +1,167 @@
+package inventory
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/twooding/anthesis/internal/logger"
+)
+
+func TestLoadInventoriesFromBytes(t *testing.T) {
+	log := logger.New()
+
+	tests := []struct {
+		name          string
+		yamlData      string
+		expectedCount int
+		expectError   bool
+		checkNames    []string
+	}{
+		{
+			name: "single inventory",
+			yamlData: `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: prod
+hosts:
+  - hostname: web1
+`,
+			expectedCount: 1,
+			expectError:   false,
+			checkNames:    []string{"prod"},
+		},
+		{
+			name: "mixed playbook and inventory",
+			yamlData: `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: mixed-inv
+hosts:
+  - hostname: web2
+---
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: pb1
+`,
+			expectedCount: 1,
+			expectError:   false,
+			checkNames:    []string{"mixed-inv"},
+		},
+		{
+			name: "multiple inventories",
+			yamlData: `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv1
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv2
+`,
+			expectedCount: 2,
+			expectError:   false,
+			checkNames:    []string{"inv1", "inv2"},
+		},
+		{
+			name: "only playbook",
+			yamlData: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: pb-only
+`,
+			expectedCount: 0,
+			expectError:   false,
+			checkNames:    []string{},
+		},
+		{
+			name: "invalid yaml",
+			yamlData: `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: broken
+hosts:
+  - [broken
+`,
+			expectedCount: 0,
+			expectError:   true,
+			checkNames:    []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mgr := NewMultiInventoryManager(log)
+			err := mgr.LoadInventoriesFromBytes([]byte(tt.yamlData), "test-source")
+
+			if tt.expectError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tt.expectedCount, len(mgr.configs))
+
+				for _, name := range tt.checkNames {
+					_, exists := mgr.GetInventory(name)
+					assert.True(t, exists, "Inventory %s should exist", name)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadInventoriesFromFile(t *testing.T) {
+	log := logger.New()
+
+	t.Run("successful load mixed file", func(t *testing.T) {
+		content := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: test-file-inv
+hosts: []
+---
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-playbook
+`
+		tmpDir := t.TempDir()
+		tmpFile := filepath.Join(tmpDir, "mixed.yaml")
+		err := os.WriteFile(tmpFile, []byte(content), 0644)
+		require.NoError(t, err)
+
+		mgr := NewMultiInventoryManager(log)
+		err = mgr.LoadInventoriesFromFile(tmpFile)
+		require.NoError(t, err)
+
+		_, exists := mgr.GetInventory("test-file-inv")
+		assert.True(t, exists)
+	})
+
+	t.Run("file not found", func(t *testing.T) {
+		mgr := NewMultiInventoryManager(log)
+		err := mgr.LoadInventoriesFromFile("non-existent.yaml")
+		require.Error(t, err)
+	})
+
+	t.Run("empty file", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		tmpFile := filepath.Join(tmpDir, "empty.yaml")
+		err := os.WriteFile(tmpFile, []byte(""), 0644)
+		require.NoError(t, err)
+
+		mgr := NewMultiInventoryManager(log)
+		err = mgr.LoadInventoriesFromFile(tmpFile)
+		require.NoError(t, err)
+		assert.Equal(t, 0, len(mgr.configs))
+	})
+}

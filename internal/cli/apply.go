@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/twooding/anthesis/internal/diagnostic"
-	"github.com/twooding/anthesis/internal/playbook"
+	// "github.com/twooding/anthesis/internal/playbook" // Removed unused import
 )
 
 var applyCmd = &cobra.Command{
@@ -33,8 +33,8 @@ func runApply(ctx context.Context, playbookPath string) error {
 
 	log.Info("Loading playbook", "path", playbookPath)
 
-	// Load playbook
-	pb, err := playbook.LoadFromFile(playbookPath)
+	// Load playbook with context (including any bundled inventories)
+	pb, err := loadPlaybookWithContext(playbookPath)
 	if err != nil {
 		// Check if it's a diagnostic error
 		if diag, ok := err.(*diagnostic.Diagnostic); ok {
@@ -48,13 +48,6 @@ func runApply(ctx context.Context, playbookPath string) error {
 	log.Info("Playbook loaded successfully", "name", pb.Metadata.Name, "version", pb.Metadata.Version, "steps", len(pb.Steps))
 	if pb.Metadata.Description != "" {
 		log.Info("Description", "text", pb.Metadata.Description)
-	}
-
-	// Load any inventories from the same file
-	invMgr := appContainer.InventoryManager()
-	if err := invMgr.LoadInventoriesFromFile(playbookPath); err != nil {
-		log.Warn("Failed to load inventories from playbook file", "error", err)
-		// Continue anyway, as inventories might be loaded from config
 	}
 
 	if planOnly {

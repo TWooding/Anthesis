@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/twooding/anthesis/internal/playbook"
+	// "github.com/twooding/anthesis/internal/playbook" // Removed unused import
 )
 
 var planCmd = &cobra.Command{
@@ -30,8 +30,8 @@ func runPlan(ctx context.Context, playbookPath string) error {
 
 	log.Info("Loading playbook for planning", "path", playbookPath)
 
-	// Load playbook
-	pb, err := playbook.LoadFromFile(playbookPath)
+	// Load playbook with context
+	pb, err := loadPlaybookWithContext(playbookPath)
 	if err != nil {
 		log.Error("Failed to load playbook", "error", err)
 		return err
