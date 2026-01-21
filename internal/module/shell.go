@@ -19,6 +19,7 @@ type ShellModule struct {
 // ShellConfig represents configuration for shell command execution
 type ShellConfig struct {
 	Command      string            `yaml:"command" json:"command"`
+	Shell        string            `yaml:"shell,omitempty" json:"shell,omitempty"`
 	Chdir        string            `yaml:"chdir,omitempty" json:"chdir,omitempty"`
 	Creates      string            `yaml:"creates,omitempty" json:"creates,omitempty"`
 	Removes      string            `yaml:"removes,omitempty" json:"removes,omitempty"`
@@ -66,6 +67,9 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 	s.logger.Debug("Planning shell command", "command", cfg.Command)
 
 	changes := []string{fmt.Sprintf("Execute command: %s", cfg.Command)}
+	if cfg.Shell != "" {
+		changes = append(changes, fmt.Sprintf("Using shell: %s", cfg.Shell))
+	}
 	if cfg.Chdir != "" {
 		changes = append(changes, fmt.Sprintf("Working directory: %s", cfg.Chdir))
 	}
@@ -82,7 +86,8 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 
 	return &PlanResult{
 		WillChange: true,
-		Changes:    changes,
+		Chshell":   cfg.Shell,
+			"anges:    changes,
 		Details: map[string]interface{}{
 			"command": cfg.Command,
 			"chdir":   cfg.Chdir,
@@ -182,12 +187,13 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 
 		if strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS") {
 			// Windows - user switching without password is complex, return error for now
-			return nil, fmt.Errorf("run_as is not supported on Windows yet")
-		} else {
-			// Unix-like systems: use sudo -u
-			// Wrap the command in sh -c to support shell builtins like cd and compound commands
+			shell := "/bin/sh"
+			if cfg.Shell != "" {
+				shell = cfg.Shell
+			}
+			
 			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
-			wrappedCmd := fmt.Sprintf("/bin/sh -c '%s'", escapedCmd)
+			wrappedCmd := fmt.Sprintf("%s -c '%s'", shell, escapedCmd)
 
 			if cfg.SudoPassword != "" {
 				// Escape single quotes in password for safe echo
@@ -195,6 +201,14 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 				// Use -S to read password from stdin
 				// -k ensures sudo ignores cached credentials and asks for password
 				cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
+			} else {
+				cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
+			}
+		}
+	} else if cfg.Shell != "" {
+		// Wrap command in specific shell if provided (and not using RunAs)
+		escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
+		cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)	cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
 			} else {
 				cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
 			}
@@ -247,6 +261,10 @@ func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
 	}
 
 	cfg.Command = configMap["command"].(string)
+
+	if shell, ok := configMap["shell"].(string); ok {
+		cfg.Shell = shell
+	}
 
 	if chdir, ok := configMap["chdir"].(string); ok {
 		cfg.Chdir = chdir

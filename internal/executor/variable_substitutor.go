@@ -144,6 +144,15 @@ func (vs *VariableSubstitutor) substituteString(s string, variables map[string]i
 // resolveVariable resolves a variable reference like "var.field"
 func (vs *VariableSubstitutor) resolveVariable(varRef string, variables map[string]interface{}) (string, error) {
 	parts := strings.Split(varRef, ".")
+	
+	if len(parts) == 1 {
+		val, exists := variables[varRef]
+		if !exists {
+			return "", fmt.Errorf("variable not found: %s", varRef)
+		}
+		return fmt.Sprintf("%v", val), nil
+	}
+
 	if len(parts) != 2 {
 		return "", fmt.Errorf("invalid variable reference format: expected 'var.field', got '%s'", varRef)
 	}
