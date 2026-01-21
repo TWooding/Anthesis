@@ -6,7 +6,7 @@ metadata:
   description: User account management examples
 
 targets:
-  - home
+  - test
 
 steps:
   # Create a basic user account

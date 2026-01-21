@@ -10,7 +10,7 @@ metadata:
 
 hosts:
   # Linux server using SSH with key authentication
-  - id: linux-web-01
+  - hostname: linux-web-01
     address: 192.168.1.100
     port: 22
     user: ubuntu
@@ -22,7 +22,7 @@ hosts:
       - linux
 
   # Linux server using SSH with password authentication
-  - id: linux-db-01
+  - hostname: linux-db-01
     address: 192.168.1.101
     port: 22
     user: admin
@@ -35,7 +35,7 @@ hosts:
       - linux
 
   # Windows server using WinRM over HTTPS
-  - id: windows-app-01
+  - hostname: windows-app-01
     address: 192.168.1.200
     port: 5986
     user: Administrator
@@ -49,7 +49,7 @@ hosts:
       - windows
 
   # Windows server using WinRM over HTTP (less secure)
-  - id: windows-app-02
+  - hostname: windows-app-02
     address: 192.168.1.201
     port: 5985
     user: Administrator
@@ -63,40 +63,40 @@ hosts:
       - windows
 
   # Localhost using local connector (no SSH/WinRM)
-  - id: localhost
+  - hostname: localhost
     address: localhost
     connector_type: local
     groups:
       - local
 
 groups:
-  - name: webservers
+  webservers:
     hosts:
       - linux-web-01
       
-  - name: databases
+  databases:
     hosts:
       - linux-db-01
       
-  - name: appservers
+  appservers:
     hosts:
       - windows-app-01
       - windows-app-02
       
-  - name: linux
+  linux:
     hosts:
       - linux-web-01
       - linux-db-01
     vars:
       ansible_os_family: Debian
       
-  - name: windows
+  windows:
     hosts:
       - windows-app-01
       - windows-app-02
     vars:
       ansible_os_family: Windows
       
-  - name: local
+  local:
     hosts:
       - localhost

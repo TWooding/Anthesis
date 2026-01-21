@@ -6,7 +6,7 @@ metadata:
   description: Security hardening playbook with file permissions and service management
 
 targets:
-  - home
+  - test
 
 steps:
   - name: secure-ssh-config

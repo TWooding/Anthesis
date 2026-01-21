@@ -6,7 +6,7 @@ metadata:
   description: Example of service management with different handlers
 
 targets:
-  - all
+  - test
 
 steps:
   # Example 1: Auto-detect service manager (defaults to systemd on Linux)

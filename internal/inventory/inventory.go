@@ -41,7 +41,7 @@ func (i *Inventory) SetMetadata(metadata *Metadata) {
 
 // Host represents a target host in the inventory
 type Host struct {
-	ID            string            `json:"id" yaml:"id"`
+	ID            string            `json:"hostname" yaml:"hostname"`
 	Address       string            `json:"address" yaml:"address"`
 	Port          int               `json:"port,omitempty" yaml:"port,omitempty"`
 	User          string            `json:"user,omitempty" yaml:"user,omitempty"`
@@ -64,9 +64,6 @@ func (h *Host) UnmarshalYAML(value *yaml.Node) error {
 	}
 
 	// Handle the standard fields
-	if id, ok := raw["id"].(string); ok {
-		h.ID = id
-	}
 	if hostname, ok := raw["hostname"].(string); ok {
 		h.ID = hostname
 	}
