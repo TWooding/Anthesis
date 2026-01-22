@@ -825,7 +825,7 @@ func (s *Server) cleanupStaleExecutions() error {
 		}
 
 		rowsAffected, _ := result.RowsAffected()
-		s.logger.Info("Cleaned up stale executions on server restart", "count", rowsAffected)
+		s.logger.Debug("Cleaned up stale executions on server restart", "count", rowsAffected)
 		return nil
 	})
 }
