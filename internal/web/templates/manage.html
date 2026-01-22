@@ -698,7 +698,27 @@
 
                             // Build details string with proper formatting
                             const details = [];
-                            details.push(`<strong>Address:</strong> ${host.address}:${host.port || 22}`);
+                            
+                            // Format address based on connector type
+                            let addressDisplay = host.address;
+                            const connectorType = host.connector_type || 'ssh';
+                            
+                            if (connectorType === 'local') {
+                                // Local connector doesn't need address or port
+                                addressDisplay = 'localhost';
+                            } else if (host.port) {
+                                // Show port if explicitly set
+                                addressDisplay = `${host.address}:${host.port}`;
+                            } else if (connectorType === 'ssh' && host.port !== 22) {
+                                // Only show port for SSH if it's not the default
+                                addressDisplay = `${host.address}:${host.port || 22}`;
+                            } else if (connectorType === 'winrm') {
+                                // WinRM uses different default ports (5985 for HTTP, 5986 for HTTPS)
+                                const defaultPort = host.port || 5985;
+                                addressDisplay = `${host.address}:${defaultPort}`;
+                            }
+                            
+                            details.push(`<strong>Address:</strong> ${addressDisplay}`);
                             if (host.user) details.push(`<strong>User:</strong> ${host.user}`);
 
                             // Show auth method, default to password if not specified
