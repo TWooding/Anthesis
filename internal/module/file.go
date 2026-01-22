@@ -48,6 +48,28 @@ func NewFileModule(connManager connector.Manager, logger logger.Logger) *FileMod
 	}
 }
 
+type fileHandler interface {
+	checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error)
+	ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+}
+
+func (f *FileModule) getHandler(config any) fileHandler {
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return &posixFileHandler{logger: f.logger}
+	}
+
+	osFamily, _ := configMap["_host_os_family"].(string)
+	if strings.ToLower(osFamily) == "windows" {
+		return &windowsFileHandler{logger: f.logger}
+	}
+
+	return &posixFileHandler{logger: f.logger}
+}
+
 func (f *FileModule) Name() string {
 	return "file"
 }
@@ -113,11 +135,13 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
+	handler := f.getHandler(config)
+
 	changes := []string{}
 	willChange := false
 
 	// Check current state
-	exists, isDir, currentMode, currentOwner, currentGroup, err := f.checkCurrentState(ctx, conn, cfg.Path)
+	exists, isDir, currentMode, currentOwner, currentGroup, err := handler.checkCurrentState(ctx, conn, cfg.Path)
 	if err != nil {
 		f.logger.Debug("Failed to check current state", "path", cfg.Path, "error", err)
 		// If we can't check, assume we need to change
@@ -211,26 +235,27 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
+	handler := f.getHandler(config)
 	changed := false
 	var message strings.Builder
 
 	switch cfg.State {
 	case "present", "file":
-		changed, err = f.ensureFilePresent(ctx, conn, cfg)
+		changed, err = handler.ensureFilePresent(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
 		message.WriteString(fmt.Sprintf("File %s ensured present", cfg.Path))
 
 	case "directory":
-		changed, err = f.ensureDirectoryPresent(ctx, conn, cfg)
+		changed, err = handler.ensureDirectoryPresent(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
 		message.WriteString(fmt.Sprintf("Directory %s ensured present", cfg.Path))
 
 	case "absent":
-		changed, err = f.ensureAbsent(ctx, conn, cfg)
+		changed, err = handler.ensureAbsent(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -239,7 +264,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	// Set permissions and ownership
 	if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" {
-		permChanged, err := f.setPermissions(ctx, conn, cfg)
+		permChanged, err := handler.setPermissions(ctx, conn, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +330,11 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 	return cfg, nil
 }
 
-func (f *FileModule) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+type posixFileHandler struct {
+	logger logger.Logger
+}
+
+func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if file exists
 	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
 	res, _ := conn.ExecuteCommand(ctx, cmd) // Ignore error, check exit code
@@ -343,7 +372,7 @@ func (f *FileModule) ensureFilePresent(ctx context.Context, conn connector.Conne
 	return changed, nil
 }
 
-func (f *FileModule) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+func (h *posixFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if directory exists
 	cmd := fmt.Sprintf("test -d '%s'", cfg.Path)
 	res, _ := conn.ExecuteCommand(ctx, cmd)
@@ -359,11 +388,11 @@ func (f *FileModule) ensureDirectoryPresent(ctx context.Context, conn connector.
 	return false, nil
 }
 
-func (f *FileModule) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if path exists
-	exists, isDir, _, _, _, err := f.checkCurrentState(ctx, conn, cfg.Path)
+	exists, isDir, _, _, _, err := h.checkCurrentState(ctx, conn, cfg.Path)
 	if err != nil {
-		f.logger.Debug("Failed to check current state for removal", "path", cfg.Path, "error", err)
+		h.logger.Debug("Failed to check current state for removal", "path", cfg.Path, "error", err)
 		// Fallback to simple check if state check fails
 		cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
 		res, _ := conn.ExecuteCommand(ctx, cmd)
@@ -388,7 +417,7 @@ func (f *FileModule) ensureAbsent(ctx context.Context, conn connector.Connection
 	return true, nil
 }
 
-func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	changed := false
 
 	// Set file mode (permissions)
@@ -402,7 +431,7 @@ func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connecti
 		if err == nil && res.ExitCode == 0 {
 			changed = true
 		} else {
-			f.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
+			h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
 		}
 	}
 
@@ -426,7 +455,7 @@ func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connecti
 	return changed, nil
 }
 
-func (f *FileModule) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
+func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
 	// Check if path exists
 	cmd := fmt.Sprintf("test -e '%s'", path)
 	res, _ := conn.ExecuteCommand(ctx, cmd)
@@ -445,7 +474,7 @@ func (f *FileModule) checkCurrentState(ctx context.Context, conn connector.Conne
 	cmd = fmt.Sprintf("stat -c '%%a %%U %%G' '%s' 2>/dev/null || ls -ld '%s' | awk '{print substr($1,2,3), $3, $4}'", path, path)
 	res, err = conn.ExecuteCommand(ctx, cmd)
 	if err != nil || res.ExitCode != 0 {
-		f.logger.Debug("Failed to get file metadata", "path", path, "error", err)
+		h.logger.Debug("Failed to get file metadata", "path", path, "error", err)
 		return exists, isDir, "", "", "", nil // Return what we have
 	}
 
@@ -458,4 +487,138 @@ func (f *FileModule) checkCurrentState(ctx context.Context, conn connector.Conne
 	}
 
 	return exists, isDir, mode, owner, group, nil
+}
+
+type windowsFileHandler struct {
+	logger logger.Logger
+}
+
+func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	// Use PowerShell for Windows file operations
+	// Check if file exists
+	checkCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Leaf", cfg.Path)
+	res, _ := conn.ExecuteCommand(ctx, checkCmd)
+	fileExists := res != nil && strings.TrimSpace(res.Stdout) == "True"
+
+	changed := false
+	if !fileExists {
+		// Create directory if it doesn't exist
+		dir := path.Dir(cfg.Path)
+		if dir != "." && dir != "/" {
+			mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s'", dir)
+			if _, err := conn.ExecuteCommand(ctx, mkdirCmd); err != nil {
+				h.logger.Debug("Failed to create directory on Windows", "path", dir, "error", err)
+			}
+		}
+
+		// Create file
+		createCmd := fmt.Sprintf("New-Item -ItemType File -Force -Path '%s'", cfg.Path)
+		if _, err := conn.ExecuteCommand(ctx, createCmd); err != nil {
+			return false, fmt.Errorf("failed to create file on Windows: %w", err)
+		}
+		changed = true
+	}
+
+	if cfg.Content != "" {
+		// Writing content using Set-Content
+		// We use -NoNewline if specified or appropriate
+		contentCmd := fmt.Sprintf("Set-Content -Path '%s' -Value '%s' -NoNewline", cfg.Path, cfg.Content)
+		if _, err := conn.ExecuteCommand(ctx, contentCmd); err != nil {
+			return false, fmt.Errorf("failed to write content on Windows: %w", err)
+		}
+		changed = true
+	}
+
+	return changed, nil
+}
+
+func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	checkCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Container", cfg.Path)
+	res, _ := conn.ExecuteCommand(ctx, checkCmd)
+	dirExists := res != nil && strings.TrimSpace(res.Stdout) == "True"
+
+	if !dirExists {
+		createCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s'", cfg.Path)
+		if _, err := conn.ExecuteCommand(ctx, createCmd); err != nil {
+			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (h *windowsFileHandler) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	checkCmd := fmt.Sprintf("Test-Path -Path '%s'", cfg.Path)
+	res, _ := conn.ExecuteCommand(ctx, checkCmd)
+	exists := res != nil && strings.TrimSpace(res.Stdout) == "True"
+
+	if !exists {
+		return false, nil
+	}
+
+	rmCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force", cfg.Path)
+	if cfg.Recursive {
+		rmCmd += " -Recurse"
+	}
+
+	if _, err := conn.ExecuteCommand(ctx, rmCmd); err != nil {
+		return false, fmt.Errorf("failed to remove path on Windows: %w", err)
+	}
+	return true, nil
+}
+
+func (h *windowsFileHandler) setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	// Windows permissions (ACLs) are complex and don't map well to octal modes.
+	// For now, we'll log that this is not fully supported via octal modes.
+	if cfg.Mode != "" {
+		h.logger.Warn("Octal mode permissions are not supported on Windows", "path", cfg.Path, "mode", cfg.Mode)
+	}
+
+	changed := false
+	if cfg.Owner != "" {
+		// Very basic ownership change using PowerShell
+		ownerCmd := fmt.Sprintf("$acl = Get-Acl '%s'; $owner = New-Object System.Security.Principal.NTAccount('%s'); $acl.SetOwner($owner); Set-Acl '%s' $acl", cfg.Path, cfg.Owner, cfg.Path)
+		if _, err := conn.ExecuteCommand(ctx, ownerCmd); err == nil {
+			changed = true
+		} else {
+			h.logger.Debug("Failed to set owner on Windows", "path", cfg.Path, "owner", cfg.Owner, "error", err)
+		}
+	}
+
+	return changed, nil
+}
+
+func (h *windowsFileHandler) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
+	script := fmt.Sprintf(`
+$path = '%s'
+if (Test-Path $path) {
+    $item = Get-Item $path
+    $isDir = $item.PSIsContainer
+    $owner = (Get-Acl $path).Owner
+    Write-Host "True|$isDir|$owner"
+} else {
+    Write-Host "False"
+}
+`, path)
+
+	res, err := conn.ExecuteCommand(ctx, script)
+	if err != nil || res == nil {
+		return false, false, "", "", "", err
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	if output == "False" || output == "" {
+		return false, false, "", "", "", nil
+	}
+
+	parts := strings.Split(output, "|")
+	if len(parts) >= 3 {
+		exists = true
+		isDir = strings.EqualFold(parts[1], "True")
+		owner = parts[2]
+		// mode and group are harder to map directly from Windows
+		return exists, isDir, "", owner, "", nil
+	}
+
+	return false, false, "", "", "", nil
 }
