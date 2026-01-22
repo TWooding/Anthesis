@@ -1,16 +1,39 @@
-# Anthesis Configuration
-log_level: info
-verbose: false
-max_parallel: 10
+# Anthesis Configuration Example
+# Copy this file to .anthesis.yaml and customize as needed
 
-# Path to inventory file (optional, default is to look for inventory.yaml in current dir)
-# inventories: ./inventories.yaml
+# Logging configuration
+log_level: info  # Options: debug, info, warn, error
+verbose: false   # Enable verbose logging (overrides log_level to debug)
 
-# Default connection settings
+# Inventories file path
+inventories: "inventories.yaml"
+
+# Execution settings
+max_parallel: 10  # Maximum number of parallel tasks
+
+# SSH Connection settings
 connection:
   ssh:
-    timeout: 30
-    # retries: 3 # Not currently supported
-    keep_alive: true
-    keep_alive_duration: 300 # seconds
+    timeout: 30              # Connection timeout in seconds
+    keep_alive: false        # Enable SSH keep-alive
+    keep_alive_duration: 300 # Keep-alive duration in seconds
 
+# Web interface settings
+web:
+  # Session secret for encrypting session data
+  # IMPORTANT: Generate a secure random string of at least 32 characters
+  # You can also set this via ANTHESIS_SESSION_SECRET environment variable
+  session_secret: "change-this-to-a-secure-random-32-character-string-or-longer"
+
+  # Session timeout in minutes (0 = session cookie that expires when browser closes)
+  # Default: 480 minutes (8 hours)
+  session_timeout: 480
+
+  # Inactivity timeout in minutes (0 = disabled)
+  # Users will be logged out after this period of inactivity
+  # Default: 30 minutes
+  inactivity_timeout: 30
+
+  # Health check settings
+  health_check:
+    interval: 120  # Health check interval in seconds

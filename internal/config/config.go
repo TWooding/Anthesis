@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 
@@ -27,6 +29,11 @@ type Config struct {
 	// Health Checks
 	HealthCheckInterval int // seconds
 
+	// Web Session
+	SessionSecret     string // secret key for session encryption
+	SessionTimeout    int    // session max age in minutes (0 = session cookie)
+	InactivityTimeout int    // inactivity timeout in minutes (0 = disabled)
+
 	// Version
 	Version string
 }
@@ -41,6 +48,9 @@ func DefaultConfig() *Config {
 		SSHKeepAlive:        false,
 		KeepAliveDuration:   300,
 		HealthCheckInterval: 120,
+		SessionSecret:       "",  // Must be set via environment or config file
+		SessionTimeout:      480, // 8 hours default
+		InactivityTimeout:   30,  // 30 minutes default
 		Version:             "1.0.0",
 	}
 }
@@ -74,14 +84,66 @@ func (s *Service) Load(cfgFile string) error {
 
 	// If a config file is found, read it in
 	if err := viper.ReadInConfig(); err != nil {
-		// Ignore error if config file is not found
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+		// If config file not found, create a default one
+		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+			if err := s.createDefaultConfig(cfgFile); err != nil {
+				return fmt.Errorf("failed to create default config: %w", err)
+			}
+			// Now try to read the newly created config
+			if err := viper.ReadInConfig(); err != nil {
+				return fmt.Errorf("failed to read newly created config: %w", err)
+			}
+		} else {
 			return fmt.Errorf("failed to read config file: %w", err)
 		}
 	}
 
 	// Update config from viper
 	s.updateFromViper()
+
+	return nil
+}
+
+// createDefaultConfig creates a default configuration file with secure defaults
+func (s *Service) createDefaultConfig(cfgFile string) error {
+	// Generate a secure random session secret (64 characters = 32 bytes)
+	secretBytes := make([]byte, 32)
+	if _, err := rand.Read(secretBytes); err != nil {
+		return fmt.Errorf("failed to generate session secret: %w", err)
+	}
+	sessionSecret := hex.EncodeToString(secretBytes)
+
+	// Set default values in viper
+	viper.Set("log_level", "info")
+	viper.Set("verbose", false)
+	viper.Set("inventories", "")
+	viper.Set("max_parallel", 10)
+	viper.Set("connection.ssh.timeout", 30)
+	viper.Set("connection.ssh.keep_alive", false)
+	viper.Set("connection.ssh.keep_alive_duration", 300)
+	viper.Set("web.session_secret", sessionSecret)
+	viper.Set("web.session_timeout", 480)
+	viper.Set("web.inactivity_timeout", 30)
+	viper.Set("web.health_check.interval", 120)
+
+	// Determine config file path
+	var configPath string
+	if cfgFile != "" {
+		configPath = cfgFile
+	} else {
+		// Use default location: current directory
+		configPath = ".anthesis.yaml"
+	}
+
+	// Write the config file
+	if err := viper.WriteConfigAs(configPath); err != nil {
+		return fmt.Errorf("failed to write default config file: %w", err)
+	}
+
+	// Log that we created a default config (this will be available after logger is initialized)
+	fmt.Printf("Created default configuration file: %s\n", configPath)
+	fmt.Printf("IMPORTANT: A secure session secret has been automatically generated.\n")
+	fmt.Printf("You can customize the configuration in %s\n", configPath)
 
 	return nil
 }
@@ -109,8 +171,17 @@ func (s *Service) updateFromViper() {
 	if viper.IsSet("connection.ssh.keep_alive_duration") {
 		s.config.KeepAliveDuration = viper.GetInt("connection.ssh.keep_alive_duration")
 	}
-	if viper.IsSet("health_check.interval") {
-		s.config.HealthCheckInterval = viper.GetInt("health_check.interval")
+	if viper.IsSet("web.health_check.interval") {
+		s.config.HealthCheckInterval = viper.GetInt("web.health_check.interval")
+	}
+	if viper.IsSet("web.session_secret") {
+		s.config.SessionSecret = viper.GetString("web.session_secret")
+	}
+	if viper.IsSet("web.session_timeout") {
+		s.config.SessionTimeout = viper.GetInt("web.session_timeout")
+	}
+	if viper.IsSet("web.inactivity_timeout") {
+		s.config.InactivityTimeout = viper.GetInt("web.inactivity_timeout")
 	}
 }
 
@@ -178,6 +249,25 @@ func (s *Service) Validate() error {
 		return fmt.Errorf("health_check_interval must be at least 10 seconds")
 	}
 
+	// Validate web session configuration
+	if s.config.SessionSecret == "" {
+		// Try to get from environment variable
+		if envSecret := os.Getenv("ANTHESIS_SESSION_SECRET"); envSecret != "" {
+			s.config.SessionSecret = envSecret
+		} else {
+			return fmt.Errorf("session_secret must be set in config file or ANTHESIS_SESSION_SECRET environment variable")
+		}
+	}
+	if len(s.config.SessionSecret) < 32 {
+		return fmt.Errorf("session_secret must be at least 32 characters long")
+	}
+	if s.config.SessionTimeout < 0 {
+		return fmt.Errorf("session_timeout cannot be negative")
+	}
+	if s.config.InactivityTimeout < 0 {
+		return fmt.Errorf("inactivity_timeout cannot be negative")
+	}
+
 	// Validate inventories file exists if specified
 	if s.config.InventoriesFile != "" {
 		if _, err := os.Stat(s.config.InventoriesFile); os.IsNotExist(err) {
@@ -198,7 +288,10 @@ func (s *Service) Save() error {
 	viper.Set("connection.ssh.timeout", s.config.SSHTimeout)
 	viper.Set("connection.ssh.keep_alive", s.config.SSHKeepAlive)
 	viper.Set("connection.ssh.keep_alive_duration", s.config.KeepAliveDuration)
-	viper.Set("health_check.interval", s.config.HealthCheckInterval)
+	viper.Set("web.health_check.interval", s.config.HealthCheckInterval)
+	viper.Set("web.session_secret", s.config.SessionSecret)
+	viper.Set("web.session_timeout", s.config.SessionTimeout)
+	viper.Set("web.inactivity_timeout", s.config.InactivityTimeout)
 
 	// If no config file is used/found, simplify to ".anthesis.yaml" in current dir
 	if viper.ConfigFileUsed() == "" {
@@ -233,5 +326,15 @@ func (s *Service) Update(newConfig *Config) {
 
 	if newConfig.HealthCheckInterval > 0 {
 		s.config.HealthCheckInterval = newConfig.HealthCheckInterval
+	}
+
+	if newConfig.SessionSecret != "" {
+		s.config.SessionSecret = newConfig.SessionSecret
+	}
+	if newConfig.SessionTimeout >= 0 {
+		s.config.SessionTimeout = newConfig.SessionTimeout
+	}
+	if newConfig.InactivityTimeout >= 0 {
+		s.config.InactivityTimeout = newConfig.InactivityTimeout
 	}
 }

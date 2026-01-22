@@ -73,8 +73,31 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	// Add recovery middleware for security
 	r.Use(gin.Recovery())
 
-	// Setup session store
-	store := cookie.NewStore([]byte("change-this-secret-key-in-production"))
+	// Setup session store with secure configuration
+	sessionSecret := []byte(cfg.Get().SessionSecret)
+	store := cookie.NewStore(sessionSecret)
+
+	// Configure session options for security
+	sessionTimeout := cfg.Get().SessionTimeout
+	if sessionTimeout > 0 {
+		store.Options(sessions.Options{
+			Path:     "/",
+			MaxAge:   sessionTimeout * 60, // Convert minutes to seconds
+			HttpOnly: true,                // Prevent JavaScript access
+			Secure:   false,               // Set to true if using HTTPS
+			SameSite: http.SameSiteLaxMode,
+		})
+	} else {
+		// Session cookie (expires when browser closes)
+		store.Options(sessions.Options{
+			Path:     "/",
+			MaxAge:   0,
+			HttpOnly: true,
+			Secure:   false,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+
 	r.Use(sessions.Sessions("anthesis-session", store))
 
 	// Set trusted proxies for security
@@ -140,8 +163,8 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	tmpl := template.Must(template.New("").ParseFS(templateFS, "templates/*.html"))
 	r.SetHTMLTemplate(tmpl)
 
-	// Setup routes
-	routes.SetupRoutes(r, server)
+	// Setup routes with inactivity timeout
+	routes.SetupRoutes(r, server, cfg.Get().InactivityTimeout)
 
 	return server
 }

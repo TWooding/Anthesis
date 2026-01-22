@@ -6,7 +6,7 @@ import (
 )
 
 // SetupRoutes configures the API routes
-func SetupRoutes(router *gin.Engine, s interface{}) {
+func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int) {
 	// Serve static files (CSS, JS, etc.)
 	router.Static("/static", "./internal/web/static")
 
@@ -17,7 +17,7 @@ func SetupRoutes(router *gin.Engine, s interface{}) {
 
 	// Protected routes (require authentication)
 	protected := router.Group("/")
-	protected.Use(middleware.AuthRequired())
+	protected.Use(middleware.AuthRequired(inactivityTimeout))
 	{
 		protected.GET("/", s.(interface{ Dashboard(*gin.Context) }).Dashboard)
 		protected.GET("/manage/playbooks", s.(interface{ ManagePlaybooks(*gin.Context) }).ManagePlaybooks)
@@ -35,7 +35,7 @@ func SetupRoutes(router *gin.Engine, s interface{}) {
 
 	// Protected API routes
 	protectedAPI := router.Group("/api/v1")
-	protectedAPI.Use(middleware.AuthRequired())
+	protectedAPI.Use(middleware.AuthRequired(inactivityTimeout))
 	{
 		protectedAPI.GET("/playbooks", s.(interface{ ListPlaybooks(*gin.Context) }).ListPlaybooks)
 		protectedAPI.POST("/playbooks", s.(interface{ CreatePlaybook(*gin.Context) }).CreatePlaybook)

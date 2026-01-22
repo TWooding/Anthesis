@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"net/http"
+	"time"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -28,10 +29,19 @@ func NewAuthHandlers(db *sql.DB, logger logger.Logger) *AuthHandlers {
 func (h *AuthHandlers) LoginPage(c *gin.Context) {
 	session := sessions.Default(c)
 	errorMsg := session.Get("error")
-	if errorMsg != nil {
+	timeoutParam := c.Query("timeout")
+
+	var displayError interface{}
+	if timeoutParam == "1" {
+		displayError = "Your session has expired due to inactivity. Please log in again."
+	} else if errorMsg != nil {
+		displayError = errorMsg
 		session.Delete("error")
 		_ = session.Save()
-		c.HTML(http.StatusOK, "login.html", gin.H{"Error": errorMsg})
+	}
+
+	if displayError != nil {
+		c.HTML(http.StatusOK, "login.html", gin.H{"Error": displayError})
 	} else {
 		c.HTML(http.StatusOK, "login.html", gin.H{})
 	}
@@ -68,8 +78,10 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 		return
 	}
 
+	// Set session data
 	session.Set("user", username)
 	session.Set("role", role)
+	session.Set("last_activity", time.Now().Unix()) // Set initial activity timestamp
 	_ = session.Save()
 
 	h.logger.Info("User logged in", "username", username)
