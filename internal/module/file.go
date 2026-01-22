@@ -361,18 +361,23 @@ func (f *FileModule) ensureDirectoryPresent(ctx context.Context, conn connector.
 
 func (f *FileModule) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if path exists
-	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
-	res, _ := conn.ExecuteCommand(ctx, cmd)
-	exists := res != nil && res.ExitCode == 0
+	exists, isDir, _, _, _, err := f.checkCurrentState(ctx, conn, cfg.Path)
+	if err != nil {
+		f.logger.Debug("Failed to check current state for removal", "path", cfg.Path, "error", err)
+		// Fallback to simple check if state check fails
+		cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
+		res, _ := conn.ExecuteCommand(ctx, cmd)
+		exists = res != nil && res.ExitCode == 0
+	}
 
 	if !exists {
 		return false, nil
 	}
 
 	// Remove
-	rmCmd := "rm"
-	if cfg.Recursive {
-		rmCmd = "rm -r"
+	rmCmd := "rm -f"
+	if isDir || cfg.Recursive {
+		rmCmd = "rm -rf"
 	}
 	fullCmd := fmt.Sprintf("%s '%s'", rmCmd, cfg.Path)
 
@@ -388,7 +393,11 @@ func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connecti
 
 	// Set file mode (permissions)
 	if cfg.Mode != "" {
-		cmd := fmt.Sprintf("chmod %s '%s'", cfg.Mode, cfg.Path)
+		chmodArgs := ""
+		if cfg.Recursive {
+			chmodArgs = "-R "
+		}
+		cmd := fmt.Sprintf("chmod %s%s '%s'", chmodArgs, cfg.Mode, cfg.Path)
 		res, err := conn.ExecuteCommand(ctx, cmd)
 		if err == nil && res.ExitCode == 0 {
 			changed = true
@@ -399,11 +408,15 @@ func (f *FileModule) setPermissions(ctx context.Context, conn connector.Connecti
 
 	// Set ownership (Unix only)
 	if cfg.Owner != "" || cfg.Group != "" {
+		chownArgs := ""
+		if cfg.Recursive {
+			chownArgs = "-R "
+		}
 		ownerDetail := cfg.Owner
 		if cfg.Group != "" {
 			ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
 		}
-		cmd := fmt.Sprintf("chown %s '%s'", ownerDetail, cfg.Path)
+		cmd := fmt.Sprintf("chown %s%s '%s'", chownArgs, ownerDetail, cfg.Path)
 		res, err := conn.ExecuteCommand(ctx, cmd)
 		if err == nil && res.ExitCode == 0 {
 			changed = true
