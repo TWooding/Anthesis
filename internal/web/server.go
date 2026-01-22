@@ -116,7 +116,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	}
 
 	// Initialize handlers
-	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager)
+	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager, server.getHostStatus)
 
 	// Load hosts from database initially
 	if err := server.loadDatabaseHostsIntoInventory(); err != nil {

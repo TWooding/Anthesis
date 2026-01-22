@@ -12,17 +12,19 @@ import (
 
 // DashboardHandlers handles dashboard related requests
 type DashboardHandlers struct {
-	db               *sql.DB
-	logger           logger.Logger
-	inventoryManager interface{ GetAllHosts() []*inventory.Host }
+	db                *sql.DB
+	logger            logger.Logger
+	inventoryManager  interface{ GetAllHosts() []*inventory.Host }
+	getHostStatusFunc func(hostID string) string
 }
 
 // NewDashboardHandlers creates a new DashboardHandlers instance
-func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager interface{ GetAllHosts() []*inventory.Host }) *DashboardHandlers {
+func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager interface{ GetAllHosts() []*inventory.Host }, getHostStatusFunc func(string) string) *DashboardHandlers {
 	return &DashboardHandlers{
-		db:               db,
-		logger:           logger,
-		inventoryManager: inventoryManager,
+		db:                db,
+		logger:            logger,
+		inventoryManager:  inventoryManager,
+		getHostStatusFunc: getHostStatusFunc,
 	}
 }
 
@@ -78,11 +80,14 @@ func (h *DashboardHandlers) GetStats() models.DashboardStats {
 		jobsCount = 0
 	}
 
-	// Check health - simple check if database is responsive
+	// Check health - first check if database is responsive
 	err = h.db.Ping()
 	if err != nil {
-		health = "Degraded"
+		health = "Critical"
 		h.logger.Error("Database health check failed", "error", err)
+	} else {
+		// Calculate health based on host statuses
+		health = h.calculateSystemHealth()
 	}
 
 	return models.DashboardStats{
@@ -92,4 +97,52 @@ func (h *DashboardHandlers) GetStats() models.DashboardStats {
 		Jobs:       jobsCount,
 		Health:     health,
 	}
+}
+
+// calculateSystemHealth determines overall system health based on host reachability
+func (h *DashboardHandlers) calculateSystemHealth() string {
+	if h.getHostStatusFunc == nil {
+		return "Unknown"
+	}
+
+	allHosts := h.inventoryManager.GetAllHosts()
+	if len(allHosts) == 0 {
+		return "No Hosts"
+	}
+
+	reachableCount := 0
+	unreachableCount := 0
+	unknownCount := 0
+
+	for _, host := range allHosts {
+		status := h.getHostStatusFunc(host.ID)
+		switch status {
+		case "reachable":
+			reachableCount++
+		case "unreachable":
+			unreachableCount++
+		default:
+			unknownCount++
+		}
+	}
+
+	totalHosts := len(allHosts)
+
+	// All hosts reachable
+	if reachableCount == totalHosts {
+		return "Good"
+	}
+
+	// No hosts reachable
+	if unreachableCount == totalHosts {
+		return "Down"
+	}
+
+	// Some hosts unreachable or mostly unknown (health check hasn't run yet)
+	if unknownCount > totalHosts/2 {
+		return "Checking..."
+	}
+
+	// Mixed reachability
+	return "Degraded"
 }
