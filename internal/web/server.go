@@ -1604,13 +1604,30 @@ func (s *Server) startHealthChecks() {
 	// Wait for server to fully start
 	time.Sleep(5 * time.Second)
 
-	ticker := time.NewTicker(2 * time.Minute) // Check every 2 minutes
+	// Get the health check interval from config (in seconds)
+	interval := s.config.Get().HealthCheckInterval
+	if interval < 10 {
+		interval = 120 // Default to 2 minutes if invalid
+	}
+
+	ticker := time.NewTicker(time.Duration(interval) * time.Second)
 	defer ticker.Stop()
 
 	// Run immediately on start
 	s.checkAllHostsHealth()
 
 	for range ticker.C {
+		// Check if interval has changed in config
+		newInterval := s.config.Get().HealthCheckInterval
+		if newInterval < 10 {
+			newInterval = 120
+		}
+		if newInterval != interval {
+			interval = newInterval
+			ticker.Reset(time.Duration(interval) * time.Second)
+			s.logger.Info("Health check interval updated", "interval_seconds", interval)
+		}
+
 		s.checkAllHostsHealth()
 	}
 }

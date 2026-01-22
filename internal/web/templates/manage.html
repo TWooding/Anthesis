@@ -303,6 +303,11 @@
                     <label for="setting-keepalive-duration">Keep-Alive Duration (seconds):</label>
                     <input type="number" id="setting-keepalive-duration" value="{{.Config.KeepAliveDuration}}" min="0">
                 </div>
+                <div class="form-group">
+                    <label for="setting-health-check-interval">Health Check Interval (seconds):</label>
+                    <input type="number" id="setting-health-check-interval" value="{{.Config.HealthCheckInterval}}" min="10">
+                    <small style="color: #666;">How often to check host reachability (minimum 10 seconds).</small>
+                </div>
                 <!-- Store inventories path but read-only for now via web to prevent fs abuse -->
                 <div class="form-group">
                     <label>Inventories File Path:</label>
@@ -1006,7 +1011,8 @@
                     MaxParallel: parseInt(document.getElementById('setting-max-parallel').value),
                     SSHTimeout: parseInt(document.getElementById('setting-ssh-timeout').value),
                     SSHKeepAlive: document.getElementById('setting-ssh-keepalive').checked,
-                    KeepAliveDuration: parseInt(document.getElementById('setting-keepalive-duration').value)
+                    KeepAliveDuration: parseInt(document.getElementById('setting-keepalive-duration').value),
+                    HealthCheckInterval: parseInt(document.getElementById('setting-health-check-interval').value)
                 };
 
                 fetch('/api/v1/settings', {

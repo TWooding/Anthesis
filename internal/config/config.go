@@ -24,6 +24,9 @@ type Config struct {
 	SSHKeepAlive      bool
 	KeepAliveDuration int // seconds
 
+	// Health Checks
+	HealthCheckInterval int // seconds
+
 	// Version
 	Version string
 }
@@ -31,13 +34,14 @@ type Config struct {
 // DefaultConfig returns default configuration
 func DefaultConfig() *Config {
 	return &Config{
-		LogLevel:          "info",
-		Verbose:           false,
-		MaxParallel:       10,
-		SSHTimeout:        30,
-		SSHKeepAlive:      false,
-		KeepAliveDuration: 300,
-		Version:           "1.0.0",
+		LogLevel:            "info",
+		Verbose:             false,
+		MaxParallel:         10,
+		SSHTimeout:          30,
+		SSHKeepAlive:        false,
+		KeepAliveDuration:   300,
+		HealthCheckInterval: 120,
+		Version:             "1.0.0",
 	}
 }
 
@@ -105,6 +109,9 @@ func (s *Service) updateFromViper() {
 	if viper.IsSet("connection.ssh.keep_alive_duration") {
 		s.config.KeepAliveDuration = viper.GetInt("connection.ssh.keep_alive_duration")
 	}
+	if viper.IsSet("health_check.interval") {
+		s.config.HealthCheckInterval = viper.GetInt("health_check.interval")
+	}
 }
 
 // Get returns the current configuration
@@ -167,6 +174,10 @@ func (s *Service) Validate() error {
 		return fmt.Errorf("ssh_timeout must be at least 1 second")
 	}
 
+	if s.config.HealthCheckInterval < 10 {
+		return fmt.Errorf("health_check_interval must be at least 10 seconds")
+	}
+
 	// Validate inventories file exists if specified
 	if s.config.InventoriesFile != "" {
 		if _, err := os.Stat(s.config.InventoriesFile); os.IsNotExist(err) {
@@ -187,6 +198,7 @@ func (s *Service) Save() error {
 	viper.Set("connection.ssh.timeout", s.config.SSHTimeout)
 	viper.Set("connection.ssh.keep_alive", s.config.SSHKeepAlive)
 	viper.Set("connection.ssh.keep_alive_duration", s.config.KeepAliveDuration)
+	viper.Set("health_check.interval", s.config.HealthCheckInterval)
 
 	// If no config file is used/found, simplify to ".anthesis.yaml" in current dir
 	if viper.ConfigFileUsed() == "" {
@@ -217,5 +229,9 @@ func (s *Service) Update(newConfig *Config) {
 
 	if newConfig.KeepAliveDuration > 0 {
 		s.config.KeepAliveDuration = newConfig.KeepAliveDuration
+	}
+
+	if newConfig.HealthCheckInterval > 0 {
+		s.config.HealthCheckInterval = newConfig.HealthCheckInterval
 	}
 }
