@@ -342,15 +342,16 @@ apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: production
+  description: "Production environment servers"
 
 hosts:
-  - id: web-01
+  - hostname: web-01
     address: 192.168.1.10
     port: 22
     user: admin
     auth_method: key
     key_file: ~/.ssh/id_rsa
-  - id: web-02
+  - hostname: web-02
     address: 192.168.1.11
     port: 22
     user: admin

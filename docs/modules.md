@@ -26,6 +26,36 @@ steps:
 
 ## Core Modules
 
+### Debug Module (`debug`)
+
+The Debug module displays messages and configuration data for testing and debugging playbooks.
+
+#### Configuration
+
+```yaml
+- name: debug-message
+  module: debug
+  config:
+    message: "Hello World"  # Optional: Message to display
+```
+
+#### Examples
+
+```yaml
+# Simple debug message
+- name: show-debug
+  module: debug
+  config:
+    message: "Starting deployment"
+
+# Debug with configuration data
+- name: debug-config
+  module: debug
+  config:
+    message: "Current configuration"
+    debug_data: "{{ some_variable }}"
+```
+
 ### File Module (`file`)
 
 The File module handles file and directory operations across different operating systems.
@@ -204,7 +234,7 @@ The Package module manages software packages across different package managers a
 
 #### Supported Package Managers
 
-- **Linux**: apt (Debian/Ubuntu), yum/dnf (RedHat/CentOS/Fedora), pacman (Arch), zypper (openSUSE)
+- **Linux**: apt (Debian/Ubuntu), yum/dnf (RedHat/CentOS/Fedora), pacman (Arch)
 - **macOS**: Homebrew (brew)
 - **Windows**: Chocolatey (choco), Windows Package Manager (winget)
 
@@ -215,22 +245,13 @@ The Package module manages software packages across different package managers a
   module: package
   targets: "all"
   config:
-    packages:                           # List of packages
+    packages:                           # Required: List of packages
       - name: "nginx"                   # Required: Package name
         state: "present"                # Required: present, absent, latest
         version: "1.18.0"               # Optional: Specific version
     update_cache: true                  # Optional: Update package cache
-```
-
-#### Single Package Configuration
-
-```yaml
-- name: install-single-package
-  module: package
-  config:
-    name: "docker"                      # Required: Package name
-    state: "present"                    # Required: present, absent, latest
-    version: "20.10.0"                  # Optional: Specific version
+    allow_restart: false                # Optional: Allow system restart during installation
+    package_manager: "auto"             # Optional: Force specific package manager
 ```
 
 #### States
@@ -374,6 +395,7 @@ The Shell module executes shell commands on remote hosts.
   targets: "webservers"
   config:
     command: "echo 'Hello World'"        # Required: Command to execute
+    shell: "/bin/bash"                   # Optional: Shell to use for execution
     chdir: "/tmp"                        # Optional: Working directory
     creates: "/tmp/hello.txt"            # Optional: Skip if file exists
     removes: "/tmp/old.txt"              # Optional: Skip if file doesn't exist
@@ -610,7 +632,7 @@ The User module manages user accounts across different operating systems. It can
   module: user
   config:
     name: johndoe                      # Required: Username
-    state: present                     # Required: present, absent
+    state: present                     # Optional: present, absent (default: present)
     uid: 1001                          # Optional: User ID
     gid: 1001                          # Optional: Primary group ID
     group: developers                  # Optional: Primary group name

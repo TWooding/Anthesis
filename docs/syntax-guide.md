@@ -115,6 +115,7 @@ apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: my-inventory
+  description: "My inventory description"
 
 hosts:
   - hostname: server1
@@ -126,6 +127,7 @@ hosts:
 - `apiVersion`: Must be `anthesis/v1`
 - `kind`: Must be `Inventory`
 - `metadata.name`: Unique name for this inventory
+- `metadata.description`: Description of this inventory
 - `hosts`: List of hosts
 - `hosts[].hostname`: Unique identifier for the host
 - `hosts[].address`: IP address or hostname
@@ -139,7 +141,7 @@ kind: Inventory
 
 metadata:
   name: production-env               # Inventory name
-  description: "Prod servers"        # Optional
+  description: "Prod servers"        # Required: Description
   version: "1.0.0"                   # Optional
   labels:                            # Optional: For filtering
     environment: production
@@ -162,7 +164,7 @@ hosts:
 
 groups:
   webservers:                        # Group name
-    selector:                        # Match hosts by criteria
+    selector:                        # Match hosts by criteria (array of strings)
       - "role=web"
     vars:                            # Group variables
       nginx_port: 80
@@ -698,6 +700,7 @@ apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: production
+  description: "Production web servers"
 
 hosts:
   - hostname: web-01
@@ -918,7 +921,7 @@ kind: Inventory
 metadata:
   name: local-inventory
   version: "1.0.0"
-  description: Local test inventory
+  description: "Local test inventory"
 
 hosts:
   - hostname: localhost

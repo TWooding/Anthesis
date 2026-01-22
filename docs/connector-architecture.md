@@ -44,13 +44,13 @@ Specify the connector type in your inventory:
 
 ```yaml
 hosts:
-  - id: linux-server
+  - hostname: linux-server
     address: 192.168.1.100
     user: admin
     connector_type: ssh  # Use SSH connector
     auth_method: ssh_key
     
-  - id: windows-server
+  - hostname: windows-server
     address: 192.168.1.200
     user: Administrator
     connector_type: winrm  # Use WinRM connector

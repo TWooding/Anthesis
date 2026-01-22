@@ -112,7 +112,7 @@ metadata:
   description: "Production environment with mixed OS"
 
 hosts:
-  - id: web-01
+  - hostname: web-01
     address: 192.168.1.10
     port: 22
     user: admin

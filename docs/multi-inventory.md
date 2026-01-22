@@ -33,7 +33,8 @@ hosts:
 
 groups:
   webservers:
-    selector: "role=web"
+    selector:
+      - "role=web"
     scaling:
       min: 2
       max: 10
@@ -289,6 +290,7 @@ apiVersion: anthesis/v1
 kind: Inventory
 metadata:
   name: production
+  description: "Production inventory"
   # ... inventory config
 
 ---
@@ -296,6 +298,7 @@ apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: deploy
+  description: "Deployment playbook"
   # ... playbook config
 ```
 
