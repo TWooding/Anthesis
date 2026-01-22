@@ -316,10 +316,10 @@ Manage files and directories.
 
 ### transfer Module
 
-Copy files from the local host to remote machines.
+Copy files from the local host to remote machines. Supports glob patterns for transferring multiple files.
 
 ```yaml
-# Copy a file to remote machine
+# Copy a single file to remote machine
 - name: deploy-config
   module: transfer
   config:
@@ -345,21 +345,46 @@ Copy files from the local host to remote machines.
     owner: "root"
     group: "root"
 
-# Transfer directory contents (glob pattern)
+# Transfer multiple files using glob patterns
+- name: deploy-all-configs
+  module: transfer
+  config:
+    src: ./configs/*.yaml            # Glob pattern: all YAML files
+    dest: /etc/myapp/                # Must end with / for multiple files
+    mode: "644"
+    owner: "root"
+    group: "root"
+
+# Transfer all files from directory
 - name: deploy-static-files
   module: transfer
   config:
-    src: ./static/*                  # Copy contents of 'static' folder to 'html' folder
+    src: ./static/*                  # All files in static directory
     dest: /var/www/html/
-    mode: "0644"                     # Permissions applied to all synced files
-    owner: "www-data"                # Ownership applied to all synced files
+    mode: "0644"                     # Permissions applied to all files
+    owner: "www-data"                # Ownership applied to all files
     recursive: true                  # Recursively apply permissions
+
+# Transfer specific file pattern
+- name: deploy-log-files
+  module: transfer
+  config:
+    src: ./logs/app-*.log            # All log files matching pattern
+    dest: /var/log/myapp/
+    mode: "640"
 ```
 
+**Glob Pattern Support:**
+- `*` matches any characters (e.g., `*.txt`, `file-*`)
+- `?` matches single character (e.g., `file-?.log`)
+- `[abc]` matches character in set (e.g., `file-[123].txt`)
+- When multiple files match, destination must be a directory (end with `/`)
+
 **Requirements:**
-- Source file must exist on the host machine
+- Source files must exist on the host machine
 - Currently supports SSH connections (SCP protocol)
 - Destination directory must exist on remote machine
+- For glob patterns with multiple matches, `dest` must end with `/`
 
 ### package Module
 
