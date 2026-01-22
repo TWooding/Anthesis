@@ -378,7 +378,7 @@ func parseRangeDef(s string) (prefix string, start, end int, err error) {
 }
 
 // groupHostsIntoRanges groups hosts using metadata or heuristic detection
-func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
+func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 	if len(hosts) == 0 {
 		return []gin.H{}
 	}
@@ -455,6 +455,9 @@ func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					}
 				}
 
+				// Get actual status from in-memory cache or database
+				status := s.getHostStatus(host.ID)
+
 				result = append(result, gin.H{
 					"type":           "host",
 					"id":             host.ID,
@@ -467,7 +470,7 @@ func groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"metadata":       metadataStr,
 					"tags":           tagsStr,
 					"connector_type": host.ConnectorType,
-					"status":         "unknown", // TODO: get actual status
+					"status":         status,
 					"source":         source,
 				})
 				i++
@@ -566,7 +569,7 @@ func (s *Server) GetInventory(c *gin.Context) {
 		}
 	}
 
-	items := groupHostsIntoRanges(allHosts)
+	items := s.groupHostsIntoRanges(allHosts)
 
 	c.JSON(http.StatusOK, gin.H{"hosts": items})
 }
@@ -1660,6 +1663,32 @@ func (s *Server) checkAllHostsHealth() {
 
 	wg.Wait()
 	s.logger.Info("Host health check completed", "hosts", len(allHosts))
+}
+
+// getHostStatus retrieves the current status of a host from cache or database
+func (s *Server) getHostStatus(hostID string) string {
+	// First check in-memory cache
+	s.hostStatMu.RLock()
+	if status, exists := s.hostStatuses[hostID]; exists {
+		s.hostStatMu.RUnlock()
+		return status
+	}
+	s.hostStatMu.RUnlock()
+
+	// Fall back to database
+	var status string
+	err := s.db.QueryRow("SELECT status FROM hosts WHERE id = ?", hostID).Scan(&status)
+	if err != nil {
+		// If not found in DB or error, return unknown
+		return "unknown"
+	}
+
+	// Cache the result for future requests
+	s.hostStatMu.Lock()
+	s.hostStatuses[hostID] = status
+	s.hostStatMu.Unlock()
+
+	return status
 }
 
 // sanitizeAndFormatJSON formats JSON string and redacts sensitive information
