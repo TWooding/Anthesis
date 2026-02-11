@@ -34,6 +34,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/web/database"
 	"github.com/twooding/anthesis/internal/web/handlers"
+	"github.com/twooding/anthesis/internal/web/middleware"
 	"github.com/twooding/anthesis/internal/web/models"
 	"github.com/twooding/anthesis/internal/web/routes"
 )
@@ -79,6 +80,12 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	// Add recovery middleware for security
 	r.Use(gin.Recovery())
 
+	// Add security headers to every response
+	r.Use(middleware.SecurityHeaders())
+
+	// Limit request body size globally (10 MB default)
+	r.Use(middleware.MaxBodySize(10 << 20))
+
 	// Setup session store with secure configuration
 	sessionSecret := []byte(cfg.Get().SessionSecret)
 	store := cookie.NewStore(sessionSecret)
@@ -114,6 +121,21 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	if err != nil {
 		logger.Error("Failed to open database", "error", err)
 		panic(err)
+	}
+
+	// SQLite optimizations: WAL mode for better concurrent read performance,
+	// and connection pool limits appropriate for an embedded database.
+	db.SetMaxOpenConns(1)            // SQLite only supports one writer at a time
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)         // Connections are reused indefinitely
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		logger.Warn("Failed to enable WAL mode", "error", err)
+	}
+	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+		logger.Warn("Failed to set busy timeout", "error", err)
+	}
+	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
+		logger.Warn("Failed to enable foreign keys", "error", err)
 	}
 
 	server := &Server{
@@ -2357,8 +2379,13 @@ func (s *Server) DeleteScheduledJob(c *gin.Context) {
 // Start starts the web server
 func (s *Server) Start() error {
 	s.server = &http.Server{
-		Addr:    ":" + s.port,
-		Handler: s.router,
+		Addr:              ":" + s.port,
+		Handler:           s.router,
+		ReadTimeout:       15 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MB
 	}
 
 	// Start background health checks

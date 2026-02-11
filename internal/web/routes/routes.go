@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/twooding/anthesis/internal/web/middleware"
 	"github.com/twooding/anthesis/internal/web/models"
@@ -11,9 +13,12 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int) {
 	// Serve static files (CSS, JS, etc.)
 	router.Static("/static", "./internal/web/static")
 
+	// Rate limiter: allow 10 login attempts per IP per 15 minutes
+	loginRL := middleware.NewRateLimiter(10, 15*time.Minute)
+
 	// Public routes
 	router.GET("/login", s.(interface{ LoginPage(*gin.Context) }).LoginPage)
-	router.POST("/login", s.(interface{ Login(*gin.Context) }).Login)
+	router.POST("/login", middleware.RateLimit(loginRL), s.(interface{ Login(*gin.Context) }).Login)
 	router.POST("/logout", s.(interface{ Logout(*gin.Context) }).Logout)
 
 	// Protected routes (require authentication)
