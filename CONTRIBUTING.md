@@ -10,9 +10,8 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ### Prerequisites
 
-- Go 1.21 or later
+- Go 1.24 or later
 - Git
-- Make (optional, but recommended)
 
 ### Setting up the Development Environment
 
@@ -22,9 +21,9 @@ By participating in this project, you agree to maintain a respectful and inclusi
    git clone https://github.com/username/anthesis.git
    cd anthesis
    ```
-3. Set up the development environment:
+3. Download dependencies:
    ```bash
-   make setup
+   go mod download
    ```
 
 ## Development Workflow
@@ -42,17 +41,17 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 4. Run tests and ensure they pass:
    ```bash
-   make test
+   go test ./...
    ```
 
-5. Run the linter:
+5. Run the linter (if installed):
    ```bash
-   make lint
+   golangci-lint run
    ```
 
 6. Format your code:
    ```bash
-   make fmt
+   go fmt ./...
    ```
 
 ### Commit Guidelines
@@ -154,7 +153,11 @@ anthesis/
 │   ├── inventory/         # Inventory management
 │   ├── logger/            # Logging utilities
 │   ├── module/            # Module system
-│   └── playbook/          # Playbook parsing and validation
+│   ├── playbook/          # Playbook parsing and validation
+│   ├── ssh/               # SSH connection handling
+│   └── web/               # Web interface and scheduler
+│       ├── templates/     # HTML templates
+│       └── scheduler.go   # Scheduled job management
 ├── examples/              # Example configurations
 ├── docs/                  # Documentation
 └── tests/                 # Integration tests
@@ -188,10 +191,7 @@ We welcome contributions in these areas:
 - Documentation improvements
 - Test coverage improvements
 
-## Module Development
-
-
-## Anthesis Module Development Guidelines
+## Module Development Guidelines
 
 When creating new modules for Anthesis, please follow these guidelines to ensure quality, maintainability, and cross-platform compatibility:
 

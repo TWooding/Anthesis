@@ -122,66 +122,11 @@ Anthesis can be configured through configuration files (`.anthesis.yaml`), envir
 
 ## Development
 
-### Prerequisites
-
-- Go 1.24 or later
-- Make (optional, for using Makefile)
-
-### Building
-
-```bash
-# Build the binary
-go build -o anthesis cmd/anthesis/main.go
-
-# Run tests
-go test ./...
-
-# Run with coverage
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out
-```
-
-### Project Structure
-
-```
-anthesis/
-├── cmd/anthesis/           # Main application entry point
-├── internal/
-│   ├── cli/               # CLI commands and interface
-│   ├── executor/          # Playbook execution engine
-│   ├── inventory/         # Inventory management
-│   ├── logger/            # Logging utilities
-│   ├── module/            # Module system
-│   ├── playbook/          # Playbook parsing and validation
-│   ├── ssh/               # SSH connection handling
-│   └── web/               # Web interface and scheduler
-│       ├── templates/     # HTML templates
-│       └── scheduler.go   # Scheduled job management
-├── examples/              # Example configurations
-├── docs/                  # Documentation
-└── README.md
-```
+For development instructions, including building from source, running tests, and contributing guidelines, please see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
-For comprehensive documentation, see the [docs/](docs/) directory.
-
-- **[Documentation Index](docs/index.md)**: Centralized documentation hub
-- **[Syntax Guide](docs/syntax-guide.md)**: Complete syntax reference (start here!)
-- **[Usage Guide](docs/usage.md)**: Guide for using and running Anthesis
-- **[Error Guide](docs/error-guide.md)**: Understanding and resolving errors
-- **[Web API Documentation](docs/api.md)**: RESTful API reference
-- **[Modules Documentation](docs/modules.md)**: Module reference
-- **[Multi-Inventory Guide](docs/multi-inventory.md)**: Advanced inventory management
-- **[Connector Architecture](docs/connector-architecture.md)**: Multi-protocol connector system
-- **[Infrastructure](docs/infrastructure.md)**: Architecture and implementation details
-
-### Development Guidelines
-
-1. Follow Go best practices and conventions
-2. Write tests for new functionality
-3. Update documentation for user-facing changes
-4. Use meaningful commit messages
+For comprehensive documentation, see the [Documentation Index](docs/index.md).
 
 ## License
 
