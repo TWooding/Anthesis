@@ -563,24 +563,29 @@
         <a href="/manage/inventory">Inventory</a>
         <a href="/manage/executions">Executions</a>
         <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
-        <a href="/manage/settings">Settings</a>
+        {{if .IsAdmin}}<a href="/manage/settings">Settings</a>{{end}}
+        {{if .IsAdmin}}<a href="/manage/users">Users</a>{{end}}
     </div>
 
     <div class="container">
         <div class="content">
             <h2>{{.Title}}</h2>
             {{if eq .Title "Playbook Management"}}
+            {{if ne .Role "viewer"}}
             <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
             <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from YAML</button>
+            {{end}}
             <div class="playbook-list" id="playbook-list">
                 <!-- Playbooks will be loaded here -->
             </div>
             {{else if eq .Title "Inventory Management"}}
+            {{if ne .Role "viewer"}}
             <div class="inv-toolbar">
                 <button class="btn" onclick="showAddHostModal()">+ Host</button>
                 <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+ Range</button>
                 <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import YAML</button>
             </div>
+            {{end}}
 
             <div class="inv-search-bar">
                 <span class="inv-search-icon">&#128269;</span>
@@ -616,7 +621,9 @@
             </div>
             {{else if eq .Title "Execution History"}}
             <button class="btn" onclick="loadExecutions()">Refresh</button>
+            {{if ne .Role "viewer"}}
             <button class="btn btn-danger" onclick="clearHistory()">Clear History</button>
+            {{end}}
             <div class="execution-list" id="execution-list">
                 <!-- Executions will be loaded here -->
             </div>
@@ -939,6 +946,8 @@
     <script>
         let editingPlaybookId = null;
         let editingHostId = null;
+        const userRole = '{{.Role}}';
+        const isViewer = userRole === 'viewer';
 
         // Helper function to format error messages
         function formatError(error) {

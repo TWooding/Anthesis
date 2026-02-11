@@ -84,6 +84,9 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 	session.Set("last_activity", time.Now().Unix()) // Set initial activity timestamp
 	_ = session.Save()
 
+	// Record last login time
+	_, _ = h.db.Exec("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE username = ?", username)
+
 	h.logger.Info("User logged in", "username", username)
 	c.Redirect(http.StatusFound, "/")
 }

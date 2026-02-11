@@ -32,14 +32,17 @@ func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager int
 func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
+	role := session.Get("role")
 
 	// Get real stats from database
 	stats := h.GetStats()
 
 	c.HTML(200, "dashboard.html", gin.H{
-		"Title": "Anthesis Management Panel",
-		"User":  username,
-		"Stats": stats,
+		"Title":   "Anthesis Management Panel",
+		"User":    username,
+		"Role":    role,
+		"IsAdmin": role == "admin",
+		"Stats":   stats,
 	})
 }
 

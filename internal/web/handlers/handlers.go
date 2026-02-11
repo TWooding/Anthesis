@@ -12,6 +12,7 @@ import (
 type Handlers struct {
 	Auth      *AuthHandlers
 	Dashboard *DashboardHandlers
+	Users     *UserHandlers
 	// Add other handlers here
 }
 
@@ -20,6 +21,7 @@ func NewHandlers(db *sql.DB, logger logger.Logger, executor *executor.Executor, 
 	return &Handlers{
 		Auth:      NewAuthHandlers(db, logger),
 		Dashboard: NewDashboardHandlers(db, logger, inventoryManager, getHostStatusFunc),
+		Users:     NewUserHandlers(db, logger),
 		// Initialize other handlers
 	}
 }

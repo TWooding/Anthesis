@@ -1,8 +1,9 @@
 package models
 
-// User represents a system user
+// User represents a system user used during authentication.
 type User struct {
-	Username string
-	Password string // In production, this should be hashed
-	Role     string
+	ID           int64
+	Username     string
+	PasswordHash string
+	Role         string
 }

@@ -201,6 +201,37 @@ func (s *Server) Dashboard(c *gin.Context) {
 	s.handlers.Dashboard.Dashboard(c)
 }
 
+// --- User Management delegates ---
+
+func (s *Server) ManageUsers(c *gin.Context) {
+	session := sessions.Default(c)
+	username := session.Get("user")
+	c.HTML(http.StatusOK, "users.html", gin.H{
+		"Title": "User Management",
+		"User":  username,
+	})
+}
+
+func (s *Server) ListUsers(c *gin.Context) {
+	s.handlers.Users.ListUsers(c)
+}
+
+func (s *Server) CreateUser(c *gin.Context) {
+	s.handlers.Users.CreateUser(c)
+}
+
+func (s *Server) UpdateUser(c *gin.Context) {
+	s.handlers.Users.UpdateUser(c)
+}
+
+func (s *Server) DeleteUser(c *gin.Context) {
+	s.handlers.Users.DeleteUser(c)
+}
+
+func (s *Server) GetRoles(c *gin.Context) {
+	s.handlers.Users.GetRoles(c)
+}
+
 // getStatsHandler is an HTTP handler that returns dashboard statistics as JSON
 func (s *Server) GetStatsHandler(c *gin.Context) {
 	stats := s.handlers.Dashboard.GetStats()
@@ -1916,32 +1947,48 @@ func (s *Server) ListSSHKeys(c *gin.Context) {
 
 // managePlaybooks serves the playbooks management page
 func (s *Server) ManagePlaybooks(c *gin.Context) {
+	session := sessions.Default(c)
+	role := session.Get("role")
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "Playbook Management",
 		"Content": "Here you can view, create, edit, and manage your infrastructure playbooks. Upload new playbooks, modify existing ones, and organize them by categories.",
+		"Role":    role,
+		"IsAdmin": role == "admin",
 	})
 }
 
 // manageInventory serves the inventory management page
 func (s *Server) ManageInventory(c *gin.Context) {
+	session := sessions.Default(c)
+	role := session.Get("role")
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "Inventory Management",
 		"Content": "Manage your infrastructure inventory. Add new hosts, update connection details, organize hosts into groups, and monitor host status.",
+		"Role":    role,
+		"IsAdmin": role == "admin",
 	})
 }
 
 // manageExecutions serves the execution history page
 func (s *Server) ManageExecutions(c *gin.Context) {
+	session := sessions.Default(c)
+	role := session.Get("role")
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":   "Execution History",
 		"Content": "View the history of playbook executions. See execution status, logs, timing information, and troubleshoot failed runs.",
+		"Role":    role,
+		"IsAdmin": role == "admin",
 	})
 }
 
 // manageScheduledJobs serves the scheduled jobs management page
 func (s *Server) ManageScheduledJobs(c *gin.Context) {
+	session := sessions.Default(c)
+	role := session.Get("role")
 	c.HTML(http.StatusOK, "scheduled-jobs.html", gin.H{
-		"Title": "Scheduled Jobs Management",
+		"Title":   "Scheduled Jobs Management",
+		"Role":    role,
+		"IsAdmin": role == "admin",
 	})
 }
 
@@ -1949,16 +1996,16 @@ func (s *Server) ManageScheduledJobs(c *gin.Context) {
 func (s *Server) ManageSettings(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
+	role := session.Get("role")
 
 	// Get current config
 	cfg := s.config.Get()
 
-	// Mask empty or default values if needed, for now just pass as is
-	// We might want to convert struct to map to add more context
-
 	c.HTML(http.StatusOK, "manage.html", gin.H{
 		"Title":      "System Settings",
 		"User":       username,
+		"Role":       role,
+		"IsAdmin":    true, // Only admins can access this page
 		"IsSettings": true, // Flag to render settings specific content
 		"Config":     cfg,
 	})
@@ -2050,6 +2097,9 @@ func (s *Server) restartComponentsAfterReset() {
 		}
 		if s.handlers.Dashboard != nil {
 			s.handlers.Dashboard.UpdateDatabase(s.db)
+		}
+		if s.handlers.Users != nil {
+			s.handlers.Users.UpdateDatabase(s.db)
 		}
 	}
 

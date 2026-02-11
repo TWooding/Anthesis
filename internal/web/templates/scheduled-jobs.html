@@ -219,7 +219,8 @@
         <a href="/manage/inventory">Inventory</a>
         <a href="/manage/executions">Executions</a>
         <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
-        <a href="/manage/settings">Settings</a>
+        {{if .IsAdmin}}<a href="/manage/settings">Settings</a>{{end}}
+        {{if .IsAdmin}}<a href="/manage/users">Users</a>{{end}}
     </div>
 
     <div class="container">
@@ -227,7 +228,9 @@
             <h2>Scheduled Jobs</h2>
             <p>Create and manage scheduled playbook executions. Set up recurring tasks to automate your infrastructure operations.</p>
 
+            {{if ne .Role "viewer"}}
             <button class="btn" onclick="openCreateModal()">Create New Scheduled Job</button>
+            {{end}}
 
             <div class="job-list" id="jobList">
                 <!-- Jobs will be loaded here -->
@@ -293,6 +296,8 @@
     <script>
         let jobs = [];
         let playbooks = [];
+        const userRole = '{{.Role}}';
+        const isViewer = userRole === 'viewer';
 
         // Load data on page load
         document.addEventListener('DOMContentLoaded', function() {
@@ -340,6 +345,12 @@
                 const statusText = job.enabled ? 'Enabled' : 'Disabled';
                 const lastStatusClass = job.last_status === 'completed' ? 'status-completed' : (job.last_status === 'failed' ? 'status-failed' : '');
 
+                const actionButtons = isViewer ? '' : `
+                    <button class="btn ${job.enabled ? 'btn-secondary' : 'btn'}" onclick="toggleJob(${job.id}, ${!job.enabled})">${job.enabled ? 'Disable' : 'Enable'}</button>
+                    <button class="btn btn-secondary" onclick="editJob(${job.id})">Edit</button>
+                    <button class="btn btn-danger" onclick="deleteJob(${job.id})">Delete</button>
+                `;
+
                 jobDiv.innerHTML = `
                     <h3>${job.name}</h3>
                     <p>${job.description || 'No description'}</p>
@@ -347,9 +358,7 @@
                     <p><strong>Next Run:</strong> ${new Date(job.next_run).toLocaleString()}</p>
                     ${job.last_run ? `<p><strong>Last Run:</strong> ${new Date(job.last_run).toLocaleString()} <span class="job-status ${lastStatusClass}">${job.last_status || 'N/A'}</span></p>` : ''}
                     <p><span class="job-status ${statusClass}">${statusText}</span></p>
-                    <button class="btn ${job.enabled ? 'btn-secondary' : 'btn'}" onclick="toggleJob(${job.id}, ${!job.enabled})">${job.enabled ? 'Disable' : 'Enable'}</button>
-                    <button class="btn btn-secondary" onclick="editJob(${job.id})">Edit</button>
-                    <button class="btn btn-danger" onclick="deleteJob(${job.id})">Delete</button>
+                    ${actionButtons}
                 `;
 
                 jobList.appendChild(jobDiv);
