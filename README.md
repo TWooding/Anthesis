@@ -68,6 +68,27 @@ EOF
 - **Scheduled Jobs**: Automate playbook execution with cron-based scheduling
 - **Web Interface**: User-friendly web UI for managing playbooks, inventory, and scheduled jobs
 
+## Why Anthesis?
+
+Anthesis was built to address common pain points in traditional configuration management tools while embracing modern infrastructure practices.
+
+### Performance by Default
+Unlike interpreted tools based on Python or Ruby, Anthesis is a **compiled Go binary**. This eliminates startup overhead and dependency hell (no virtualenvs or gemfiles required). It leverages Go's native concurrency to execute tasks across thousands of hosts with minimal resource usage, and uses **Connection Pooling** to reuse SSH/WinRM sessions, drastically reducing latency.
+
+### Safety & Predictability
+Anthesis implements a **Linear Barrier** execution strategy. Steps execute in lockstep across all hosts—the system waits for *all* hosts to complete step N before anyone starts step N+1. This guarantees a consistent cluster state at every point in the playbook, preventing race conditions.
+Additionally, the **True Plan** command calculates exactly what changes will occur *before* touching your infrastructure, similar to Terraform, giving you confidence before applying.
+
+### Hybrid Architecture
+Modern infrastructure isn't just SSH access. Anthesis supports:
+- **Push Mode**: Traditional CLI-driven execution via SSH/WinRM.
+- **Agent Mode**: A pull-based agent for air-gapped, firewalled, or edge environments.
+- **Multi-Protocol**: Seamlessly mix Linux (SSH), Windows (WinRM), and Local execution in a single playbook.
+
+### Developer Experience
+We believe tooling should help you, not fight you.
+- **Rust-style Error Messages**: Clear, actionable errors with suggestions and documentation links.
+- **Strong Typing**: Built-in type safety prevents silent failures.
 
 ## Architecture
 
