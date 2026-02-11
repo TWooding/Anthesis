@@ -250,6 +250,7 @@
             <h2>{{.Title}}</h2>
             {{if eq .Title "Playbook Management"}}
             <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
+            <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from YAML</button>
             <div class="playbook-list" id="playbook-list">
                 <!-- Playbooks will be loaded here -->
             </div>
@@ -425,6 +426,28 @@
         </div>
     </div>
 
+    <div id="import-playbook-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h3>Import Playbook from YAML</h3>
+            <form id="import-playbook-form">
+                <div class="form-group">
+                    <label for="import-playbook-file">Select YAML File (.yaml or .yml):</label>
+                    <input type="file" id="import-playbook-file" accept=".yaml,.yml" required>
+                </div>
+                <div id="import-preview" style="display: none; margin-bottom: 1rem;">
+                    <label>Preview:</label>
+                    <div style="background: #f4f4f4; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto;">
+                        <strong>Name:</strong> <span id="import-preview-name"></span><br>
+                        <strong>Description:</strong> <span id="import-preview-desc"></span><br>
+                        <strong>File:</strong> <span id="import-preview-file"></span>
+                    </div>
+                </div>
+                <button type="submit" class="btn" style="background-color: #28a745;">Import Playbook</button>
+            </form>
+        </div>
+    </div>
+
     <div id="plan-modal" class="modal">
         <div class="modal-content">
             <span class="close" onclick="closeModal()">&times;</span>
@@ -481,6 +504,63 @@
             document.getElementById('playbook-form').reset();
             document.getElementById('playbook-modal').style.display = 'block';
         }
+
+        function showImportPlaybookModal() {
+            document.getElementById('import-playbook-form').reset();
+            document.getElementById('import-preview').style.display = 'none';
+            document.getElementById('import-playbook-modal').style.display = 'block';
+        }
+
+        // Preview YAML file metadata when selected
+        document.getElementById('import-playbook-file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) {
+                document.getElementById('import-preview').style.display = 'none';
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                const content = ev.target.result;
+                // Simple YAML metadata extraction for preview
+                const nameMatch = content.match(/^\s*name:\s*(.+)$/m);
+                const descMatch = content.match(/^\s*description:\s*(.+)$/m);
+                document.getElementById('import-preview-name').textContent = nameMatch ? nameMatch[1].trim() : '(not found)';
+                document.getElementById('import-preview-desc').textContent = descMatch ? descMatch[1].trim() : '(not found)';
+                document.getElementById('import-preview-file').textContent = file.name;
+                document.getElementById('import-preview').style.display = 'block';
+            };
+            reader.readAsText(file);
+        });
+
+        document.getElementById('import-playbook-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const fileInput = document.getElementById('import-playbook-file');
+            const file = fileInput.files[0];
+            if (!file) {
+                alert('Please select a YAML file.');
+                return;
+            }
+            const formData = new FormData();
+            formData.append('file', file);
+            fetch('/api/v1/playbooks/import', {
+                method: 'POST',
+                body: formData
+            })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error: ' + formatError(result.error));
+                    } else {
+                        alert(result.message || 'Playbook imported successfully.');
+                        closeModal();
+                        loadPlaybooks();
+                    }
+                })
+                .catch(error => {
+                    console.error('Error importing playbook:', error);
+                    alert('Error importing playbook');
+                });
+        });
 
         function showEditPlaybookModal(id) {
             editingPlaybookId = id;
@@ -564,6 +644,7 @@
             document.getElementById('playbook-modal').style.display = 'none';
             document.getElementById('host-modal').style.display = 'none';
             document.getElementById('plan-modal').style.display = 'none';
+            document.getElementById('import-playbook-modal').style.display = 'none';
         }
 
         document.getElementById('playbook-form').addEventListener('submit', function (e) {

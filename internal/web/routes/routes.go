@@ -39,6 +39,7 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int) {
 	{
 		protectedAPI.GET("/playbooks", s.(interface{ ListPlaybooks(*gin.Context) }).ListPlaybooks)
 		protectedAPI.POST("/playbooks", s.(interface{ CreatePlaybook(*gin.Context) }).CreatePlaybook)
+		protectedAPI.POST("/playbooks/import", s.(interface{ ImportPlaybook(*gin.Context) }).ImportPlaybook)
 		protectedAPI.GET("/playbooks/:id", s.(interface{ GetPlaybook(*gin.Context) }).GetPlaybook)
 		protectedAPI.PUT("/playbooks/:id", s.(interface{ UpdatePlaybook(*gin.Context) }).UpdatePlaybook)
 		protectedAPI.DELETE("/playbooks/:id", s.(interface{ DeletePlaybook(*gin.Context) }).DeletePlaybook)

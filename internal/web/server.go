@@ -302,6 +302,87 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }
 
+// ImportPlaybook imports a playbook from an uploaded YAML file
+func (s *Server) ImportPlaybook(c *gin.Context) {
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "No file uploaded or invalid form field. Use 'file' as the form field name."})
+		return
+	}
+	defer file.Close()
+
+	// Validate file extension
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	if ext != ".yaml" && ext != ".yml" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Only .yaml or .yml files are supported"})
+		return
+	}
+
+	// Read file content with a size limit (1MB)
+	const maxSize = 1 << 20
+	if header.Size > maxSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "File too large. Maximum size is 1MB."})
+		return
+	}
+
+	data := make([]byte, header.Size)
+	_, err = file.Read(data)
+	if err != nil {
+		s.logger.Error("Failed to read uploaded file", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read uploaded file"})
+		return
+	}
+
+	content := string(data)
+
+	// Validate YAML content by parsing it as a playbook
+	pb, err := playbook.LoadFromBytes(data)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+
+	// Extract name and description from the playbook metadata
+	name := pb.Metadata.Name
+	description := pb.Metadata.Description
+
+	// Check if playbook with same name already exists (idempotency)
+	var existingID int64
+	var existingContent string
+	err = s.db.QueryRow("SELECT id, content FROM playbooks WHERE name = ?", name).Scan(&existingID, &existingContent)
+	if err == nil {
+		// Playbook exists - update if content differs
+		if existingContent != content {
+			_, err := s.db.Exec("UPDATE playbooks SET description = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+				description, content, existingID)
+			if err != nil {
+				s.logger.Error("Failed to update playbook", "error", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update playbook"})
+				return
+			}
+			s.logger.Info("Playbook updated via YAML import", "name", name, "id", existingID, "file", header.Filename)
+			c.JSON(http.StatusOK, gin.H{"id": existingID, "name": name, "message": "Playbook updated from YAML import"})
+		} else {
+			s.logger.Info("Playbook already exists with same content (YAML import)", "name", name, "id", existingID)
+			c.JSON(http.StatusOK, gin.H{"id": existingID, "name": name, "message": "Playbook already exists with identical content"})
+		}
+		return
+	}
+
+	// Playbook doesn't exist, create new one
+	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content) VALUES (?, ?, ?)",
+		name, description, content)
+	if err != nil {
+		s.logger.Error("Failed to create playbook from YAML import", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create playbook"})
+		return
+	}
+
+	id, _ := result.LastInsertId()
+	s.logger.Info("Playbook imported from YAML file", "name", name, "id", id, "file", header.Filename)
+	c.JSON(http.StatusCreated, gin.H{"id": id, "name": name, "message": "Playbook imported successfully"})
+}
+
 // getPlaybook retrieves a single playbook
 func (s *Server) GetPlaybook(c *gin.Context) {
 	id := c.Param("id")
