@@ -225,6 +225,327 @@
         .close:hover {
             color: black;
         }
+
+        /* Inventory Panel - Modern Styles */
+        .inv-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .inv-search-bar {
+            display: flex;
+            align-items: center;
+            background: #f8f9fa;
+            border: 2px solid #dee2e6;
+            border-radius: 8px;
+            padding: 0.5rem 0.75rem;
+            flex: 1;
+            min-width: 280px;
+            transition: border-color 0.2s;
+        }
+
+        .inv-search-bar:focus-within {
+            border-color: #007bff;
+            box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.15);
+        }
+
+        .inv-search-bar input {
+            border: none;
+            background: transparent;
+            outline: none;
+            width: 100%;
+            font-size: 0.95rem;
+            padding: 0.25rem 0.5rem;
+        }
+
+        .inv-search-icon {
+            color: #6c757d;
+            font-size: 1rem;
+            flex-shrink: 0;
+        }
+
+        .inv-filters {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .inv-filter-select {
+            padding: 0.5rem 0.75rem;
+            border: 1px solid #dee2e6;
+            border-radius: 6px;
+            background: white;
+            font-size: 0.85rem;
+            color: #495057;
+            cursor: pointer;
+            min-width: 120px;
+        }
+
+        .inv-filter-select:focus {
+            border-color: #007bff;
+            outline: none;
+        }
+
+        .inv-summary {
+            display: flex;
+            gap: 1.25rem;
+            padding: 0.75rem 1rem;
+            background: linear-gradient(135deg, #f8f9fa, #e9ecef);
+            border-radius: 8px;
+            margin-bottom: 1.25rem;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .inv-stat {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.9rem;
+            color: #495057;
+        }
+
+        .inv-stat-value {
+            font-weight: 700;
+            color: #212529;
+        }
+
+        .inv-stat-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+
+        .inv-stat-dot.reachable { background: #28a745; }
+        .inv-stat-dot.unreachable { background: #dc3545; }
+        .inv-stat-dot.unknown { background: #6c757d; }
+
+        .inv-group {
+            margin-bottom: 1rem;
+            border: 1px solid #e9ecef;
+            border-radius: 8px;
+            overflow: hidden;
+            background: white;
+        }
+
+        .inv-group-header {
+            display: flex;
+            align-items: center;
+            padding: 0.75rem 1rem;
+            background: #f8f9fa;
+            cursor: pointer;
+            user-select: none;
+            border-bottom: 1px solid #e9ecef;
+            transition: background 0.15s;
+        }
+
+        .inv-group-header:hover {
+            background: #e9ecef;
+        }
+
+        .inv-group-chevron {
+            margin-right: 0.75rem;
+            transition: transform 0.2s;
+            color: #6c757d;
+            font-size: 0.75rem;
+        }
+
+        .inv-group-header.collapsed .inv-group-chevron {
+            transform: rotate(-90deg);
+        }
+
+        .inv-group-name {
+            font-weight: 600;
+            color: #212529;
+            font-size: 0.95rem;
+        }
+
+        .inv-group-count {
+            margin-left: 0.5rem;
+            font-size: 0.8rem;
+            color: #6c757d;
+            background: #dee2e6;
+            padding: 0.1rem 0.5rem;
+            border-radius: 10px;
+        }
+
+        .inv-group-body {
+            padding: 0;
+        }
+
+        .inv-group-body.collapsed {
+            display: none;
+        }
+
+        .inv-host-card {
+            display: grid;
+            grid-template-columns: 1fr auto;
+            align-items: center;
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid #f0f0f0;
+            transition: background 0.1s;
+        }
+
+        .inv-host-card:last-child {
+            border-bottom: none;
+        }
+
+        .inv-host-card:hover {
+            background: #f8f9fa;
+        }
+
+        .inv-host-info {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+            min-width: 0;
+        }
+
+        .inv-host-primary {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .inv-host-id {
+            font-weight: 600;
+            color: #212529;
+            font-size: 0.95rem;
+        }
+
+        .inv-host-source {
+            font-size: 0.7rem;
+            color: #6c757d;
+            background: #e9ecef;
+            padding: 0.1rem 0.4rem;
+            border-radius: 3px;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+
+        .inv-host-source.database {
+            background: #d1ecf1;
+            color: #0c5460;
+        }
+
+        .inv-status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .inv-status-dot.reachable { background: #28a745; }
+        .inv-status-dot.unreachable { background: #dc3545; }
+        .inv-status-dot.unknown { background: #adb5bd; }
+
+        .inv-host-details {
+            display: flex;
+            gap: 1rem;
+            font-size: 0.82rem;
+            color: #6c757d;
+            flex-wrap: wrap;
+        }
+
+        .inv-host-detail {
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+        }
+
+        .inv-host-detail-label {
+            color: #adb5bd;
+        }
+
+        .inv-host-actions {
+            display: flex;
+            gap: 0.35rem;
+            flex-shrink: 0;
+        }
+
+        .inv-btn-sm {
+            padding: 0.3rem 0.6rem;
+            font-size: 0.78rem;
+            border-radius: 4px;
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .inv-btn-edit {
+            background: #e9ecef;
+            color: #495057;
+        }
+
+        .inv-btn-edit:hover {
+            background: #007bff;
+            color: white;
+        }
+
+        .inv-btn-delete {
+            background: #e9ecef;
+            color: #495057;
+        }
+
+        .inv-btn-delete:hover {
+            background: #dc3545;
+            color: white;
+        }
+
+        .inv-range-badge {
+            font-size: 0.72rem;
+            color: white;
+            background: #28a745;
+            padding: 0.1rem 0.45rem;
+            border-radius: 3px;
+            font-weight: 600;
+        }
+
+        .inv-host-tags {
+            display: flex;
+            gap: 0.3rem;
+            flex-wrap: wrap;
+        }
+
+        .inv-tag {
+            font-size: 0.7rem;
+            padding: 0.1rem 0.4rem;
+            background: #e8f4fd;
+            color: #0c5460;
+            border-radius: 3px;
+        }
+
+        .inv-empty {
+            text-align: center;
+            color: #6c757d;
+            padding: 2rem 1rem;
+            font-size: 0.95rem;
+        }
+
+        .inv-empty-icon {
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+            opacity: 0.5;
+        }
+
+        .inv-clear-btn {
+            background: none;
+            border: none;
+            color: #6c757d;
+            cursor: pointer;
+            padding: 0.25rem;
+            font-size: 1rem;
+            line-height: 1;
+        }
+
+        .inv-clear-btn:hover {
+            color: #dc3545;
+        }
     </style>
 </head>
 
@@ -255,17 +576,43 @@
                 <!-- Playbooks will be loaded here -->
             </div>
             {{else if eq .Title "Inventory Management"}}
-            <button class="btn" onclick="showAddHostModal()">Add New Host</button>
-            <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">Add Host Range</button>
-            <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import from YAML</button>
-            <div class="form-group">
-                <label for="selector-filter">Filter by Selector:</label>
-                <input type="text" id="selector-filter" placeholder="e.g., role=web">
-                <button class="btn" onclick="applyFilter()">Apply Filter</button>
-                <button class="btn btn-danger" onclick="clearFilter()">Clear</button>
+            <div class="inv-toolbar">
+                <button class="btn" onclick="showAddHostModal()">+ Host</button>
+                <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+ Range</button>
+                <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import YAML</button>
             </div>
-            <div class="inventory-list" id="inventory-list">
-                <!-- Hosts will be loaded here -->
+
+            <div class="inv-search-bar">
+                <span class="inv-search-icon">&#128269;</span>
+                <input type="text" id="inv-search" placeholder="Search hosts, groups, addresses, users..." oninput="debounceSearch()">
+                <button class="inv-clear-btn" onclick="clearSearch()" title="Clear search">&times;</button>
+            </div>
+
+            <div class="inv-filters" style="margin-top: 0.5rem;">
+                <select id="inv-filter-group" class="inv-filter-select" onchange="applyFilters()">
+                    <option value="">All Groups</option>
+                </select>
+                <select id="inv-filter-status" class="inv-filter-select" onchange="applyFilters()">
+                    <option value="">All Statuses</option>
+                    <option value="reachable">Reachable</option>
+                    <option value="unreachable">Unreachable</option>
+                </select>
+                <select id="inv-filter-source" class="inv-filter-select" onchange="applyFilters()">
+                    <option value="">All Sources</option>
+                    <option value="yaml">YAML</option>
+                    <option value="database">Database</option>
+                </select>
+                <!-- Legacy selector filter, hidden behind Advanced toggle -->
+                <input type="text" id="selector-filter" class="inv-filter-select" placeholder="Selector (key=value)" style="min-width: 180px; display: none;">
+                <button class="inv-btn-sm inv-btn-edit" onclick="toggleAdvancedFilter()" id="adv-filter-toggle" title="Toggle advanced selector filter">Advanced</button>
+            </div>
+
+            <div id="inv-summary" class="inv-summary" style="margin-top: 0.75rem;">
+                <!-- Populated dynamically -->
+            </div>
+
+            <div id="inventory-list">
+                <!-- Groups and hosts rendered here -->
             </div>
             {{else if eq .Title "Execution History"}}
             <button class="btn" onclick="loadExecutions()">Refresh</button>
@@ -1050,103 +1397,307 @@
         }
 
         function loadInventory(selector = '') {
-            let url = '/api/v1/inventory';
-            if (selector) {
-                url += '?selector=' + encodeURIComponent(selector);
-            }
+            const searchVal = document.getElementById('inv-search') ? document.getElementById('inv-search').value.trim().toLowerCase() : '';
+            const groupVal = document.getElementById('inv-filter-group') ? document.getElementById('inv-filter-group').value : '';
+            const statusVal = document.getElementById('inv-filter-status') ? document.getElementById('inv-filter-status').value : '';
+            const sourceVal = document.getElementById('inv-filter-source') ? document.getElementById('inv-filter-source').value : '';
+            const selectorVal = selector || (document.getElementById('selector-filter') ? document.getElementById('selector-filter').value.trim() : '');
+
+            const params = new URLSearchParams();
+            if (selectorVal) params.set('selector', selectorVal);
+            if (groupVal) params.set('group', groupVal);
+            if (statusVal) params.set('status', statusVal);
+            if (sourceVal) params.set('source', sourceVal);
+
+            const url = '/api/v1/inventory' + (params.toString() ? '?' + params.toString() : '');
+
             fetch(url)
                 .then(response => response.json())
                 .then(data => {
-                    if (!data) {
-                        console.error('Invalid data received for inventory:', data);
-                        return;
-                    }
+                    if (!data) return;
                     const list = document.getElementById('inventory-list');
                     list.innerHTML = '';
-                    // Handle both 'hosts' (standard) and potential 'items' (legacy/API variation)
-                    const hosts = data.hosts || data.items || [];
+                    let hosts = data.hosts || [];
+                    const apiGroups = data.groups || [];
+
+                    // Client-side free-text search filter
+                    if (searchVal) {
+                        hosts = hosts.filter(h => {
+                            const idMatch = (h.id || '').toLowerCase().includes(searchVal);
+                            const addrMatch = (h.address || '').toLowerCase().includes(searchVal);
+                            const userMatch = (h.user || '').toLowerCase().includes(searchVal);
+                            const groupsMatch = (h.groups || '').toLowerCase().includes(searchVal);
+                            const connMatch = (h.connector_type || '').toLowerCase().includes(searchVal);
+                            const sourceMatch = (h.source || '').toLowerCase().includes(searchVal);
+                            const statusMatch = (h.status || '').toLowerCase().includes(searchVal);
+                            const authMatch = (h.auth_method || '').toLowerCase().includes(searchVal);
+                            // Search in metadata/tags JSON strings
+                            const metaMatch = (h.metadata || '').toLowerCase().includes(searchVal);
+                            const tagsMatch = (h.tags || '').toLowerCase().includes(searchVal);
+                            return idMatch || addrMatch || userMatch || groupsMatch || connMatch || sourceMatch || statusMatch || authMatch || metaMatch || tagsMatch;
+                        });
+                    }
+
+                    // Populate group filter dropdown (only if not already filtered)
+                    populateGroupFilter(apiGroups);
+
+                    // Build summary
+                    renderSummary(hosts, apiGroups);
+
+                    if (hosts.length === 0) {
+                        list.innerHTML = '<div class="inv-empty"><div class="inv-empty-icon">&#128269;</div>No hosts found matching your criteria.</div>';
+                        return;
+                    }
+
+                    // Organize hosts by group
+                    const groupedHosts = {};
+                    const hostSeen = {};
 
                     hosts.forEach(host => {
-                        const item = document.createElement('div');
-                        item.className = 'host-item';
-
-                        if (host.type === 'range') {
-                            item.style.borderLeftColor = '#28a745'; // Green for ranges
-                            const isYaml = host.source === 'yaml';
-
-                            // Build details like single hosts
-                            const rangeDetails = [];
-
-                            // Ranges don't have addresses, so skip address display
-                            if (host.user) rangeDetails.push(`<strong>User:</strong> ${host.user}`);
-
-                            const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
-                            rangeDetails.push(`<strong>Auth:</strong> ${authMethod}`);
-
-                            if (host.groups) rangeDetails.push(`<strong>Groups:</strong> ${host.groups}`);
-                            rangeDetails.push(`<strong>Status:</strong> ${host.status || 'unknown'}`);
-
-                            item.innerHTML = `
-                                <h3>${host.id} <small style="color: #28a745;">(Range: ${host.count} hosts)</small> <small>(${host.source})</small></h3>
-                                <p>${rangeDetails.join(' | ')}</p>
-                                ${isYaml ? '' : `<button class="btn" onclick="showEditHostRangeModal('${host.id}')">Edit Range</button>
-                                <button class="btn btn-danger" onclick="deleteHostRange('${host.id}')">Delete Range</button>`}
-                            `;
+                        const groupsList = host.groups ? host.groups.split(',').map(g => g.trim()).filter(g => g) : [];
+                        if (groupsList.length === 0) {
+                            if (!groupedHosts['_ungrouped']) groupedHosts['_ungrouped'] = [];
+                            groupedHosts['_ungrouped'].push(host);
                         } else {
-                            const isYaml = host.source === 'yaml';
-
-                            // Build details string with proper formatting
-                            const details = [];
-                            
-                            // Format address based on connector type
-                            let addressDisplay = host.address;
-                            const connectorType = host.connector_type || 'ssh';
-                            
-                            if (connectorType === 'local') {
-                                // Local connector doesn't need address or port
-                                addressDisplay = 'localhost';
-                            } else if (host.port) {
-                                // Show port if explicitly set
-                                addressDisplay = `${host.address}:${host.port}`;
-                            } else if (connectorType === 'ssh' && host.port !== 22) {
-                                // Only show port for SSH if it's not the default
-                                addressDisplay = `${host.address}:${host.port || 22}`;
-                            } else if (connectorType === 'winrm') {
-                                // WinRM uses different default ports (5985 for HTTP, 5986 for HTTPS)
-                                const defaultPort = host.port || 5985;
-                                addressDisplay = `${host.address}:${defaultPort}`;
-                            }
-                            
-                            details.push(`<strong>Address:</strong> ${addressDisplay}`);
-                            if (host.user) details.push(`<strong>User:</strong> ${host.user}`);
-
-                            // Show auth method, default to password if not specified
-                            const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
-                            details.push(`<strong>Auth:</strong> ${authMethod}`);
-
-                            if (host.groups) details.push(`<strong>Groups:</strong> ${host.groups}`);
-                            details.push(`<strong>Status:</strong> ${host.status || 'unknown'}`);
-
-                            item.innerHTML = `
-                                <h3>${host.id} <small>(${host.source})</small></h3>
-                                <p>${details.join(' | ')}</p>
-                                ${isYaml ? '' : `<button class="btn" onclick="showEditHostModal('${host.id}')">Edit</button>
-                                <button class="btn btn-danger" onclick="deleteHost('${host.id}')">Delete</button>`}
-                            `;
+                            groupsList.forEach(g => {
+                                if (!groupedHosts[g]) groupedHosts[g] = [];
+                                // Avoid duplicating the same host under the same group
+                                const key = g + ':' + host.id;
+                                if (!hostSeen[key]) {
+                                    groupedHosts[g].push(host);
+                                    hostSeen[key] = true;
+                                }
+                            });
                         }
-                        list.appendChild(item);
                     });
+
+                    // Sort group names, "ungrouped" last
+                    const sortedGroups = Object.keys(groupedHosts).sort((a, b) => {
+                        if (a === '_ungrouped') return 1;
+                        if (b === '_ungrouped') return -1;
+                        return a.localeCompare(b);
+                    });
+
+                    sortedGroups.forEach(groupName => {
+                        const groupHosts = groupedHosts[groupName];
+                        const displayName = groupName === '_ungrouped' ? 'Ungrouped' : groupName;
+
+                        const groupEl = document.createElement('div');
+                        groupEl.className = 'inv-group';
+
+                        const header = document.createElement('div');
+                        header.className = 'inv-group-header';
+                        header.innerHTML = `
+                            <span class="inv-group-chevron">&#9660;</span>
+                            <span class="inv-group-name">${escapeHtml(displayName)}</span>
+                            <span class="inv-group-count">${groupHosts.length}</span>
+                        `;
+                        header.addEventListener('click', function () {
+                            this.classList.toggle('collapsed');
+                            body.classList.toggle('collapsed');
+                        });
+
+                        const body = document.createElement('div');
+                        body.className = 'inv-group-body';
+
+                        groupHosts.forEach(host => {
+                            body.appendChild(renderHostCard(host));
+                        });
+
+                        groupEl.appendChild(header);
+                        groupEl.appendChild(body);
+                        list.appendChild(groupEl);
+                    });
+                })
+                .catch(error => {
+                    console.error('Failed to load inventory:', error);
                 });
         }
 
-        function applyFilter() {
-            const selector = document.getElementById('selector-filter').value.trim();
-            loadInventory(selector);
+        function renderHostCard(host) {
+            const card = document.createElement('div');
+            card.className = 'inv-host-card';
+
+            const isRange = host.type === 'range';
+            const isYaml = host.source === 'yaml';
+
+            // Determine status class
+            let statusClass = 'unknown';
+            const statusStr = host.status || 'unknown';
+            if (statusStr === 'reachable') statusClass = 'reachable';
+            else if (statusStr === 'unreachable') statusClass = 'unreachable';
+            else if (statusStr.includes('reachable')) statusClass = 'reachable'; // partial range
+
+            // Source badge class
+            const sourceClass = host.source === 'database' ? ' database' : '';
+
+            // Build details
+            const details = [];
+            if (isRange) {
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Port:</span> ${host.port || 22}</span>`);
+            } else {
+                const connectorType = host.connector_type || 'ssh';
+                let addrDisplay = host.address || '';
+                if (connectorType === 'local') {
+                    addrDisplay = 'localhost';
+                } else if (host.port) {
+                    addrDisplay = `${host.address}:${host.port}`;
+                }
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Addr:</span> ${escapeHtml(addrDisplay)}</span>`);
+            }
+
+            if (host.user) {
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">User:</span> ${escapeHtml(host.user)}</span>`);
+            }
+
+            const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
+            details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Auth:</span> ${authMethod}</span>`);
+
+            if (host.connector_type && host.connector_type !== 'ssh') {
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Type:</span> ${host.connector_type}</span>`);
+            }
+
+            // Build actions
+            let actions = '';
+            if (!isYaml) {
+                if (isRange) {
+                    actions = `
+                        <button class="inv-btn-sm inv-btn-edit" onclick="event.stopPropagation(); showEditHostRangeModal('${escapeAttr(host.id)}')">Edit</button>
+                        <button class="inv-btn-sm inv-btn-delete" onclick="event.stopPropagation(); deleteHostRange('${escapeAttr(host.id)}')">Delete</button>
+                    `;
+                } else {
+                    actions = `
+                        <button class="inv-btn-sm inv-btn-edit" onclick="event.stopPropagation(); showEditHostModal('${escapeAttr(host.id)}')">Edit</button>
+                        <button class="inv-btn-sm inv-btn-delete" onclick="event.stopPropagation(); deleteHost('${escapeAttr(host.id)}')">Delete</button>
+                    `;
+                }
+            }
+
+            // Status text for ranges
+            let statusText = '';
+            if (isRange && statusStr !== 'reachable' && statusStr !== 'unreachable' && statusStr !== 'unknown') {
+                statusText = `<span style="font-size:0.75rem; color: #6c757d; margin-left: 0.25rem;">${escapeHtml(statusStr)}</span>`;
+            }
+
+            card.innerHTML = `
+                <div class="inv-host-info">
+                    <div class="inv-host-primary">
+                        <span class="inv-status-dot ${statusClass}" title="${escapeAttr(statusStr)}"></span>
+                        <span class="inv-host-id">${escapeHtml(host.id)}</span>
+                        ${isRange ? `<span class="inv-range-badge">${host.count} hosts</span>` : ''}
+                        <span class="inv-host-source${sourceClass}">${escapeHtml(host.source || 'yaml')}</span>
+                        ${statusText}
+                    </div>
+                    <div class="inv-host-details">
+                        ${details.join('')}
+                    </div>
+                </div>
+                <div class="inv-host-actions">
+                    ${actions}
+                </div>
+            `;
+
+            return card;
         }
 
-        function clearFilter() {
-            document.getElementById('selector-filter').value = '';
+        function renderSummary(hosts, apiGroups) {
+            const summary = document.getElementById('inv-summary');
+            if (!summary) return;
+
+            const totalHosts = hosts.length;
+            const totalGroups = apiGroups.filter(g => g.name !== '_ungrouped').length;
+            let reachable = 0, unreachable = 0, unknown = 0;
+
+            hosts.forEach(h => {
+                const s = h.status || 'unknown';
+                if (s === 'reachable') reachable++;
+                else if (s === 'unreachable') unreachable++;
+                else if (s.includes('/')) {
+                    // Range like "5/10 reachable"
+                    const parts = s.match(/(\d+)\/(\d+)/);
+                    if (parts) {
+                        reachable += parseInt(parts[1]);
+                        unreachable += parseInt(parts[2]) - parseInt(parts[1]);
+                    }
+                } else {
+                    unknown++;
+                }
+            });
+
+            summary.innerHTML = `
+                <span class="inv-stat"><span class="inv-stat-value">${totalHosts}</span> items</span>
+                <span class="inv-stat"><span class="inv-stat-value">${totalGroups}</span> groups</span>
+                <span class="inv-stat"><span class="inv-stat-dot reachable"></span> <span class="inv-stat-value">${reachable}</span> reachable</span>
+                <span class="inv-stat"><span class="inv-stat-dot unreachable"></span> <span class="inv-stat-value">${unreachable}</span> unreachable</span>
+                ${unknown > 0 ? `<span class="inv-stat"><span class="inv-stat-dot unknown"></span> <span class="inv-stat-value">${unknown}</span> unknown</span>` : ''}
+            `;
+        }
+
+        function populateGroupFilter(apiGroups) {
+            const select = document.getElementById('inv-filter-group');
+            if (!select) return;
+            const currentVal = select.value;
+            select.innerHTML = '<option value="">All Groups</option>';
+            (apiGroups || []).forEach(g => {
+                const opt = document.createElement('option');
+                opt.value = g.name;
+                opt.textContent = (g.name === '_ungrouped' ? 'Ungrouped' : g.name) + ' (' + g.count + ')';
+                select.appendChild(opt);
+            });
+            // Restore previous selection if still valid
+            if (currentVal) {
+                select.value = currentVal;
+            }
+        }
+
+        let searchTimeout = null;
+        function debounceSearch() {
+            clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(() => applyFilters(), 300);
+        }
+
+        function applyFilters() {
             loadInventory();
+        }
+
+        function clearSearch() {
+            const input = document.getElementById('inv-search');
+            if (input) input.value = '';
+            document.getElementById('selector-filter').value = '';
+            document.getElementById('inv-filter-group').value = '';
+            document.getElementById('inv-filter-status').value = '';
+            document.getElementById('inv-filter-source').value = '';
+            loadInventory();
+        }
+
+        function toggleAdvancedFilter() {
+            const el = document.getElementById('selector-filter');
+            if (el.style.display === 'none') {
+                el.style.display = '';
+                el.addEventListener('keydown', function handler(e) {
+                    if (e.key === 'Enter') {
+                        applyFilters();
+                    }
+                });
+            } else {
+                el.style.display = 'none';
+                el.value = '';
+                applyFilters();
+            }
+        }
+
+        // Keep old names for backward compat with host form submit / range form
+        function applyFilter() { applyFilters(); }
+        function clearFilter() { clearSearch(); }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function escapeAttr(str) {
+            if (!str) return '';
+            return String(str).replace(/'/g, "\\'").replace(/"/g, '&quot;');
         }
 
         function deletePlaybook(id) {

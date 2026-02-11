@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -840,6 +841,10 @@ func findRange(hosts []*inventory.Host, startIdx int) (prefix string, start, end
 // getInventory returns the current inventory
 func (s *Server) GetInventory(c *gin.Context) {
 	selectorStr := c.Query("selector")
+	groupFilter := c.Query("group")
+	statusFilter := c.Query("status")
+	sourceFilter := c.Query("source")
+
 	var selector *inventory.Selector
 	if selectorStr != "" {
 		var err error
@@ -871,8 +876,33 @@ func (s *Server) GetInventory(c *gin.Context) {
 			}
 			seenHosts[host.ID] = true
 
+			// Apply selector filter
 			if selector != nil && !host.MatchesSelector(selector) {
 				continue
+			}
+
+			// Apply group filter
+			if groupFilter != "" {
+				if groupFilter == "_ungrouped" {
+					if len(host.Groups) > 0 {
+						continue
+					}
+				} else if !slices.Contains(host.Groups, groupFilter) {
+					continue
+				}
+			}
+
+			// Apply source filter
+			if sourceFilter != "" {
+				hostSource := "yaml"
+				if host.Metadata != nil {
+					if srcVal, ok := host.Metadata["_source"]; ok {
+						hostSource = srcVal
+					}
+				}
+				if hostSource != sourceFilter {
+					continue
+				}
 			}
 
 			allHosts = append(allHosts, host)
@@ -881,7 +911,101 @@ func (s *Server) GetInventory(c *gin.Context) {
 
 	items := s.groupHostsIntoRanges(allHosts)
 
-	c.JSON(http.StatusOK, gin.H{"hosts": items})
+	// Apply status filter on grouped items (must be done after grouping for ranges)
+	if statusFilter != "" {
+		var filtered []gin.H
+		for _, item := range items {
+			itemStatus, _ := item["status"].(string)
+			switch statusFilter {
+			case "reachable":
+				// Exact match or range status like "5/10 reachable" (but NOT "unreachable")
+				if itemStatus == "reachable" || strings.HasSuffix(itemStatus, " reachable") {
+					filtered = append(filtered, item)
+				}
+			case "unreachable":
+				if itemStatus == "unreachable" {
+					filtered = append(filtered, item)
+				} else if strings.HasSuffix(itemStatus, " reachable") {
+					// Range like "3/10 reachable" — include if some are unreachable
+					parts := strings.SplitN(itemStatus, "/", 2)
+					if len(parts) == 2 {
+						num, _ := strconv.Atoi(parts[0])
+						denStr := strings.Fields(parts[1])
+						if len(denStr) > 0 {
+							den, _ := strconv.Atoi(denStr[0])
+							if num < den {
+								filtered = append(filtered, item)
+							}
+						}
+					}
+				}
+			default:
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
+
+	// Build group summary from all hosts (before filtering, for full picture)
+	groupSummary := s.buildGroupSummary()
+
+	c.JSON(http.StatusOK, gin.H{
+		"hosts":  items,
+		"groups": groupSummary,
+	})
+}
+
+// buildGroupSummary builds a summary of all groups across inventories
+func (s *Server) buildGroupSummary() []gin.H {
+	groupCounts := make(map[string]int)
+	ungroupedCount := 0
+	seenHosts := make(map[string]bool)
+
+	for _, invName := range s.inventoryManager.ListInventories() {
+		inv, exists := s.inventoryManager.GetInventory(invName)
+		if !exists {
+			continue
+		}
+		for _, host := range inv.GetHosts() {
+			if seenHosts[host.ID] {
+				continue
+			}
+			seenHosts[host.ID] = true
+
+			if len(host.Groups) == 0 {
+				ungroupedCount++
+			} else {
+				for _, g := range host.Groups {
+					groupCounts[g]++
+				}
+			}
+		}
+	}
+
+	var groups []gin.H
+
+	// Sort group names
+	groupNames := make([]string, 0, len(groupCounts))
+	for name := range groupCounts {
+		groupNames = append(groupNames, name)
+	}
+	sort.Strings(groupNames)
+
+	for _, name := range groupNames {
+		groups = append(groups, gin.H{
+			"name":  name,
+			"count": groupCounts[name],
+		})
+	}
+
+	if ungroupedCount > 0 {
+		groups = append(groups, gin.H{
+			"name":  "_ungrouped",
+			"count": ungroupedCount,
+		})
+	}
+
+	return groups
 }
 
 // addHost adds a new host to the inventory
