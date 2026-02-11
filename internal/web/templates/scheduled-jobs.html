@@ -97,6 +97,17 @@
             margin-bottom: 0.5rem;
             font-weight: bold;
         }
+        .form-group label.checkbox-label {
+            display: flex;
+            align-items: center;
+            font-weight: normal;
+            cursor: pointer;
+        }
+        .form-group label.checkbox-label input[type="checkbox"] {
+            width: auto;
+            margin-right: 0.5rem;
+            cursor: pointer;
+        }
         .form-group input, .form-group select, .form-group textarea {
             width: 100%;
             padding: 0.5rem;
@@ -251,9 +262,15 @@
                 </div>
 
                 <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="jobEnabled" checked> Enabled
+                    </label>
+                </div>
+
+                <div class="form-group">
                     <label for="cronExpr">Cron Expression:</label>
                     <input type="text" id="cronExpr" placeholder="0 0 * * *" required>
-                    <small style="color: #666;">Format: second minute hour day month weekday</small>
+                    <small style="color: #666;">Format: minute hour day month weekday</small>
                 </div>
 
                 <div class="cron-examples">
@@ -263,14 +280,8 @@
                         <li><code>0 */2 * * *</code> - Every 2 hours</li>
                         <li><code>0 9 * * 1</code> - Every Monday at 9:00 AM</li>
                         <li><code>0 0 1 * *</code> - First day of every month</li>
-                        <li><code>*/30 * * * *</code> - Every 30 seconds</li>
+                        <li><code>*/30 * * * *</code> - Every 30 minutes</li>
                     </ul>
-                </div>
-
-                <div class="form-group">
-                    <label>
-                        <input type="checkbox" id="jobEnabled" checked> Enabled
-                    </label>
                 </div>
 
                 <button type="submit" class="btn">Save Job</button>
