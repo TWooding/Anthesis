@@ -25,7 +25,7 @@ error[E004]: unsupported apiVersion: anthesis/v2
    |
   = note: Currently, only 'anthesis/v1' is supported.
   = help: Change 'apiVersion: anthesis/v2' to 'apiVersion: anthesis/v1'
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/syntax-guide.md#api-version
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#api-version
 ```
 
 **What it shows**: Clear indication of the wrong value, what's expected, and exactly how to fix it.
@@ -50,7 +50,7 @@ error[E003]: required field 'metadata.version' is missing
   2 | kind: Playbook
    |
   = help: Add the required field 'metadata.version' to your playbook.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/syntax-guide.md#playbook-structure
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#playbook-structure
 ```
 
 **What it shows**: Identifies the exact missing field and tells you where to add it.
@@ -72,7 +72,7 @@ error[E100]: module 'packag' not found
   = note: Referenced in step: install-package
   = help: Available modules: debug, file, package, service, shell, user
          Check the module name for typos.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/modules.md
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md
 ```
 
 **What it shows**: Lists all available modules so you can spot the typo instantly.
@@ -92,7 +92,7 @@ anthesis apply examples/errors/invalid-state.yaml --inventories examples/invento
 error[E103]: invalid state 'installed' for module 'file'
    |
   = help: Valid states: [present absent directory file]
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/modules.md#file
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#file
 ```
 
 **What it shows**: Shows exactly which states are valid for the module.
@@ -119,7 +119,7 @@ error[E001]: failed to parse playbook YAML
   = note: YAML parsing failed: yaml: line 14: found unexpected end of stream
   = help: Check your YAML syntax. Common issues include incorrect indentation, 
          missing colons, or invalid values.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/syntax-guide.md#yaml-basics
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#yaml-basics
 ```
 
 **What it shows**: Pinpoints the YAML parsing issue and suggests common causes.
@@ -172,7 +172,7 @@ error[E004]: unsupported apiVersion: anthesis/v2
    |
   = note: Currently, only 'anthesis/v1' is supported.
   = help: Change 'apiVersion: anthesis/v2' to 'apiVersion: anthesis/v1'
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/syntax-guide.md#api-version
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#api-version
 ```
 
 **Benefits**:
@@ -217,7 +217,7 @@ The error format is designed to work with IDE error parsers. Most IDEs can:
 ## Learning Path
 
 1. **Start with examples**: Try running all error examples to see the system in action
-2. **Read the error guide**: Review `docs/error-guide.md` for complete reference
+2. **Read the error guide**: Review `docs/usage/error-guide.md` for complete reference
 3. **Check error codes**: When you see an error, note the code and look it up
 4. **Follow the help**: The help text is specifically crafted to guide you to the solution
 5. **Use documentation links**: Each error links to relevant documentation sections
@@ -247,4 +247,4 @@ Please open an issue! We continuously improve error messages based on user feedb
 | E400-E499 | Execution | Failed, timeout, permissions |
 | E500-E599 | Variables | Not found, type errors, conditions |
 
-For the complete error code reference, see [`docs/error-guide.md`](../docs/error-guide.md).
+For the complete error code reference, see [`docs/usage/error-guide.md`](../../docs/usage/error-guide.md).

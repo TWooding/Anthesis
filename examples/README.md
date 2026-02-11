@@ -123,15 +123,15 @@ Use these examples as templates:
 
 ## Documentation
 
-- **[Syntax Guide](../docs/syntax-guide.md)**: Complete syntax reference
-- **[Modules Guide](../docs/modules.md)**: All available modules
-- **[Usage Guide](../docs/usage.md)**: CLI commands and options
-- **[Connector Architecture](../docs/connector-architecture.md)**: SSH/WinRM/local setup
+- **[Syntax Guide](../docs/usage/syntax-guide.md)**: Complete syntax reference
+- **[Modules Guide](../docs/usage/modules.md)**: All available modules
+- **[Usage Guide](../docs/usage/usage.md)**: CLI commands and options
+- **[Connector Architecture](../docs/contributing/connector-architecture.md)**: SSH/WinRM/local setup
 
 ## Need Help?
 
 If you're stuck:
-1. Check the [Syntax Guide](../docs/syntax-guide.md)
+1. Check the [Syntax Guide](../docs/usage/syntax-guide.md)
 2. Review similar examples in this directory
 3. Use `--verbose` flag to see detailed logs
-4. Check the [Troubleshooting](../docs/usage.md#troubleshooting) section
+4. Check the [Troubleshooting](../docs/usage/usage.md#troubleshooting) section

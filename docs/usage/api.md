@@ -1,22 +1,6 @@
-# Anthesis Web API Documentation
+# Web API
 
-This document provides comprehensive documentation for the Anthesis Web API. The API follows RESTful principles and uses JSON for request/response payloads.
-
-## Table of Contents
-
-- [Authentication](#authentication)
-- [API Base URL](#api-base-url)
-- [API Endpoints](#api-endpoints)
-  - [Health Check](#health-check)
-  - [Dashboard Statistics](#dashboard-statistics)
-  - [Playbooks](#playbooks)
-  - [Inventory](#inventory)
-  - [Executions](#executions)
-  - [Scheduled Jobs](#scheduled-jobs)
-- [Error Handling](#error-handling)
-- [Common Response Codes](#common-response-codes)
-
----
+The Anthesis Web API follows RESTful conventions and uses JSON for request and response payloads. All endpoints are prefixed with `/api/v1`.
 
 ## Authentication
 
@@ -49,9 +33,7 @@ username=anthesis&password=anthesis
 
 ## API Base URL
 
-All API endpoints are prefixed with `/api/v1`
-
-Example: `http://localhost:8080/api/v1/playbooks`
+All API endpoints are prefixed with `/api/v1` (e.g., `http://localhost:8080/api/v1/playbooks`).
 
 ---
 
@@ -844,7 +826,7 @@ Delete a scheduled job.
 
 ## Error Handling
 
-All error responses follow a consistent JSON format:
+All error responses use a consistent format:
 
 ```json
 {
@@ -852,157 +834,39 @@ All error responses follow a consistent JSON format:
 }
 ```
 
-### Common Error Responses
-
-**Authentication Required:**
-```json
-HTTP/1.1 401 Unauthorized
-
-{
-  "error": "Authentication required"
-}
-```
-
-**Invalid Request:**
-```json
-HTTP/1.1 400 Bad Request
-
-{
-  "error": "Invalid playbook YAML: parsing error at line 5"
-}
-```
-
-**Resource Not Found:**
-```json
-HTTP/1.1 404 Not Found
-
-{
-  "error": "Playbook not found"
-}
-```
-
-**Internal Server Error:**
-```json
-HTTP/1.1 500 Internal Server Error
-
-{
-  "error": "Failed to retrieve playbooks"
-}
-```
+Common status codes: `200` success, `201` created, `400` invalid request, `401` authentication required, `404` not found, `500` server error.
 
 ---
 
-## Common Response Codes
+## Usage Examples (cURL)
 
-| Code | Description |
-|------|-------------|
-| `200 OK` | Request succeeded |
-| `201 Created` | Resource created successfully |
-| `400 Bad Request` | Invalid request parameters or body |
-| `401 Unauthorized` | Authentication required or failed |
-| `404 Not Found` | Resource not found |
-| `500 Internal Server Error` | Server-side error occurred |
-
----
-
-## API Usage Examples
-
-### Using cURL
-
-**List playbooks:**
 ```bash
+# Login and save session cookie
+curl -c cookies.txt -X POST http://localhost:8080/login \
+  -d 'username=anthesis&password=anthesis'
+
+# List playbooks
 curl -b cookies.txt http://localhost:8080/api/v1/playbooks
-```
 
-**Create a playbook:**
-```bash
+# Create a playbook
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks \
   -H "Content-Type: application/json" \
-  -d '{
-    "name": "test-playbook",
-    "description": "Test playbook",
-    "content": "apiVersion: anthesis/v1\nkind: Playbook\n..."
-  }'
-```
+  -d '{"name": "test", "content": "apiVersion: anthesis/v1\nkind: Playbook\n..."}'
 
-**Execute a playbook:**
-```bash
+# Execute a playbook
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks/1/execute
-```
 
-**Create a scheduled job:**
-```bash
+# Create a scheduled job
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/scheduled-jobs \
   -H "Content-Type: application/json" \
-  -d '{
-    "name": "Daily Backup",
-    "description": "Automated daily backup",
-    "playbook_id": 2,
-    "cron_expr": "0 0 * * *"
-  }'
-```
-
-### Using JavaScript (Fetch API)
-
-**List playbooks:**
-```javascript
-fetch('/api/v1/playbooks')
-  .then(response => response.json())
-  .then(playbooks => console.log(playbooks));
-```
-
-**Create a scheduled job:**
-```javascript
-fetch('/api/v1/scheduled-jobs', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    name: 'Daily Backup',
-    playbook_id: 2,
-    cron_expr: '0 0 * * *'
-  })
-})
-.then(response => response.json())
-.then(job => console.log('Created job:', job));
-```
-
-**Toggle job enabled status:**
-```javascript
-fetch(`/api/v1/scheduled-jobs/${jobId}`, {
-  method: 'PUT',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ enabled: false })
-})
-.then(response => response.json())
-.then(job => console.log('Updated job:', job));
+  -d '{"name": "Daily Backup", "playbook_id": 2, "cron_expr": "0 0 * * *"}'
 ```
 
 ---
 
-## Rate Limiting
+## Security Notes
 
-Currently, the API does not implement rate limiting. This may be added in future versions for production deployments.
-
----
-
-## API Versioning
-
-The API is currently at version 1 (`/api/v1`). Future versions will be introduced with new URL paths (e.g., `/api/v2`) to maintain backward compatibility.
-
----
-
-## Security Considerations
-
-1. **HTTPS**: Always use HTTPS in production to encrypt data in transit
-2. **Authentication**: All sensitive endpoints require session-based authentication
-3. **Input Validation**: All inputs are validated before processing
-4. **YAML Validation**: Playbook YAML is validated before storage or execution
-5. **Cron Validation**: Cron expressions are validated before creating scheduled jobs
-6. **Default Credentials**: Change default credentials (`anthesis:anthesis`) in production
-7. **Session Security**: Session cookies should be configured with appropriate security flags in production
-
----
-
-## Support
-
-See [index.md](index.md) for documentation or file issues in the project repository.
+- Use HTTPS in production.
+- Change the default credentials (`anthesis:anthesis`).
+- All sensitive endpoints require authentication.
+- Playbook YAML and cron expressions are validated before storage.

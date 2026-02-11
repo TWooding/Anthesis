@@ -1,16 +1,6 @@
-# Error Explanation System
+# Error Guide
 
-Anthesis includes a comprehensive Rust-like error explanation system to help users quickly identify and resolve issues in their playbooks.
-
-## Overview
-
-The error system provides:
-
-- **Rich error messages** with context, code snippets, and suggestions
-- **Error codes** for easy reference and searching
-- **Actionable help** - every error includes guidance on how to fix it
-- **Documentation links** - direct links to relevant documentation
-- **Color-coded output** - visually distinct errors, warnings, and hints
+Anthesis provides structured error messages with error codes, context, and suggestions for resolution.
 
 ## Error Code Categories
 
@@ -92,7 +82,7 @@ error[E001]: failed to parse playbook YAML
    |
   = note: YAML parsing failed: invalid character ' ' in identifier
   = help: Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/syntax-guide.md#yaml-basics
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#yaml-basics
 ```
 
 ### Module Not Found (E100)
@@ -103,7 +93,7 @@ error[E100]: module 'packag' not found
   = note: Referenced in step: install-nginx
   = help: Available modules: debug, file, package, service, shell, user
          Check the module name for typos.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/modules.md
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md
 ```
 
 ### Missing Required Field (E102)
@@ -113,7 +103,7 @@ error[E102]: required field 'path' missing in module 'file'
    |
   = note: Step: create-directory
   = help: Add the 'path' field to the module config.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/modules.md#file
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#file
 ```
 
 ### Invalid State (E103)
@@ -122,7 +112,7 @@ error[E102]: required field 'path' missing in module 'file'
 error[E103]: invalid state 'install' for module 'package'
    |
   = help: Valid states: [present absent latest]
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/modules.md#package
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#package
 ```
 
 ### Connection Failed (E300)
@@ -137,7 +127,7 @@ error[E300]: failed to connect to host 'web-01'
          - The port is correct (SSH: 22, WinRM: 5985/5986)
          - Firewall rules allow the connection
          - Credentials are correct
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/connector-architecture.md
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md
 ```
 
 ### Authentication Error (E302)
@@ -150,7 +140,7 @@ error[E302]: authentication failed for host 'app-server'
          - For SSH key: Verify key file path and permissions (should be 600)
          - For password: Verify the password is correct
          - Ensure the user has login permissions on the remote host
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/connector-architecture.md#authentication
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication
 ```
 
 ### Variable Not Found (E500)
@@ -160,51 +150,18 @@ error[E500]: variable 'result' not found
    |
   = note: Context: conditional execution in step 'check-status'
   = help: Variables must be defined before use. Use the 'register' field to save output from a previous step, or check for typos in the variable name.
-  = docs: https://github.com/TWooding/Anthesis/blob/main/docs/syntax-guide.md#variables
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables
 ```
 
-## Best Practices
+## Common Fixes
 
-### 1. Read the Error Code
+**YAML Syntax Errors** -- Check indentation (spaces, not tabs), ensure colons have trailing spaces, quote strings with special characters, and verify list items start with `-`.
 
-Each error has a unique code (e.g., E001, E100). You can search for this code in the documentation or online for more detailed information.
+**Module Configuration Errors** -- Review required fields for the module, check valid values for enum fields (like `state`), and ensure correct data types.
 
-### 2. Check the Location
+**Connection Errors** -- Test connectivity with `ping` or `telnet`, verify SSH keys with `ssh -i keyfile user@host`, check firewall rules, and confirm port numbers.
 
-Errors point to the specific file and line where the problem occurs. Look at the context lines shown in the error message.
-
-### 3. Follow the Help Suggestions
-
-Every error includes a "help" section with specific suggestions on how to fix the issue. Start there.
-
-### 4. Review Documentation
-
-Errors include direct links to relevant documentation. These links provide more context and examples.
-
-### 5. Common Fixes
-
-#### YAML Syntax Errors
-- Check indentation (use spaces, not tabs)
-- Ensure colons have spaces after them
-- Quote strings with special characters
-- Verify list items start with `-`
-
-#### Module Configuration Errors
-- Review required fields for the module
-- Check valid values for enum fields (like `state`)
-- Ensure proper data types (strings vs. numbers)
-
-#### Connection Errors
-- Test network connectivity with `ping` or `telnet`
-- Verify SSH keys with `ssh -i keyfile user@host`
-- Check firewall rules and security groups
-- Ensure correct port numbers
-
-#### Execution Errors
-- Review module-specific requirements
-- Check file paths and permissions
-- Verify user has necessary privileges
-- Consider using `become` for privileged operations
+**Execution Errors** -- Check file paths and permissions, verify the user has necessary privileges, and review module-specific requirements.
 
 ## Environment Variables
 
@@ -226,29 +183,8 @@ DEBUG=1 anthesis apply playbook.yaml
 
 ## Programmatic Error Handling
 
-When integrating Anthesis into other tools, you can:
+When integrating Anthesis into other tools:
 
-1. **Parse error codes** from stderr
-2. **Use exit codes** to determine failure type
-3. **Check for diagnostic errors** in returned error objects
-4. **Log errors** in structured format (JSON available via API)
-
-## Getting Help
-
-If you encounter an error you can't resolve:
-
-1. Check this documentation
-2. Search GitHub issues for the error code
-3. Review the syntax guide and module documentation
-4. Ask in GitHub Discussions
-5. File a bug report with the full error output
-
-## Feedback
-
-We continuously improve error messages. If an error message is unclear or unhelpful, please:
-
-1. Open an issue with the error code and context
-2. Suggest improvements to the message
-3. Provide examples of what would have been more helpful
-
-Your feedback helps make Anthesis better for everyone!
+- Parse error codes from stderr
+- Use exit codes to determine failure type
+- Use structured JSON format via the API for machine-readable errors

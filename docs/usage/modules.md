@@ -1,19 +1,16 @@
-# Anthesis Modules Documentation
+# Modules
 
-This document describes the built-in modules available in Anthesis for cross-platform infrastructure automation.
-
-> **Quick Reference**: See [Syntax Guide](syntax-guide.md) for beginner-friendly examples and complete syntax reference.
+This document describes the built-in modules available in Anthesis. For general playbook and step syntax, see the [Syntax Guide](syntax-guide.md).
 
 ## Available Modules
 
-- `debug` - Display messages and variables
-- `file` - Manage files and directories
-- `package` - Install/remove software packages
-- `service` - Manage system services
-- `shell` - Execute shell commands
-- `transfer` - Copy files from host to remote machines
-
-For details on the general step syntax, see the [Syntax Guide](syntax-guide.md#step-syntax).
+- `debug` -- display messages and variables
+- `file` -- manage files and directories
+- `package` -- install/remove software packages
+- `service` -- manage system services
+- `shell` -- execute shell commands
+- `transfer` -- copy files from host to remote machines
+- `user` -- manage user accounts
 
 ## Core Modules
 
@@ -434,183 +431,19 @@ The Shell module executes shell commands on remote hosts.
     creates: "/tmp/marker"
 ```
 
-## Cross-Platform Considerations
+## Cross-Platform Notes
 
-### File Paths
-
-Anthesis automatically handles path differences between operating systems:
-
-```yaml
-# Works on both Unix and Windows
-- name: create-app-directory
-  module: file
-  config:
-    path: "/opt/myapp"              # Unix: /opt/myapp, Windows: C:\opt\myapp
-    state: directory
-```
-
-### Permissions
-
-File permissions are handled differently across platforms:
-
-- **Unix/Linux/macOS**: Full permission support (owner, group, mode)
-- **Windows**: Limited permission support (basic read/write/execute)
-
-```yaml
-# Unix-style permissions
-- name: set-unix-permissions
-  module: file
-  targets: "{{ groups.unix }}"
-  config:
-    path: "/etc/myapp/secret.key"
-    mode: "600"                     # Owner read/write only
-    owner: "myapp"
-    group: "myapp"
-
-# Cross-platform approach
-- name: set-basic-permissions
-  module: file
-  config:
-    path: "/etc/myapp/config.yml"
-    mode: "644"                     # Read/write for owner, read for others
-```
-
-### Package Names
-
-Package names may differ across distributions:
-
-```yaml
-# Distribution-specific packages
-- name: install-web-server-debian
-  module: package
-  targets: "{{ groups.debian }}"
-  config:
-    name: apache2
-    state: present
-
-- name: install-web-server-redhat
-  module: package
-  targets: "{{ groups.redhat }}"
-  config:
-    name: httpd
-    state: present
-```
+- File paths are handled per-OS automatically.
+- Permissions: full support on Unix/Linux/macOS; limited on Windows.
+- Package names may differ across distributions (e.g., `apache2` on Debian vs `httpd` on RedHat).
 
 ## Best Practices
 
-### 1. Use Conditional Targeting
-
-Target specific groups or platforms for platform-specific tasks:
-
-```yaml
-- name: install-linux-packages
-  module: package
-  targets: "{{ groups.linux }}"
-  config:
-    packages:
-      - name: htop
-        state: present
-```
-
-### 2. Handle Dependencies
-
-Use the `depends_on` field to manage module dependencies:
-
-```yaml
-- name: install-web-server
-  module: package
-  config:
-    name: nginx
-    state: present
-
-- name: configure-web-server
-  module: file
-  depends_on: [install-web-server]
-  config:
-    path: "/etc/nginx/nginx.conf"
-    state: file
-    content: "# Nginx configuration"
-
-- name: start-web-server
-  module: service
-  depends_on: [configure-web-server]
-  config:
-    name: nginx
-    state: started
-    enabled: true
-```
-
-### 3. Use Backup for Critical Files
-
-Always backup important configuration files:
-
-```yaml
-- name: update-ssh-config
-  module: file
-  config:
-    path: "/etc/ssh/sshd_config"
-    state: file
-    backup: true
-    content: "# Secure SSH configuration"
-```
-
-### 4. Validate Service States
-
-Check service states before making changes:
-
-```yaml
-- name: restart-if-config-changed
-  module: service
-  config:
-    name: nginx
-    state: restarted
-  when: "config_changed|bool"
-```
-
-## Security Considerations
-
-### File Permissions
-
-Always set appropriate permissions for sensitive files:
-
-```yaml
-- name: secure-private-key
-  module: file
-  config:
-    path: "/etc/ssl/private/server.key"
-    state: file
-    mode: "600"               # Owner read/write only
-    owner: "root"
-    group: "root"
-```
-
-### Service Management
-
-Be cautious when managing critical services:
-
-```yaml
-- name: secure-ssh-restart
-  module: service
-  config:
-    name: ssh
-    state: restarted
-  # Only restart SSH if configuration is valid
-  when: "ssh_config_valid|bool"
-```
-
-### Package Installation
-
-Only install packages from trusted sources:
-
-```yaml
-- name: install-security-tools
-  module: package
-  config:
-    packages:
-      - name: fail2ban
-        state: present
-    update_cache: true
-```
+- Use `depends_on` to order steps with real dependencies.
+- Use `backup: true` when modifying critical configuration files.
+- Set restrictive permissions (`600`) on sensitive files like private keys.
+- Use `when` conditions to target platform-specific tasks.
+- Only install packages from trusted sources.
 
 ### User Module (`user`)
 
@@ -784,14 +617,7 @@ The module handles various error conditions:
 
 ## Error Handling
 
-Modules handle errors gracefully and provide detailed error messages:
-
-- **File Module**: Reports permission errors, missing directories, invalid paths
-- **Package Module**: Reports missing package managers, package not found, dependency conflicts
-- **Service Module**: Reports service not found, permission denied, service manager issues
-- **User Module**: Reports permission errors, user conflicts, invalid parameters
-
-Use the `--verbose` flag to get detailed error information:
+All modules return detailed error messages on failure. Use `--verbose` for extended diagnostics:
 
 ```bash
 anthesis apply playbook.yaml --verbose

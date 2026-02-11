@@ -1,0 +1,79 @@
+# Infrastructure
+
+This document describes the architecture and internal design of Anthesis.
+
+## Architecture Overview
+
+```
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│      CLI        │    │    Executor     │    │    Modules      │
+│   (Commands)    │    │  (Execution)    │    │   (Registry)    │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+         │                       │                       │
+         └───────────────────────┼───────────────────────┘
+                                 │
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│   Inventory     │    │   Connectors    │    │    Logger       │
+│  Management     │    │ (SSH/WinRM/Loc) │    │   (Zap)        │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+         │                       │                       │
+         └───────────────────────┼───────────────────────┘
+                                 │
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│   Web Interface │    │   Scheduler     │    │   Database      │
+│   (Dashboard)   │    │  (Cron Jobs)    │    │   (SQLite)      │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+```
+
+## Core Components
+
+**CLI** (`internal/cli/`) -- Cobra-based command definitions, Viper configuration management, and user-facing validation.
+
+**Executor** (`internal/executor/`) -- Orchestrates playbook execution, handles parallel task processing across hosts, and aggregates results.
+
+**Module System** (`internal/module/`) -- Registry-based module lifecycle. All modules implement a standard `Apply`/`Plan`/`Validate` interface. Built-in modules: file, package, service, shell, debug, transfer, user.
+
+**Inventory** (`internal/inventory/`) -- Parses multi-inventory YAML files, resolves host groups, and manages variables.
+
+**Connectors** (`internal/connector/`, `internal/ssh/`, `internal/winrm/`) -- Protocol-agnostic connection layer. See [Connector Architecture](connector-architecture.md) for details.
+
+**Logger** (`internal/logger/`) -- Structured logging via Zap with development and production configurations.
+
+**Web/Scheduler** (`internal/web/`) -- Dashboard UI, REST API, cron-based job scheduling, and SQLite-backed persistence.
+
+## Execution Strategy
+
+Anthesis uses a linear barrier execution model:
+
+1. The executor iterates through playbook steps sequentially.
+2. For each step, operations fan out in parallel across target hosts (up to `max_parallel`).
+3. A synchronization barrier waits for all hosts to complete the current step before advancing.
+4. The slowest host determines the step duration.
+
+This ensures all hosts reach a consistent state before dependent steps begin, preventing race conditions and timing-dependent failures.
+
+## Module Interface
+
+All modules implement the `Module` interface defined in `internal/module/module.go`:
+
+```go
+type Module interface {
+    Name() string
+    Version() string
+    Apply(ctx context.Context, config any) (*ApplyResult, error)
+    Plan(ctx context.Context, config any) (*PlanResult, error)
+    Validate(config any) error
+}
+```
+
+`Apply` performs the operation and returns whether changes were made. `Plan` previews what would change without executing. `Validate` checks configuration before execution.
+
+Modules are registered with a `Registry` (also in `internal/module/module.go`) and looked up by name at execution time.
+
+## Configuration Precedence
+
+1. Command-line flags (highest)
+2. Environment variables (`ANTHESIS_*`)
+3. Configuration file (`~/.anthesis.yaml`)
+4. Default values (lowest)
+

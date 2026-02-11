@@ -49,7 +49,7 @@ EOF
 ./anthesis apply playbook.yaml --inventories inventory.yaml
 ```
 
-**Next steps**: Read the [Syntax Guide](docs/syntax-guide.md) to learn all features.
+**Next steps**: Read the [Syntax Guide](docs/usage/syntax-guide.md) to learn all features.
 
 ## Features
 
@@ -92,21 +92,21 @@ We believe tooling should help you, not fight you.
 
 ## Architecture
 
-Anthesis follows a modular architecture with clear separation of concerns, designed for high performance and cloud-native environments. See [Infrastructure](docs/infrastructure.md) for detailed architecture and implementation details.
+Anthesis follows a modular architecture with clear separation of concerns. See [Infrastructure](docs/contributing/infrastructure.md) for architecture and implementation details.
 
 ## Core Components
 
 ### Playbooks
 
-Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/syntax-guide.md) for complete syntax reference and examples.
+Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/usage/syntax-guide.md) for complete syntax reference and examples.
 
 ### Modules
 
-Modules are reusable components that encapsulate specific functionality. See [Modules Documentation](docs/modules.md) for built-in modules and how to create custom ones.
+Modules are reusable components that encapsulate specific functionality. See [Modules Documentation](docs/usage/modules.md) for built-in modules and how to create custom ones.
 
 ### Inventory
 
-Inventory management supports static hosts with multiple connector types (SSH, WinRM, local). See [Multi-Inventory Guide](docs/multi-inventory.md) for advanced inventory management.
+Inventory management supports static hosts with multiple connector types (SSH, WinRM, local). See [Multi-Inventory Guide](docs/usage/multi-inventory.md) for advanced inventory management.
 
 ### Scheduled Jobs
 
@@ -114,11 +114,11 @@ Automate playbook execution with cron-based scheduling using the gocron library.
 
 ### Web Interface
 
-A comprehensive web UI for managing playbooks, inventory, executions, and scheduled jobs. Includes a dashboard with real-time statistics and RESTful API access. See [Web API Documentation](docs/api.md) for API details.
+A comprehensive web UI for managing playbooks, inventory, executions, and scheduled jobs. Includes a dashboard with real-time statistics and RESTful API access. See [Web API Documentation](docs/usage/api.md) for API details.
 
 ## Configuration
 
-Anthesis can be configured through configuration files (`.anthesis.yaml`), environment variables, or command-line flags. See [Usage Guide](docs/usage.md) for configuration options.
+Anthesis can be configured through configuration files (`.anthesis.yaml`), environment variables, or command-line flags. See [Usage Guide](docs/usage/usage.md) for configuration options.
 
 ## Development
 

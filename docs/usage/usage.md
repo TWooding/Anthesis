@@ -1,19 +1,6 @@
-# Anthesis Usage Guide
+# Usage Guide
 
-This guide provides comprehensive instructions for using Anthesis, a next-generation infrastructure automation tool built with Go.
-
-> **New to Anthesis?** Start with the [Syntax Guide](syntax-guide.md) for a complete syntax reference with examples.
-
-## Table of Contents
-
-- [Installation](#installation)
-- [Quick Start](#quick-start)
-- [Command Reference](#command-reference)
-- [Playbook Structure](#playbook-structure)
-- [Inventory Management](#inventory-management)
-- [Configuration](#configuration)
-- [Examples](#examples)
-- [Troubleshooting](#troubleshooting)
+> For playbook and inventory syntax, see the [Syntax Guide](syntax-guide.md).
 
 ## Installation
 
@@ -240,73 +227,27 @@ For complete examples of web server setup, multi-environment deployment, and mor
 
 ## Troubleshooting
 
-### Common Issues
+See the [Error Guide](error-guide.md) for a full list of error codes and solutions.
 
-#### SSH Connection Failed
-
-**Symptoms:** `Failed to connect to host`
-
-**Solutions:**
-- Verify SSH key permissions: `chmod 600 ~/.ssh/id_rsa`
-- Check if SSH agent is running: `ssh-add -l`
-- Test manual connection: `ssh user@host`
-
-#### Module Not Found
-
-**Symptoms:** `module 'xyz' not found`
-
-**Solutions:**
-- Check module name spelling
-- Verify module is registered: `anthesis modules list`
-- Update to latest version
-
-#### Permission Denied
-
-**Symptoms:** `Permission denied` during file operations
-
-**Solutions:**
-- Use correct user in inventory
-- Check sudo requirements
-- Verify file permissions
-
-#### Playbook Validation Errors
-
-**Symptoms:** `Invalid playbook structure`
-
-**Solutions:**
-- Validate YAML syntax
-- Check required fields (apiVersion, kind, metadata.name, etc.)
-
-### Debug Mode
-
-Enable verbose logging for troubleshooting:
+Enable verbose logging for diagnostics:
 
 ```bash
 anthesis --verbose apply playbook.yaml
 ```
 
-### Getting Help
+Common issues:
 
-```bash
-# General help
-anthesis --help
+- **SSH Connection Failed** -- verify key permissions (`chmod 600`), test with `ssh user@host`, check that the SSH agent is running.
+- **Module Not Found** -- check spelling; available modules: debug, file, package, service, shell, transfer, user.
+- **Permission Denied** -- ensure the inventory user has the required access on the target host.
+- **Playbook Validation Errors** -- validate YAML syntax and required fields (`apiVersion`, `kind`, `metadata.name`, `metadata.version`).
 
-# Command-specific help
-anthesis apply --help
-anthesis inventories --help
-```
-
-### Logs and Debugging
-
-Anthesis logs to stdout by default. For persistent logging:
+For persistent logging:
 
 ```bash
 anthesis apply playbook.yaml > anthesis.log 2>&1
 ```
 
-Check the logs for detailed error information and execution flow.
-
 ---
 
-For more advanced usage and module documentation, see the [Modules Guide](modules.md) and [API Documentation](api.md).</content>
-<parameter name="filePath">USAGE.md
+For module details see [Modules](modules.md). For the REST API see [API Documentation](api.md).

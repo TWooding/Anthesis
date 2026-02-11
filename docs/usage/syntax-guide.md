@@ -1,14 +1,6 @@
-# Anthesis Syntax Guide
+# Syntax Guide
 
-This guide provides a complete reference for Anthesis syntax. Perfect for beginners who want to understand how to write playbooks and inventory files.
-
-## Table of Contents
-
-- [Playbook Syntax](#playbook-syntax)
-- [Inventory Syntax](#inventory-syntax)
-- [Module Configuration](#module-configuration)
-- [Variables and Facts](#variables-and-facts)
-- [Complete Examples](#complete-examples)
+Complete reference for Anthesis playbook and inventory syntax.
 
 ## Playbook Syntax
 
@@ -36,9 +28,9 @@ steps:
 **Required fields:**
 - `apiVersion`: Must be `anthesis/v1`
 - `kind`: Must be `Playbook`
-- `metadata.name`: Unique name for your playbook
-- `metadata.version`: Semantic version (e.g., "1.0.0")
-- `targets`: List of inventory names, hostnames, or group names to run against
+- `metadata.name`: Unique playbook name
+- `metadata.version`: Semantic version string (quoted)
+- `targets`: List of inventory names, hostnames, or group names
 - `steps`: List of tasks to execute
 
 ### Complete Playbook Structure
@@ -259,6 +251,8 @@ hosts:
 
 ## Module Configuration
 
+Brief syntax for each module is shown below. See [Modules](modules.md) for full configuration options, platform support, and examples.
+
 ### debug Module
 
 Display messages and variables.
@@ -318,75 +312,31 @@ Manage files and directories.
 
 ### transfer Module
 
-Copy files from the local host to remote machines. Supports glob patterns for transferring multiple files.
+Copy files from local host to remote machines. Supports glob patterns.
 
 ```yaml
-# Copy a single file to remote machine
+# Single file
 - name: deploy-config
   module: transfer
   config:
-    src: ./config/production.yml     # Source file on host
-    dest: /etc/myapp/config.yml      # Destination on remote
-    mode: "644"                      # Optional: File permissions
-
-# Copy executable with execute permissions
-- name: deploy-binary
-  module: transfer
-  config:
-    src: ./build/myapp
-    dest: /usr/local/bin/myapp
-    mode: "755"
-
-# Transfer file with ownership
-- name: deploy-web-config
-  module: transfer
-  config:
-    src: ./nginx.conf
-    dest: /etc/nginx/sites-available/myapp
+    src: ./config/production.yml
+    dest: /etc/myapp/config.yml
     mode: "644"
-    owner: "root"
-    group: "root"
 
-# Transfer multiple files using glob patterns
+# Multiple files via glob
 - name: deploy-all-configs
   module: transfer
   config:
-    src: ./configs/*.yaml            # Glob pattern: all YAML files
-    dest: /etc/myapp/                # Must end with / for multiple files
+    src: ./configs/*.yaml
+    dest: /etc/myapp/               # Must end with / for multiple files
     mode: "644"
     owner: "root"
     group: "root"
-
-# Transfer all files from directory
-- name: deploy-static-files
-  module: transfer
-  config:
-    src: ./static/*                  # All files in static directory
-    dest: /var/www/html/
-    mode: "0644"                     # Permissions applied to all files
-    owner: "www-data"                # Ownership applied to all files
-    recursive: true                  # Recursively apply permissions
-
-# Transfer specific file pattern
-- name: deploy-log-files
-  module: transfer
-  config:
-    src: ./logs/app-*.log            # All log files matching pattern
-    dest: /var/log/myapp/
-    mode: "640"
 ```
 
-**Glob Pattern Support:**
-- `*` matches any characters (e.g., `*.txt`, `file-*`)
-- `?` matches single character (e.g., `file-?.log`)
-- `[abc]` matches character in set (e.g., `file-[123].txt`)
-- When multiple files match, destination must be a directory (end with `/`)
+Glob patterns: `*` (any chars), `?` (single char), `[abc]` (set). When multiple files match, `dest` must end with `/`.
 
-**Requirements:**
-- Source files must exist on the host machine
-- Currently supports SSH connections (SCP protocol)
-- Destination directory must exist on remote machine
-- For glob patterns with multiple matches, `dest` must end with `/`
+Source files must exist on the host machine. Currently supports SSH (SCP).
 
 ### package Module
 
@@ -951,7 +901,6 @@ This loads the inventory and executes the playbook from the same file.
 
 ## Next Steps
 
-- See [modules.md](modules.md) for complete module reference
-- See [usage.md](usage.md) for CLI commands
-- See [examples/](../examples/) for more playbook examples
-- See [connector-architecture.md](connector-architecture.md) for SSH/WinRM configuration
+- [Modules](modules.md) -- full module reference
+- [Usage Guide](usage.md) -- CLI commands
+- [examples/](../../examples/) -- sample playbooks
