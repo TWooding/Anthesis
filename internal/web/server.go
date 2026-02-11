@@ -1986,6 +1986,90 @@ func (s *Server) UpdateSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Settings updated successfully. Some changes may require a restart to take full effect."})
 }
 
+// ResetDatabase resets the SQLite database - DANGEROUS OPERATION
+func (s *Server) ResetDatabase(c *gin.Context) {
+	// Require confirmation from the request
+	var req struct {
+		Confirmation string `json:"confirmation" binding:"required"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Confirmation required"})
+		return
+	}
+
+	// Check if confirmation matches expected value
+	if req.Confirmation != "RESET DATABASE" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid confirmation. You must type 'RESET DATABASE' exactly."})
+		return
+	}
+
+	s.logger.Warn("Database reset initiated via web interface")
+
+	// Stop the scheduler before resetting the database
+	if s.scheduler != nil {
+		s.scheduler.Stop()
+		s.logger.Info("Scheduler stopped for database reset")
+	}
+
+	// Stop the database operation queue to prevent operations on closed connection
+	if s.dbOps != nil {
+		s.logger.Info("Stopping database operation queue for reset")
+		close(s.dbOps)
+		s.dbOpWg.Wait()
+		s.logger.Info("Database operation queue stopped")
+	}
+
+	// Reset the database
+	newDB, err := database.ResetDB(s.db, "./anthesis.db", s.logger)
+	if err != nil {
+		s.logger.Error("Failed to reset database", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset database: " + err.Error()})
+		
+		// Try to restart components even if reset failed
+		s.restartComponentsAfterReset()
+		return
+	}
+
+	// Update the server's database reference
+	s.db = newDB
+
+	// Restart components with new database
+	s.restartComponentsAfterReset()
+
+	s.logger.Warn("Database reset completed successfully")
+	c.JSON(http.StatusOK, gin.H{"message": "Database reset successfully. All data has been deleted and database reinitialized with default user (anthesis/anthesis)."})
+}
+
+// restartComponentsAfterReset restarts the scheduler and database operation queue with the new database
+func (s *Server) restartComponentsAfterReset() {
+	// Update database connections in handlers
+	if s.handlers != nil {
+		if s.handlers.Auth != nil {
+			s.handlers.Auth.UpdateDatabase(s.db)
+		}
+		if s.handlers.Dashboard != nil {
+			s.handlers.Dashboard.UpdateDatabase(s.db)
+		}
+	}
+
+	// Restart the database operation queue
+	s.dbOps = make(chan DBOperation, 100)
+	s.startDBOperationQueue()
+	s.logger.Info("Database operation queue restarted after reset")
+
+	// Restart the scheduler with new database
+	if s.scheduler != nil {
+		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation)
+		if err != nil {
+			s.logger.Error("Failed to restart scheduler after database reset", "error", err)
+		} else {
+			s.scheduler = newScheduler
+			s.logger.Info("Scheduler restarted after database reset")
+		}
+	}
+}
+
 // listScheduledJobs returns a list of scheduled jobs
 func (s *Server) ListScheduledJobs(c *gin.Context) {
 	jobs, err := s.scheduler.ListScheduledJobs()

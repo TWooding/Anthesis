@@ -146,3 +146,8 @@ func (h *DashboardHandlers) calculateSystemHealth() string {
 	// Mixed reachability
 	return "Degraded"
 }
+
+// UpdateDatabase updates the database connection for this handler
+func (h *DashboardHandlers) UpdateDatabase(db *sql.DB) {
+	h.db = db
+}

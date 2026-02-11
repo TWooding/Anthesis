@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"os"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/logger"
@@ -144,4 +145,41 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	}
 
 	return nil
+}
+
+// ResetDB closes the database, deletes the database file, and reinitializes it
+// This is a dangerous operation that will delete all data
+func ResetDB(db *sql.DB, dbPath string, logger logger.Logger) (*sql.DB, error) {
+	// Close the current database connection
+	if err := db.Close(); err != nil {
+		logger.Error("Failed to close database", "error", err)
+		return nil, err
+	}
+
+	logger.Info("Database connection closed, deleting database file", "path", dbPath)
+
+	// Delete the database file
+	if err := os.Remove(dbPath); err != nil && !os.IsNotExist(err) {
+		logger.Error("Failed to delete database file", "error", err)
+		return nil, err
+	}
+
+	logger.Info("Database file deleted, creating new database")
+
+	// Open a new database connection
+	newDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		logger.Error("Failed to open new database", "error", err)
+		return nil, err
+	}
+
+	// Initialize the new database with tables
+	if err := InitDB(newDB, logger); err != nil {
+		logger.Error("Failed to initialize new database", "error", err)
+		newDB.Close()
+		return nil, err
+	}
+
+	logger.Info("Database reset completed successfully")
+	return newDB, nil
 }

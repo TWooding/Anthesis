@@ -35,7 +35,7 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int) {
 
 	// Protected API routes
 	protectedAPI := router.Group("/api/v1")
-	protectedAPI.Use(middleware.AuthRequired(inactivityTimeout))
+	protectedAPI.Use(middleware.APIAuthRequired(inactivityTimeout))
 	{
 		protectedAPI.GET("/playbooks", s.(interface{ ListPlaybooks(*gin.Context) }).ListPlaybooks)
 		protectedAPI.POST("/playbooks", s.(interface{ CreatePlaybook(*gin.Context) }).CreatePlaybook)
@@ -64,5 +64,6 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int) {
 		protectedAPI.PUT("/scheduled-jobs/:id", s.(interface{ UpdateScheduledJob(*gin.Context) }).UpdateScheduledJob)
 		protectedAPI.DELETE("/scheduled-jobs/:id", s.(interface{ DeleteScheduledJob(*gin.Context) }).DeleteScheduledJob)
 		protectedAPI.POST("/settings", s.(interface{ UpdateSettings(*gin.Context) }).UpdateSettings)
+		protectedAPI.POST("/database/reset", s.(interface{ ResetDatabase(*gin.Context) }).ResetDatabase)
 	}
 }

@@ -88,6 +88,11 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 	c.Redirect(http.StatusFound, "/")
 }
 
+// UpdateDatabase updates the database connection for this handler
+func (h *AuthHandlers) UpdateDatabase(db *sql.DB) {
+	h.db = db
+}
+
 // Logout handles user logout
 func (h *AuthHandlers) Logout(c *gin.Context) {
 	session := sessions.Default(c)
