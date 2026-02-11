@@ -10,9 +10,11 @@ targets:
 
 steps:
   - name: create-test-file
-    module: shell
+    module: file
     config:
-      command: echo "This is a test file to transfer" > test-file.txt
+      path: test-file.txt
+      state: file
+      content: "This is a test file to transfer\n"
 
   - name: transfer-file
     module: transfer

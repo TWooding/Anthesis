@@ -713,9 +713,11 @@ steps:
           state: present
 
   - name: create-app-user
-    module: shell
+    module: user
     config:
-      command: "useradd -r -s /bin/false myapp || true"
+      name: myapp
+      state: present
+      shell: /bin/false
 
   - name: deploy-app-config
     module: file
