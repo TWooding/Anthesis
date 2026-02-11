@@ -110,6 +110,12 @@ anthesis agent --source /etc/anthesis/site.yaml --interval 1m
 anthesis agent --source https://config-repo.corp/webserver.yaml --interval 10m
 ```
 
+#### Agent vs CLI Distinction
+
+When the agent is active, it serves as the **authority for operations**, autonomously managing the execution of playbooks based on the configured source and polling interval. The agent ensures continuous compliance and automated updates without manual intervention.
+
+In contrast, the CLI is designed for **manual operations** and ad-hoc executions. When using the CLI to perform operations, it should treat the agent's state as the **source of truth** to maintain consistency, prevent conflicts, and ensure that manual changes align with the agent's automated processes.
+
 ### `anthesis inventories`
 
 Manage multiple inventories and host discovery.
