@@ -219,8 +219,8 @@
         <a href="/manage/inventory">Inventory</a>
         <a href="/manage/executions">Executions</a>
         <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
-        {{if .IsAdmin}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .IsAdmin}}<a href="/manage/users">Users</a>{{end}}
+        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
+        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
     </div>
 
     <div class="container">
@@ -228,7 +228,7 @@
             <h2>Scheduled Jobs</h2>
             <p>Create and manage scheduled playbook executions. Set up recurring tasks to automate your infrastructure operations.</p>
 
-            {{if ne .Role "viewer"}}
+            {{if .CanWriteScheduledJobs}}
             <button class="btn" onclick="openCreateModal()">Create New Scheduled Job</button>
             {{end}}
 
@@ -297,7 +297,7 @@
         let jobs = [];
         let playbooks = [];
         const userRole = '{{.Role}}';
-        const isViewer = userRole === 'viewer';
+        const canWriteScheduledJobs = {{if .CanWriteScheduledJobs}}true{{else}}false{{end}};
 
         // Load data on page load
         document.addEventListener('DOMContentLoaded', function() {
@@ -345,7 +345,7 @@
                 const statusText = job.enabled ? 'Enabled' : 'Disabled';
                 const lastStatusClass = job.last_status === 'completed' ? 'status-completed' : (job.last_status === 'failed' ? 'status-failed' : '');
 
-                const actionButtons = isViewer ? '' : `
+                const actionButtons = !canWriteScheduledJobs ? '' : `
                     <button class="btn ${job.enabled ? 'btn-secondary' : 'btn'}" onclick="toggleJob(${job.id}, ${!job.enabled})">${job.enabled ? 'Disable' : 'Enable'}</button>
                     <button class="btn btn-secondary" onclick="editJob(${job.id})">Edit</button>
                     <button class="btn btn-danger" onclick="deleteJob(${job.id})">Delete</button>

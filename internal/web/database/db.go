@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/web/models"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -127,6 +128,31 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		return err
 	}
 
+	// Create custom_roles table
+	createCustomRolesTableSQL := `
+	CREATE TABLE IF NOT EXISTS custom_roles (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT UNIQUE NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`
+	_, err = db.Exec(createCustomRolesTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create role_permissions table
+	createRolePermissionsTableSQL := `
+	CREATE TABLE IF NOT EXISTS role_permissions (
+		role_name TEXT NOT NULL,
+		permission TEXT NOT NULL,
+		PRIMARY KEY (role_name, permission)
+	);`
+	_, err = db.Exec(createRolePermissionsTableSQL)
+	if err != nil {
+		return err
+	}
+
 	// Check if default user exists, if not create it
 	var count int
 	err = db.QueryRow("SELECT COUNT(*) FROM users WHERE username = ?", "anthesis").Scan(&count)
@@ -188,4 +214,45 @@ func ResetDB(db *sql.DB, dbPath string, logger logger.Logger) (*sql.DB, error) {
 
 	logger.Info("Database reset completed successfully")
 	return newDB, nil
+}
+
+// LoadCustomRoles reads all custom roles and their permissions from the database
+// and loads them into the given RoleStore.
+func LoadCustomRoles(db *sql.DB, store *models.RoleStore, logger logger.Logger) error {
+	rows, err := db.Query("SELECT id, name, description, created_at FROM custom_roles ORDER BY name ASC")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var info models.RoleInfo
+		var createdAt string
+		if err := rows.Scan(&info.ID, &info.Name, &info.Description, &createdAt); err != nil {
+			logger.Error("Failed to scan custom role", "error", err)
+			continue
+		}
+		info.IsBuiltin = false
+
+		// Load permissions for this role
+		permRows, err := db.Query("SELECT permission FROM role_permissions WHERE role_name = ?", info.Name)
+		if err != nil {
+			logger.Error("Failed to load permissions for role", "role", info.Name, "error", err)
+			continue
+		}
+		for permRows.Next() {
+			var perm string
+			if err := permRows.Scan(&perm); err != nil {
+				logger.Error("Failed to scan permission", "error", err)
+				continue
+			}
+			info.Permissions = append(info.Permissions, perm)
+		}
+		permRows.Close()
+
+		store.LoadCustomRole(&info)
+		logger.Debug("Loaded custom role", "name", info.Name, "permissions", len(info.Permissions))
+	}
+
+	return rows.Err()
 }

@@ -17,13 +17,15 @@ import (
 type UserHandlers struct {
 	db     *sql.DB
 	logger logger.Logger
+	store  *models.RoleStore
 }
 
 // NewUserHandlers creates a new UserHandlers instance.
-func NewUserHandlers(db *sql.DB, logger logger.Logger) *UserHandlers {
+func NewUserHandlers(db *sql.DB, logger logger.Logger, store *models.RoleStore) *UserHandlers {
 	return &UserHandlers{
 		db:     db,
 		logger: logger,
+		store:  store,
 	}
 }
 
@@ -111,8 +113,8 @@ func (h *UserHandlers) CreateUser(c *gin.Context) {
 		return
 	}
 
-	if !models.IsValidRole(req.Role) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role. Must be one of: admin, operator, viewer"})
+	if !h.store.IsValidRole(req.Role) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role. Must be a built-in role (admin, operator, viewer) or an existing custom role"})
 		return
 	}
 
@@ -204,8 +206,8 @@ func (h *UserHandlers) UpdateUser(c *gin.Context) {
 	args := []interface{}{}
 
 	if req.Role != "" {
-		if !models.IsValidRole(req.Role) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role. Must be one of: admin, operator, viewer"})
+		if !h.store.IsValidRole(req.Role) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role. Must be a built-in role (admin, operator, viewer) or an existing custom role"})
 			return
 		}
 		setClauses = append(setClauses, "role = ?")
@@ -291,26 +293,8 @@ func (h *UserHandlers) DeleteUser(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "User deleted successfully"})
 }
 
-// GetRoles returns available roles and their permissions.
+// GetRoles returns available roles and their permissions (built-in + custom).
 func (h *UserHandlers) GetRoles(c *gin.Context) {
-	type roleInfo struct {
-		Name        string   `json:"name"`
-		Description string   `json:"description"`
-		Permissions []string `json:"permissions"`
-	}
-
-	var roles []roleInfo
-	for _, r := range models.ValidRoles() {
-		perms := models.GetRolePermissions(r)
-		permStrings := make([]string, len(perms))
-		for i, p := range perms {
-			permStrings[i] = string(p)
-		}
-		roles = append(roles, roleInfo{
-			Name:        string(r),
-			Description: models.RoleDescription(r),
-			Permissions: permStrings,
-		})
-	}
-	c.JSON(http.StatusOK, roles)
+	allRoles := h.store.AllRoles()
+	c.JSON(http.StatusOK, allRoles)
 }

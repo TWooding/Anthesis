@@ -563,15 +563,15 @@
         <a href="/manage/inventory">Inventory</a>
         <a href="/manage/executions">Executions</a>
         <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
-        {{if .IsAdmin}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .IsAdmin}}<a href="/manage/users">Users</a>{{end}}
+        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
+        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
     </div>
 
     <div class="container">
         <div class="content">
             <h2>{{.Title}}</h2>
             {{if eq .Title "Playbook Management"}}
-            {{if ne .Role "viewer"}}
+            {{if .CanWritePlaybooks}}
             <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
             <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from YAML</button>
             {{end}}
@@ -579,7 +579,7 @@
                 <!-- Playbooks will be loaded here -->
             </div>
             {{else if eq .Title "Inventory Management"}}
-            {{if ne .Role "viewer"}}
+            {{if .CanWriteInventory}}
             <div class="inv-toolbar">
                 <button class="btn" onclick="showAddHostModal()">+ Host</button>
                 <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+ Range</button>
@@ -621,7 +621,7 @@
             </div>
             {{else if eq .Title "Execution History"}}
             <button class="btn" onclick="loadExecutions()">Refresh</button>
-            {{if ne .Role "viewer"}}
+            {{if .CanManageExecutions}}
             <button class="btn btn-danger" onclick="clearHistory()">Clear History</button>
             {{end}}
             <div class="execution-list" id="execution-list">
@@ -947,7 +947,10 @@
         let editingPlaybookId = null;
         let editingHostId = null;
         const userRole = '{{.Role}}';
-        const isViewer = userRole === 'viewer';
+        const canWritePlaybooks = {{if .CanWritePlaybooks}}true{{else}}false{{end}};
+        const canExecutePlaybooks = {{if .CanExecutePlaybooks}}true{{else}}false{{end}};
+        const canWriteInventory = {{if .CanWriteInventory}}true{{else}}false{{end}};
+        const canManageExecutions = {{if .CanManageExecutions}}true{{else}}false{{end}};
 
         // Helper function to format error messages
         function formatError(error) {
@@ -1409,13 +1412,19 @@
                     playbooks.forEach(pb => {
                         const item = document.createElement('div');
                         item.className = 'playbook-item';
+                        const writeButtons = canWritePlaybooks ? `
+                            <button class="btn" onclick="showEditPlaybookModal(${pb.id})">Edit</button>
+                            <button class="btn btn-danger" onclick="deletePlaybook(${pb.id})">Delete</button>
+                        ` : '';
+                        const execButtons = canExecutePlaybooks ? `
+                            <button class="btn" style="background-color: #ffc107; color: black;" onclick="planPlaybook(${pb.id})">Plan</button>
+                            <button class="btn" onclick="executePlaybook(${pb.id})">Execute</button>
+                        ` : '';
                         item.innerHTML = `
                             <h3>${pb.name}</h3>
                             <p>${pb.description}</p>
-                            <button class="btn" onclick="showEditPlaybookModal(${pb.id})">Edit</button>
-                            <button class="btn btn-danger" onclick="deletePlaybook(${pb.id})">Delete</button>
-                            <button class="btn" style="background-color: #ffc107; color: black;" onclick="planPlaybook(${pb.id})">Plan</button>
-                            <button class="btn" onclick="executePlaybook(${pb.id})">Execute</button>
+                            ${writeButtons}
+                            ${execButtons}
                         `;
                         list.appendChild(item);
                     });
@@ -1588,7 +1597,7 @@
 
             // Build actions
             let actions = '';
-            if (!isYaml) {
+            if (!isYaml && canWriteInventory) {
                 if (isRange) {
                     actions = `
                         <button class="inv-btn-sm inv-btn-edit" onclick="event.stopPropagation(); showEditHostRangeModal('${escapeAttr(host.id)}')">Edit</button>

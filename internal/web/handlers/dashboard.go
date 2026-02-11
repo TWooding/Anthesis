@@ -16,15 +16,17 @@ type DashboardHandlers struct {
 	logger            logger.Logger
 	inventoryManager  interface{ GetAllHosts() []*inventory.Host }
 	getHostStatusFunc func(hostID string) string
+	store             *models.RoleStore
 }
 
 // NewDashboardHandlers creates a new DashboardHandlers instance
-func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager interface{ GetAllHosts() []*inventory.Host }, getHostStatusFunc func(string) string) *DashboardHandlers {
+func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager interface{ GetAllHosts() []*inventory.Host }, getHostStatusFunc func(string) string, store *models.RoleStore) *DashboardHandlers {
 	return &DashboardHandlers{
 		db:                db,
 		logger:            logger,
 		inventoryManager:  inventoryManager,
 		getHostStatusFunc: getHostStatusFunc,
+		store:             store,
 	}
 }
 
@@ -32,18 +34,27 @@ func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager int
 func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
-	role := session.Get("role")
+	role, _ := session.Get("role").(string)
 
 	// Get real stats from database
 	stats := h.GetStats()
 
-	c.HTML(200, "dashboard.html", gin.H{
+	ctx := gin.H{
 		"Title":   "Anthesis Management Panel",
 		"User":    username,
 		"Role":    role,
 		"IsAdmin": role == "admin",
 		"Stats":   stats,
-	})
+	}
+
+	// Merge permission flags
+	if h.store != nil {
+		for k, v := range h.store.TemplateContext(role) {
+			ctx[k] = v
+		}
+	}
+
+	c.HTML(200, "dashboard.html", ctx)
 }
 
 // GetStats retrieves actual statistics from the database

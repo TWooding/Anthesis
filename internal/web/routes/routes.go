@@ -134,5 +134,16 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int) {
 			usersAPI.DELETE("/users/:id", s.(interface{ DeleteUser(*gin.Context) }).DeleteUser)
 			usersAPI.GET("/roles", s.(interface{ GetRoles(*gin.Context) }).GetRoles)
 		}
+
+		// Custom role management (admin only)
+		rolesAPI := protectedAPI.Group("/")
+		rolesAPI.Use(middleware.RequirePermission(models.PermRolesManage))
+		{
+			rolesAPI.GET("/custom-roles", s.(interface{ ListAllRoles(*gin.Context) }).ListAllRoles)
+			rolesAPI.GET("/permissions", s.(interface{ ListPermissions(*gin.Context) }).ListPermissions)
+			rolesAPI.POST("/custom-roles", s.(interface{ CreateRole(*gin.Context) }).CreateRole)
+			rolesAPI.PUT("/custom-roles/:id", s.(interface{ UpdateRole(*gin.Context) }).UpdateRole)
+			rolesAPI.DELETE("/custom-roles/:id", s.(interface{ DeleteRole(*gin.Context) }).DeleteRole)
+		}
 	}
 }

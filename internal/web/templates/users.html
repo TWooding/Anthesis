@@ -328,6 +328,103 @@
             color: #721c24;
             border: 1px solid #f5c6cb;
         }
+
+        /* Custom role styles */
+        .role-custom {
+            background-color: #fff3e0;
+            color: #e65100;
+        }
+
+        .custom-card {
+            border-left-color: #e65100;
+        }
+
+        .badge-builtin {
+            display: inline-block;
+            background-color: #e8eaf6;
+            color: #283593;
+            padding: 0.15rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            margin-left: 0.5rem;
+            vertical-align: middle;
+        }
+
+        .badge-custom {
+            display: inline-block;
+            background-color: #fff3e0;
+            color: #e65100;
+            padding: 0.15rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            margin-left: 0.5rem;
+            vertical-align: middle;
+        }
+
+        .perm-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+        }
+
+        .perm-checkbox {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.6rem 0.75rem;
+            background: #f8f9fa;
+            border-radius: 4px;
+            border: 1px solid #dee2e6;
+            cursor: pointer;
+            transition: background-color 0.15s;
+        }
+
+        .perm-checkbox:hover {
+            background: #e9ecef;
+        }
+
+        .perm-checkbox input[type="checkbox"] {
+            margin: 0;
+            flex-shrink: 0;
+            width: 16px;
+            height: 16px;
+            cursor: pointer;
+        }
+
+        .perm-checkbox label {
+            font-size: 0.85rem;
+            cursor: pointer;
+            line-height: 1.3;
+            text-align: left;
+        }
+
+        .perm-checkbox .perm-desc {
+            font-size: 0.75rem;
+            color: #666;
+            display: block;
+            margin-top: 1px;
+        }
+
+        @media (max-width: 600px) {
+            .perm-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .role-actions {
+            display: flex;
+            gap: 0.25rem;
+            margin-top: 0.5rem;
+        }
+
+        .section-divider {
+            border: none;
+            border-top: 1px solid #dee2e6;
+            margin: 1.5rem 0;
+        }
     </style>
 </head>
 
@@ -387,6 +484,69 @@
                 <!-- Populated dynamically -->
             </div>
         </div>
+
+        <!-- Custom Roles Management -->
+        <div class="content" style="margin-top: 1.5rem;">
+            <h2>Custom Roles</h2>
+            <p style="color: #666; margin-top: 0;">Create custom roles with handpicked permissions for specific use cases.</p>
+
+            <div class="toolbar">
+                <button class="btn btn-success" onclick="showCreateRoleModal()">+ New Custom Role</button>
+            </div>
+
+            <div id="custom-roles-list" style="margin-top: 1rem;">
+                <!-- Populated dynamically -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Create Custom Role Modal -->
+    <div id="create-role-modal" class="modal">
+        <div class="modal-content" style="max-width: 650px;">
+            <span class="close" onclick="closeModal('create-role-modal')">&times;</span>
+            <h3>Create Custom Role</h3>
+            <form id="create-role-form" onsubmit="createRole(event)">
+                <div class="form-group">
+                    <label for="role-name">Role Name:</label>
+                    <input type="text" id="role-name" required minlength="2" maxlength="64"
+                        pattern="[a-z0-9_\-]+" title="Lowercase letters, numbers, underscores, and hyphens only">
+                    <small>2-64 characters. Lowercase letters, numbers, underscores, and hyphens.</small>
+                </div>
+                <div class="form-group">
+                    <label for="role-description">Description:</label>
+                    <input type="text" id="role-description" maxlength="256" placeholder="Optional description">
+                </div>
+                <div class="form-group">
+                    <label>Permissions:</label>
+                    <div id="create-perm-grid" class="perm-grid">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-success">Create Role</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Custom Role Modal -->
+    <div id="edit-role-modal" class="modal">
+        <div class="modal-content" style="max-width: 650px;">
+            <span class="close" onclick="closeModal('edit-role-modal')">&times;</span>
+            <h3>Edit Role: <span id="edit-role-name-display"></span></h3>
+            <form id="edit-role-form" onsubmit="updateRole(event)">
+                <input type="hidden" id="edit-role-id">
+                <div class="form-group">
+                    <label for="edit-role-description">Description:</label>
+                    <input type="text" id="edit-role-description" maxlength="256">
+                </div>
+                <div class="form-group">
+                    <label>Permissions:</label>
+                    <div id="edit-perm-grid" class="perm-grid">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+                <button type="submit" class="btn">Save Changes</button>
+            </form>
+        </div>
     </div>
 
     <!-- Create User Modal -->
@@ -413,9 +573,7 @@
                 <div class="form-group">
                     <label for="new-role">Role:</label>
                     <select id="new-role" required>
-                        <option value="viewer">Viewer</option>
-                        <option value="operator">Operator</option>
-                        <option value="admin">Admin</option>
+                        <!-- Populated dynamically -->
                     </select>
                 </div>
                 <button type="submit" class="btn btn-success">Create User</button>
@@ -434,9 +592,7 @@
                     <label for="edit-role">Role:</label>
                     <select id="edit-role">
                         <option value="">— Keep current —</option>
-                        <option value="viewer">Viewer</option>
-                        <option value="operator">Operator</option>
-                        <option value="admin">Admin</option>
+                        <!-- Populated dynamically -->
                     </select>
                 </div>
                 <div class="form-group">
@@ -456,6 +612,8 @@
 
     <script>
         const currentUser = '{{.User}}';
+        let allPermissions = []; // cached permissions list
+        let allRoles = [];       // cached roles list
 
         // ---- Alert helper ----
         function showAlert(message, type) {
@@ -482,7 +640,7 @@
             document.getElementById('edit-role').value = '';
             document.getElementById('edit-password').value = '';
             document.getElementById('edit-confirm-password').value = '';
-            // Pre-select the current role option
+            // Pre-select the current role
             const roleSelect = document.getElementById('edit-role');
             for (let opt of roleSelect.options) {
                 if (opt.value === role) {
@@ -491,6 +649,20 @@
                 }
             }
             document.getElementById('edit-user-modal').style.display = 'block';
+        }
+
+        function showCreateRoleModal() {
+            document.getElementById('create-role-form').reset();
+            renderPermissionCheckboxes('create-perm-grid', []);
+            document.getElementById('create-role-modal').style.display = 'block';
+        }
+
+        function showEditRoleModal(roleId, roleName, roleDesc, rolePerms) {
+            document.getElementById('edit-role-id').value = roleId;
+            document.getElementById('edit-role-name-display').textContent = roleName;
+            document.getElementById('edit-role-description').value = roleDesc || '';
+            renderPermissionCheckboxes('edit-perm-grid', rolePerms);
+            document.getElementById('edit-role-modal').style.display = 'block';
         }
 
         // Close modal on outside click
@@ -509,7 +681,50 @@
         }
 
         function roleBadgeClass(role) {
-            return 'role-badge role-' + role;
+            const builtIn = ['admin', 'operator', 'viewer'];
+            if (builtIn.includes(role)) return 'role-badge role-' + role;
+            return 'role-badge role-custom';
+        }
+
+        // ---- Populate role <select> dropdowns ----
+        function populateRoleSelects(roles) {
+            const createSelect = document.getElementById('new-role');
+            const editSelect = document.getElementById('edit-role');
+
+            // Clear existing options (keep "keep current" in edit)
+            createSelect.innerHTML = '';
+            editSelect.innerHTML = '<option value="">— Keep current —</option>';
+
+            roles.forEach(r => {
+                const suffix = r.is_builtin ? '' : ' (custom)';
+                const opt1 = new Option(r.name + suffix, r.name);
+                const opt2 = new Option(r.name + suffix, r.name);
+                createSelect.appendChild(opt1);
+                editSelect.appendChild(opt2);
+            });
+        }
+
+        // ---- Permission checkboxes ----
+        function renderPermissionCheckboxes(containerId, selectedPerms) {
+            const container = document.getElementById(containerId);
+            container.innerHTML = '';
+            allPermissions.forEach(p => {
+                const checked = selectedPerms.includes(p.id) ? 'checked' : '';
+                container.innerHTML += `
+                    <div class="perm-checkbox">
+                        <input type="checkbox" id="${containerId}-${p.id}" value="${p.id}" ${checked}>
+                        <label for="${containerId}-${p.id}">
+                            <strong>${p.id}</strong>
+                            <span class="perm-desc">${escapeHtml(p.description)}</span>
+                        </label>
+                    </div>
+                `;
+            });
+        }
+
+        function getCheckedPermissions(containerId) {
+            const checks = document.querySelectorAll('#' + containerId + ' input[type="checkbox"]:checked');
+            return Array.from(checks).map(cb => cb.value);
         }
 
         // ---- API calls ----
@@ -648,26 +863,179 @@
                 });
         }
 
+        // ---- Roles reference + select population ----
         function loadRoles() {
             fetch('/api/v1/roles')
                 .then(r => r.json())
                 .then(roles => {
+                    allRoles = roles;
+                    populateRoleSelects(roles);
+
+                    // Render role reference
                     const container = document.getElementById('roles-list');
                     container.innerHTML = '';
                     roles.forEach(role => {
-                        const cardClass = role.name === 'admin' ? 'admin-card' :
-                            role.name === 'operator' ? 'operator-card' : 'viewer-card';
+                        let cardClass = 'custom-card';
+                        if (role.name === 'admin') cardClass = 'admin-card';
+                        else if (role.name === 'operator') cardClass = 'operator-card';
+                        else if (role.name === 'viewer') cardClass = 'viewer-card';
+
+                        const badge = role.is_builtin
+                            ? '<span class="badge-builtin">Built-in</span>'
+                            : '<span class="badge-custom">Custom</span>';
                         const permsHtml = role.permissions.map(p => `<span class="perm-tag">${p}</span>`).join('');
+                        const actions = role.is_builtin ? '' : `
+                            <div class="role-actions">
+                                <button class="btn btn-sm btn-warning" onclick='showEditRoleModal(${role.id}, ${JSON.stringify(role.name)}, ${JSON.stringify(role.description || "")}, ${JSON.stringify(role.permissions)})'>Edit</button>
+                                <button class="btn btn-sm btn-danger" onclick="deleteRole(${role.id}, '${escapeHtml(role.name)}')">Delete</button>
+                            </div>
+                        `;
                         container.innerHTML += `
                             <div class="role-card ${cardClass}">
-                                <h4>${role.name}</h4>
-                                <p>${role.description}</p>
+                                <h4>${escapeHtml(role.name)} ${badge}</h4>
+                                <p>${escapeHtml(role.description)}</p>
                                 <div class="perm-list">${permsHtml}</div>
+                                ${actions}
                             </div>
                         `;
                     });
                 })
                 .catch(err => console.error('Error loading roles:', err));
+        }
+
+        // ---- Permissions ----
+        function loadPermissions() {
+            return fetch('/api/v1/permissions')
+                .then(r => r.json())
+                .then(data => {
+                    allPermissions = data.permissions || [];
+                })
+                .catch(err => console.error('Error loading permissions:', err));
+        }
+
+        // ---- Custom Roles ----
+        function loadCustomRoles() {
+            fetch('/api/v1/custom-roles')
+                .then(r => r.json())
+                .then(data => {
+                    const roles = data.roles || [];
+                    const container = document.getElementById('custom-roles-list');
+                    const customRoles = roles.filter(r => !r.is_builtin);
+                    if (customRoles.length === 0) {
+                        container.innerHTML = '<p style="color:#999;text-align:center;">No custom roles defined yet.</p>';
+                        return;
+                    }
+                    container.innerHTML = '';
+                    customRoles.forEach(role => {
+                        const permsHtml = role.permissions.map(p => `<span class="perm-tag">${p}</span>`).join('');
+                        container.innerHTML += `
+                            <div class="role-card custom-card">
+                                <h4>${escapeHtml(role.name)} <span class="badge-custom">Custom</span></h4>
+                                <p>${escapeHtml(role.description || '')}</p>
+                                <div class="perm-list">${permsHtml}</div>
+                                <div class="role-actions">
+                                    <button class="btn btn-sm btn-warning" onclick='showEditRoleModal(${role.id}, ${JSON.stringify(role.name)}, ${JSON.stringify(role.description || "")}, ${JSON.stringify(role.permissions)})'>Edit</button>
+                                    <button class="btn btn-sm btn-danger" onclick="deleteRole(${role.id}, '${escapeHtml(role.name)}')">Delete</button>
+                                </div>
+                            </div>
+                        `;
+                    });
+                })
+                .catch(err => console.error('Error loading custom roles:', err));
+        }
+
+        function createRole(e) {
+            e.preventDefault();
+            const perms = getCheckedPermissions('create-perm-grid');
+            if (perms.length === 0) {
+                showAlert('Select at least one permission', 'danger');
+                return;
+            }
+
+            const data = {
+                name: document.getElementById('role-name').value.trim(),
+                description: document.getElementById('role-description').value.trim(),
+                permissions: perms
+            };
+
+            fetch('/api/v1/custom-roles', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            })
+                .then(r => r.json().then(body => ({ ok: r.ok, body })))
+                .then(({ ok, body }) => {
+                    if (!ok) {
+                        showAlert(body.error || 'Failed to create role', 'danger');
+                        return;
+                    }
+                    showAlert('Custom role "' + data.name + '" created', 'success');
+                    closeModal('create-role-modal');
+                    refreshAllRoleData();
+                })
+                .catch(err => {
+                    console.error('Error creating role:', err);
+                    showAlert('Error creating role', 'danger');
+                });
+        }
+
+        function updateRole(e) {
+            e.preventDefault();
+            const id = document.getElementById('edit-role-id').value;
+            const perms = getCheckedPermissions('edit-perm-grid');
+            if (perms.length === 0) {
+                showAlert('Select at least one permission', 'danger');
+                return;
+            }
+
+            const data = {
+                description: document.getElementById('edit-role-description').value.trim(),
+                permissions: perms
+            };
+
+            fetch('/api/v1/custom-roles/' + id, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            })
+                .then(r => r.json().then(body => ({ ok: r.ok, body })))
+                .then(({ ok, body }) => {
+                    if (!ok) {
+                        showAlert(body.error || 'Failed to update role', 'danger');
+                        return;
+                    }
+                    showAlert('Role updated successfully', 'success');
+                    closeModal('edit-role-modal');
+                    refreshAllRoleData();
+                })
+                .catch(err => {
+                    console.error('Error updating role:', err);
+                    showAlert('Error updating role', 'danger');
+                });
+        }
+
+        function deleteRole(id, name) {
+            if (!confirm('Delete custom role "' + name + '"? Users assigned this role will need to be reassigned.')) return;
+
+            fetch('/api/v1/custom-roles/' + id, { method: 'DELETE' })
+                .then(r => r.json().then(body => ({ ok: r.ok, body })))
+                .then(({ ok, body }) => {
+                    if (!ok) {
+                        showAlert(body.error || 'Failed to delete role', 'danger');
+                        return;
+                    }
+                    showAlert('Role "' + name + '" deleted', 'success');
+                    refreshAllRoleData();
+                })
+                .catch(err => {
+                    console.error('Error deleting role:', err);
+                    showAlert('Error deleting role', 'danger');
+                });
+        }
+
+        function refreshAllRoleData() {
+            loadRoles();
+            loadCustomRoles();
         }
 
         function escapeHtml(text) {
@@ -678,8 +1046,12 @@
 
         // ---- Init ----
         document.addEventListener('DOMContentLoaded', function () {
-            loadUsers();
-            loadRoles();
+            // Load permissions first (needed for role modals), then everything else
+            loadPermissions().then(() => {
+                loadUsers();
+                loadRoles();
+                loadCustomRoles();
+            });
         });
     </script>
 </body>

@@ -152,8 +152,8 @@
         <a href="/manage/inventory">Inventory</a>
         <a href="/manage/executions">Executions</a>
         <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
-        {{if .IsAdmin}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .IsAdmin}}<a href="/manage/users">Users</a>{{end}}
+        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
+        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
     </div>
 
     <div class="container">
@@ -206,12 +206,14 @@
                 <a href="/manage/scheduled-jobs" class="btn">Manage Schedules</a>
                 <a href="/manage/scheduled-jobs" class="btn btn-secondary">Create Schedule</a>
             </div>
-            {{if .IsAdmin}}
+            {{if .CanManageSettings}}
             <div class="action-card">
                 <h3>System Settings</h3>
                 <p>Configure system-wide settings and preferences.</p>
                 <a href="/manage/settings" class="btn">System Settings</a>
             </div>
+            {{end}}
+            {{if .CanManageUsers}}
             <div class="action-card">
                 <h3>User Management</h3>
                 <p>Manage users and their roles. Control who can access what.</p>

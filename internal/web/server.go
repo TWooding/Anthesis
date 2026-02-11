@@ -34,6 +34,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/web/database"
 	"github.com/twooding/anthesis/internal/web/handlers"
+	"github.com/twooding/anthesis/internal/web/models"
 	"github.com/twooding/anthesis/internal/web/routes"
 )
 
@@ -65,6 +66,7 @@ type Server struct {
 	hostStatuses      map[string]string
 	hostStatMu        sync.RWMutex
 	config            *config.Service
+	roleStore         *models.RoleStore
 }
 
 // NewServer creates a new web server instance
@@ -143,7 +145,17 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	}
 
 	// Initialize handlers
-	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager, server.getHostStatus)
+	roleStore := models.NewRoleStore()
+	models.DefaultStore = roleStore
+	server.roleStore = roleStore
+
+	// Load custom roles from database
+	if err := database.LoadCustomRoles(db, roleStore, logger); err != nil {
+		logger.Warn("Failed to load custom roles from database", "error", err)
+		// Continue anyway - built-in roles are still available
+	}
+
+	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager, server.getHostStatus, roleStore)
 
 	// Load hosts from database initially
 	if err := server.loadDatabaseHostsIntoInventory(); err != nil {
@@ -183,6 +195,34 @@ func (s *Server) handleDiagnosticError(err error) gin.H {
 	return gin.H{"error": err.Error()}
 }
 
+// pageContext builds a gin.H with standard fields (Role, IsAdmin, and all
+// permission booleans) for any page template. Extra key/values can be passed
+// in via the pairs vararg (key string, value any, key string, value any, …).
+func (s *Server) pageContext(c *gin.Context, pairs ...any) gin.H {
+	session := sessions.Default(c)
+	role, _ := session.Get("role").(string)
+
+	ctx := gin.H{
+		"Role":    role,
+		"IsAdmin": role == "admin",
+	}
+
+	// Merge permission flags from RoleStore
+	if s.roleStore != nil {
+		for k, v := range s.roleStore.TemplateContext(role) {
+			ctx[k] = v
+		}
+	}
+
+	// Merge caller-supplied pairs
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if key, ok := pairs[i].(string); ok {
+			ctx[key] = pairs[i+1]
+		}
+	}
+	return ctx
+}
+
 // Implement ServerInterface methods by delegating to handlers
 
 func (s *Server) LoginPage(c *gin.Context) {
@@ -206,10 +246,8 @@ func (s *Server) Dashboard(c *gin.Context) {
 func (s *Server) ManageUsers(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
-	c.HTML(http.StatusOK, "users.html", gin.H{
-		"Title": "User Management",
-		"User":  username,
-	})
+	ctx := s.pageContext(c, "Title", "User Management", "User", username)
+	c.HTML(http.StatusOK, "users.html", ctx)
 }
 
 func (s *Server) ListUsers(c *gin.Context) {
@@ -230,6 +268,28 @@ func (s *Server) DeleteUser(c *gin.Context) {
 
 func (s *Server) GetRoles(c *gin.Context) {
 	s.handlers.Users.GetRoles(c)
+}
+
+// --- Custom Role Management delegates ---
+
+func (s *Server) ListAllRoles(c *gin.Context) {
+	s.handlers.Roles.ListRoles(c)
+}
+
+func (s *Server) ListPermissions(c *gin.Context) {
+	s.handlers.Roles.ListPermissions(c)
+}
+
+func (s *Server) CreateRole(c *gin.Context) {
+	s.handlers.Roles.CreateRole(c)
+}
+
+func (s *Server) UpdateRole(c *gin.Context) {
+	s.handlers.Roles.UpdateRole(c)
+}
+
+func (s *Server) DeleteRole(c *gin.Context) {
+	s.handlers.Roles.DeleteRole(c)
 }
 
 // getStatsHandler is an HTTP handler that returns dashboard statistics as JSON
@@ -1947,68 +2007,50 @@ func (s *Server) ListSSHKeys(c *gin.Context) {
 
 // managePlaybooks serves the playbooks management page
 func (s *Server) ManagePlaybooks(c *gin.Context) {
-	session := sessions.Default(c)
-	role := session.Get("role")
-	c.HTML(http.StatusOK, "manage.html", gin.H{
-		"Title":   "Playbook Management",
-		"Content": "Here you can view, create, edit, and manage your infrastructure playbooks. Upload new playbooks, modify existing ones, and organize them by categories.",
-		"Role":    role,
-		"IsAdmin": role == "admin",
-	})
+	c.HTML(http.StatusOK, "manage.html", s.pageContext(c,
+		"Title", "Playbook Management",
+		"Content", "Here you can view, create, edit, and manage your infrastructure playbooks. Upload new playbooks, modify existing ones, and organize them by categories.",
+	))
 }
 
 // manageInventory serves the inventory management page
 func (s *Server) ManageInventory(c *gin.Context) {
-	session := sessions.Default(c)
-	role := session.Get("role")
-	c.HTML(http.StatusOK, "manage.html", gin.H{
-		"Title":   "Inventory Management",
-		"Content": "Manage your infrastructure inventory. Add new hosts, update connection details, organize hosts into groups, and monitor host status.",
-		"Role":    role,
-		"IsAdmin": role == "admin",
-	})
+	c.HTML(http.StatusOK, "manage.html", s.pageContext(c,
+		"Title", "Inventory Management",
+		"Content", "Manage your infrastructure inventory. Add new hosts, update connection details, organize hosts into groups, and monitor host status.",
+	))
 }
 
 // manageExecutions serves the execution history page
 func (s *Server) ManageExecutions(c *gin.Context) {
-	session := sessions.Default(c)
-	role := session.Get("role")
-	c.HTML(http.StatusOK, "manage.html", gin.H{
-		"Title":   "Execution History",
-		"Content": "View the history of playbook executions. See execution status, logs, timing information, and troubleshoot failed runs.",
-		"Role":    role,
-		"IsAdmin": role == "admin",
-	})
+	c.HTML(http.StatusOK, "manage.html", s.pageContext(c,
+		"Title", "Execution History",
+		"Content", "View the history of playbook executions. See execution status, logs, timing information, and troubleshoot failed runs.",
+	))
 }
 
 // manageScheduledJobs serves the scheduled jobs management page
 func (s *Server) ManageScheduledJobs(c *gin.Context) {
-	session := sessions.Default(c)
-	role := session.Get("role")
-	c.HTML(http.StatusOK, "scheduled-jobs.html", gin.H{
-		"Title":   "Scheduled Jobs Management",
-		"Role":    role,
-		"IsAdmin": role == "admin",
-	})
+	c.HTML(http.StatusOK, "scheduled-jobs.html", s.pageContext(c,
+		"Title", "Scheduled Jobs Management",
+	))
 }
 
 // manageSettings serves the system settings page
 func (s *Server) ManageSettings(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
-	role := session.Get("role")
 
 	// Get current config
 	cfg := s.config.Get()
 
-	c.HTML(http.StatusOK, "manage.html", gin.H{
-		"Title":      "System Settings",
-		"User":       username,
-		"Role":       role,
-		"IsAdmin":    true, // Only admins can access this page
-		"IsSettings": true, // Flag to render settings specific content
-		"Config":     cfg,
-	})
+	ctx := s.pageContext(c,
+		"Title", "System Settings",
+		"User", username,
+		"IsSettings", true,
+		"Config", cfg,
+	)
+	c.HTML(http.StatusOK, "manage.html", ctx)
 }
 
 // UpdateSettings updates the system configuration
@@ -2100,6 +2142,16 @@ func (s *Server) restartComponentsAfterReset() {
 		}
 		if s.handlers.Users != nil {
 			s.handlers.Users.UpdateDatabase(s.db)
+		}
+		if s.handlers.Roles != nil {
+			s.handlers.Roles.UpdateDatabase(s.db)
+		}
+	}
+
+	// Reload custom roles from the (potentially reset) database
+	if s.roleStore != nil {
+		if err := database.LoadCustomRoles(s.db, s.roleStore, s.logger); err != nil {
+			s.logger.Warn("Failed to reload custom roles after reset", "error", err)
 		}
 	}
 
