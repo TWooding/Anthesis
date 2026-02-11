@@ -256,6 +256,7 @@
             </div>
             {{else if eq .Title "Inventory Management"}}
             <button class="btn" onclick="showAddHostModal()">Add New Host</button>
+            <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import from YAML</button>
             <div class="form-group">
                 <label for="selector-filter">Filter by Selector:</label>
                 <input type="text" id="selector-filter" placeholder="e.g., role=web">
@@ -426,6 +427,28 @@
         </div>
     </div>
 
+    <div id="import-inventory-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h3>Import Inventory from YAML</h3>
+            <form id="import-inventory-form">
+                <div class="form-group">
+                    <label for="import-inventory-file">Select YAML File (.yaml or .yml):</label>
+                    <input type="file" id="import-inventory-file" accept=".yaml,.yml" required>
+                </div>
+                <div id="import-inventory-preview" style="display: none; margin-bottom: 1rem;">
+                    <label>Preview:</label>
+                    <div style="background: #f4f4f4; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto;">
+                        <strong>File:</strong> <span id="import-inventory-preview-file"></span><br>
+                        <strong>Inventories found:</strong> <span id="import-inventory-preview-count"></span><br>
+                        <div id="import-inventory-preview-details"></div>
+                    </div>
+                </div>
+                <button type="submit" class="btn" style="background-color: #28a745;">Import Inventory</button>
+            </form>
+        </div>
+    </div>
+
     <div id="import-playbook-modal" class="modal">
         <div class="modal-content">
             <span class="close" onclick="closeModal()">&times;</span>
@@ -575,6 +598,69 @@
                 });
         }
 
+        function showImportInventoryModal() {
+            document.getElementById('import-inventory-form').reset();
+            document.getElementById('import-inventory-preview').style.display = 'none';
+            document.getElementById('import-inventory-modal').style.display = 'block';
+        }
+
+        // Preview inventory YAML file when selected
+        document.getElementById('import-inventory-file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) {
+                document.getElementById('import-inventory-preview').style.display = 'none';
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                const content = ev.target.result;
+                // Count inventory documents by looking for kind: Inventory
+                const inventoryMatches = content.match(/kind:\s*Inventory/g);
+                const count = inventoryMatches ? inventoryMatches.length : 0;
+                // Extract inventory names
+                const nameMatches = [...content.matchAll(/kind:\s*Inventory[\s\S]*?name:\s*(.+)/gm)];
+                let details = '';
+                if (nameMatches.length > 0) {
+                    details = nameMatches.map(m => '<br>&bull; ' + m[1].trim()).join('');
+                }
+                document.getElementById('import-inventory-preview-file').textContent = file.name;
+                document.getElementById('import-inventory-preview-count').textContent = count;
+                document.getElementById('import-inventory-preview-details').innerHTML = details;
+                document.getElementById('import-inventory-preview').style.display = 'block';
+            };
+            reader.readAsText(file);
+        });
+
+        document.getElementById('import-inventory-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const fileInput = document.getElementById('import-inventory-file');
+            const file = fileInput.files[0];
+            if (!file) {
+                alert('Please select a YAML file.');
+                return;
+            }
+            const formData = new FormData();
+            formData.append('file', file);
+            fetch('/api/v1/inventory/import', {
+                method: 'POST',
+                body: formData
+            })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error: ' + formatError(result.error));
+                    } else {
+                        alert(result.message || 'Inventory imported successfully.');
+                        closeModal();
+                        loadInventory();
+                    }
+                })
+                .catch(error => {
+                    console.error('Error importing inventory:', error);
+                    alert('Error importing inventory');
+                });
+        });
+
         function showAddHostModal() {
             editingHostId = null;
             document.getElementById('host-modal-title').textContent = 'Add Host';
@@ -645,6 +731,7 @@
             document.getElementById('host-modal').style.display = 'none';
             document.getElementById('plan-modal').style.display = 'none';
             document.getElementById('import-playbook-modal').style.display = 'none';
+            document.getElementById('import-inventory-modal').style.display = 'none';
         }
 
         document.getElementById('playbook-form').addEventListener('submit', function (e) {

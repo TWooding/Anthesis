@@ -1,12 +1,14 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +33,7 @@ import (
 	"github.com/twooding/anthesis/internal/web/database"
 	"github.com/twooding/anthesis/internal/web/handlers"
 	"github.com/twooding/anthesis/internal/web/routes"
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed templates/*.html
@@ -381,6 +384,140 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	id, _ := result.LastInsertId()
 	s.logger.Info("Playbook imported from YAML file", "name", name, "id", id, "file", header.Filename)
 	c.JSON(http.StatusCreated, gin.H{"id": id, "name": name, "message": "Playbook imported successfully"})
+}
+
+// ImportInventory imports hosts from an uploaded YAML inventory file into the database
+func (s *Server) ImportInventory(c *gin.Context) {
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "No file uploaded or invalid form field. Use 'file' as the form field name."})
+		return
+	}
+	defer file.Close()
+
+	// Validate file extension
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	if ext != ".yaml" && ext != ".yml" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Only .yaml or .yml files are supported"})
+		return
+	}
+
+	// Read file content with a size limit (1MB)
+	const maxSize = 1 << 20
+	if header.Size > maxSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "File too large. Maximum size is 1MB."})
+		return
+	}
+
+	data, err := io.ReadAll(file)
+	if err != nil {
+		s.logger.Error("Failed to read uploaded inventory file", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read uploaded file"})
+		return
+	}
+
+	// Parse YAML documents to extract inventory configs
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var configs []inventory.InventoryConfig
+	for {
+		var config inventory.InventoryConfig
+		if err := decoder.Decode(&config); err != nil {
+			if err == io.EOF {
+				break
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse YAML: " + err.Error()})
+			return
+		}
+		if config.Kind != "Inventory" {
+			continue
+		}
+		if config.Metadata.Name == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Inventory metadata.name is required"})
+			return
+		}
+		configs = append(configs, config)
+	}
+
+	if len(configs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "No Inventory documents found in the YAML file"})
+		return
+	}
+
+	imported := 0
+	updated := 0
+	skipped := 0
+
+	for _, config := range configs {
+		for _, host := range config.Hosts {
+			// Default port
+			port := host.Port
+			if port == 0 {
+				port = 22
+			}
+
+			groupsStr := strings.Join(host.Groups, ",")
+
+			// Serialize metadata and tags to JSON
+			metadataJSON := "{}"
+			if len(host.Metadata) > 0 {
+				if b, err := json.Marshal(host.Metadata); err == nil {
+					metadataJSON = string(b)
+				}
+			}
+
+			tagsJSON := "{}"
+			if len(host.Tags) > 0 {
+				if b, err := json.Marshal(host.Tags); err == nil {
+					tagsJSON = string(b)
+				}
+			}
+
+			// Use address from host, default to host ID if empty
+			address := host.Address
+			if address == "" {
+				address = host.ID
+			}
+
+			// Check if host already exists in database
+			var existingID string
+			err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", host.ID).Scan(&existingID)
+			if err == nil {
+				// Host exists — update it
+				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+					address, port, host.User, host.Password, host.SudoPassword, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, host.ID)
+				if err != nil {
+					s.logger.Error("Failed to update host during inventory import", "host_id", host.ID, "error", err)
+					skipped++
+					continue
+				}
+				updated++
+			} else {
+				// Insert new host
+				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					host.ID, address, port, host.User, host.Password, host.SudoPassword, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType)
+				if err != nil {
+					s.logger.Error("Failed to insert host during inventory import", "host_id", host.ID, "error", err)
+					skipped++
+					continue
+				}
+				imported++
+			}
+		}
+	}
+
+	// Reload database hosts into the inventory manager
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts after inventory import", "error", err)
+	}
+
+	s.logger.Info("Inventory imported from YAML file", "file", header.Filename, "imported", imported, "updated", updated, "skipped", skipped)
+	c.JSON(http.StatusOK, gin.H{
+		"message":  fmt.Sprintf("Inventory import complete: %d imported, %d updated, %d skipped", imported, updated, skipped),
+		"imported": imported,
+		"updated":  updated,
+		"skipped":  skipped,
+	})
 }
 
 // getPlaybook retrieves a single playbook
