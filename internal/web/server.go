@@ -30,10 +30,10 @@ import (
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
+	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/web/database"
 	"github.com/twooding/anthesis/internal/web/handlers"
 	"github.com/twooding/anthesis/internal/web/routes"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed templates/*.html

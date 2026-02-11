@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/logger"
-	"gopkg.in/yaml.v3"
 )
 
 // NewInventory creates a new inventory instance
@@ -57,10 +57,10 @@ type Host struct {
 }
 
 // UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields
-func (h *Host) UnmarshalYAML(value *yaml.Node) error {
+func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	// First, try to unmarshal into a map to handle both old and new formats
 	var raw map[string]interface{}
-	if err := value.Decode(&raw); err != nil {
+	if err := unmarshal(&raw); err != nil {
 		return err
 	}
 
@@ -188,11 +188,11 @@ type InventoryConfig struct {
 }
 
 // UnmarshalYAML custom unmarshaler for InventoryConfig to handle host range expansion
-func (c *InventoryConfig) UnmarshalYAML(value *yaml.Node) error {
+func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	// First decode normally
 	type alias InventoryConfig
 	var a alias
-	if err := value.Decode(&a); err != nil {
+	if err := unmarshal(&a); err != nil {
 		return err
 	}
 	*c = InventoryConfig(a)

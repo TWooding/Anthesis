@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/diagnostic"
-	"gopkg.in/yaml.v3"
 )
 
 // Playbook represents the main configuration structure
@@ -87,8 +87,7 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 				if err != nil {
 					return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
 				}
-				decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes))
-				decoder2.KnownFields(true)
+				decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
 				if err := decoder2.Decode(&pb); err != nil {
 					return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
 				}
