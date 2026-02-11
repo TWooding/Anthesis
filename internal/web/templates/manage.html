@@ -256,6 +256,7 @@
             </div>
             {{else if eq .Title "Inventory Management"}}
             <button class="btn" onclick="showAddHostModal()">Add New Host</button>
+            <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">Add Host Range</button>
             <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import from YAML</button>
             <div class="form-group">
                 <label for="selector-filter">Filter by Selector:</label>
@@ -423,6 +424,89 @@
                     <textarea id="host-tags" rows="3" placeholder='{"key": "value"}'></textarea>
                 </div>
                 <button type="submit" class="btn">Save Host</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="host-range-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h3 id="host-range-modal-title">Add Host Range</h3>
+            <form id="host-range-form">
+                <div class="form-group">
+                    <label for="range-prefix">Host Prefix:</label>
+                    <input type="text" id="range-prefix" required placeholder="e.g., web-server-">
+                    <small style="color: #666;">Hosts will be named prefix + number, e.g., web-server-01</small>
+                </div>
+                <div style="display: flex; gap: 1rem;">
+                    <div class="form-group" style="flex: 1;">
+                        <label for="range-start">Start:</label>
+                        <input type="number" id="range-start" value="1" min="0" required>
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label for="range-end">End:</label>
+                        <input type="number" id="range-end" value="10" min="0" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="range-port">Port:</label>
+                    <input type="number" id="range-port" value="22">
+                </div>
+                <div class="form-group">
+                    <label for="range-user">User:</label>
+                    <input type="text" id="range-user">
+                </div>
+                <div class="form-group">
+                    <label for="range-password">SSH Password (optional):</label>
+                    <input type="password" id="range-password">
+                </div>
+                <div class="form-group">
+                    <label for="range-sudo-password">Sudo Password (optional):</label>
+                    <input type="password" id="range-sudo-password">
+                </div>
+                <div class="form-group">
+                    <label for="range-key-file">Key File:</label>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <select id="range-key-file-select"
+                            onchange="document.getElementById('range-key-file').value = this.value" style="flex: 1;">
+                            <option value="">Select a key...</option>
+                        </select>
+                        <button type="button" class="btn" style="padding: 0.5rem;" onclick="loadSSHKeysForRange()"
+                            title="Refresh Keys">&#x1f504;</button>
+                    </div>
+                    <input type="text" id="range-key-file" placeholder="Or enter path manually"
+                        style="margin-top: 0.5rem;">
+                </div>
+                <div class="form-group">
+                    <label for="range-auth-method">Auth Method:</label>
+                    <select id="range-auth-method">
+                        <option value="password">Password</option>
+                        <option value="key">Key</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="range-groups">Groups:</label>
+                    <input type="text" id="range-groups">
+                </div>
+                <div class="form-group">
+                    <label for="range-connector-type">Connector Type:</label>
+                    <select id="range-connector-type">
+                        <option value="">Default (SSH)</option>
+                        <option value="ssh">SSH</option>
+                        <option value="winrm">WinRM</option>
+                        <option value="local">Local</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="range-metadata">Metadata (JSON):</label>
+                    <textarea id="range-metadata" rows="3" placeholder='{"key": "value"}'></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="range-tags">Tags (JSON):</label>
+                    <textarea id="range-tags" rows="3" placeholder='{"key": "value"}'></textarea>
+                </div>
+                <input type="hidden" id="range-editing-id" value="">
+                <button type="submit" class="btn">Save Host Range</button>
             </form>
         </div>
     </div>
@@ -694,6 +778,143 @@
                 .catch(err => console.error("Failed to load keys", err));
         }
 
+        function loadSSHKeysForRange() {
+            fetch('/api/v1/ssh-keys')
+                .then(response => response.json())
+                .then(data => {
+                    const select = document.getElementById('range-key-file-select');
+                    select.innerHTML = '<option value="">Select a key...</option>';
+                    data.keys.forEach(key => {
+                        const opt = document.createElement('option');
+                        opt.value = key;
+                        opt.textContent = key.split(/[\\/]/).pop();
+                        select.appendChild(opt);
+                    });
+                })
+                .catch(err => console.error("Failed to load keys for range", err));
+        }
+
+        function showAddHostRangeModal() {
+            document.getElementById('host-range-modal-title').textContent = 'Add Host Range';
+            document.getElementById('host-range-form').reset();
+            document.getElementById('range-editing-id').value = '';
+            document.getElementById('range-prefix').readOnly = false;
+            document.getElementById('range-start').readOnly = false;
+            document.getElementById('range-end').readOnly = false;
+            document.getElementById('host-range-modal').style.display = 'block';
+            loadSSHKeysForRange();
+        }
+
+        function showEditHostRangeModal(rangeId) {
+            loadSSHKeysForRange();
+            const selector = document.getElementById('selector-filter').value.trim();
+            const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    const range = data.hosts.find(h => h.id === rangeId && h.type === 'range');
+                    if (!range) return;
+                    if (range.source === 'yaml') {
+                        alert('YAML-defined host ranges cannot be edited through the web interface. Please edit the inventories file directly.');
+                        return;
+                    }
+                    document.getElementById('host-range-modal-title').textContent = 'Edit Host Range';
+                    document.getElementById('range-editing-id').value = rangeId;
+                    document.getElementById('range-prefix').value = range.prefix;
+                    document.getElementById('range-prefix').readOnly = true;
+                    document.getElementById('range-start').value = range.start;
+                    document.getElementById('range-start').readOnly = true;
+                    document.getElementById('range-end').value = range.end;
+                    document.getElementById('range-end').readOnly = true;
+                    document.getElementById('range-port').value = range.port || 22;
+                    document.getElementById('range-user').value = range.user || '';
+                    document.getElementById('range-key-file').value = range.key_file || '';
+                    document.getElementById('range-auth-method').value = range.auth_method || 'password';
+                    document.getElementById('range-groups').value = range.groups || '';
+                    document.getElementById('range-connector-type').value = range.connector_type || '';
+                    document.getElementById('range-metadata').value = range.metadata || '';
+                    document.getElementById('range-tags').value = range.tags || '';
+                    document.getElementById('host-range-modal').style.display = 'block';
+                });
+        }
+
+        document.getElementById('host-range-form').addEventListener('submit', function (e) {
+            e.preventDefault();
+            const editingId = document.getElementById('range-editing-id').value;
+            const data = {
+                prefix: document.getElementById('range-prefix').value,
+                start: parseInt(document.getElementById('range-start').value),
+                end: parseInt(document.getElementById('range-end').value),
+                port: parseInt(document.getElementById('range-port').value),
+                user: document.getElementById('range-user').value,
+                password: document.getElementById('range-password').value,
+                sudo_password: document.getElementById('range-sudo-password').value,
+                key_file: document.getElementById('range-key-file').value,
+                auth_method: document.getElementById('range-auth-method').value,
+                groups: document.getElementById('range-groups').value,
+                connector_type: document.getElementById('range-connector-type').value,
+                metadata: document.getElementById('range-metadata').value,
+                tags: document.getElementById('range-tags').value
+            };
+
+            let method, url;
+            if (editingId) {
+                method = 'PUT';
+                url = `/api/v1/inventory/range/${encodeURIComponent(editingId)}`;
+            } else {
+                method = 'POST';
+                url = '/api/v1/inventory/range';
+            }
+
+            fetch(url, {
+                method: method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error: ' + formatError(result.error));
+                    } else {
+                        alert(result.message);
+                        closeModal();
+                        const selector = document.getElementById('selector-filter').value.trim();
+                        loadInventory(selector);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error saving host range:', error);
+                    alert('Error saving host range');
+                });
+        });
+
+        function deleteHostRange(rangeId) {
+            const selector = document.getElementById('selector-filter').value.trim();
+            const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    const range = data.hosts.find(h => h.id === rangeId && h.type === 'range');
+                    if (range && range.source === 'yaml') {
+                        alert('YAML-defined host ranges cannot be deleted through the web interface. Please edit the inventories file directly.');
+                        return;
+                    }
+                    if (confirm(`Are you sure you want to delete host range "${rangeId}"? This will remove all ${range ? range.count : ''} hosts in this range.`)) {
+                        fetch(`/api/v1/inventory/range/${encodeURIComponent(rangeId)}`, { method: 'DELETE' })
+                            .then(response => response.json())
+                            .then(result => {
+                                if (result.error) {
+                                    alert('Error: ' + formatError(result.error));
+                                } else {
+                                    alert(result.message);
+                                    const selector = document.getElementById('selector-filter').value.trim();
+                                    loadInventory(selector);
+                                }
+                            });
+                    }
+                });
+        }
+
         function showEditHostModal(id) {
             // Find the host in the current list
             loadSSHKeys();
@@ -729,6 +950,7 @@
         function closeModal() {
             document.getElementById('playbook-modal').style.display = 'none';
             document.getElementById('host-modal').style.display = 'none';
+            document.getElementById('host-range-modal').style.display = 'none';
             document.getElementById('plan-modal').style.display = 'none';
             document.getElementById('import-playbook-modal').style.display = 'none';
             document.getElementById('import-inventory-modal').style.display = 'none';
@@ -850,16 +1072,25 @@
 
                         if (host.type === 'range') {
                             item.style.borderLeftColor = '#28a745'; // Green for ranges
+                            const isYaml = host.source === 'yaml';
+
+                            // Build details like single hosts
+                            const rangeDetails = [];
+
+                            // Ranges don't have addresses, so skip address display
+                            if (host.user) rangeDetails.push(`<strong>User:</strong> ${host.user}`);
+
+                            const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
+                            rangeDetails.push(`<strong>Auth:</strong> ${authMethod}`);
+
+                            if (host.groups) rangeDetails.push(`<strong>Groups:</strong> ${host.groups}`);
+                            rangeDetails.push(`<strong>Status:</strong> ${host.status || 'unknown'}`);
+
                             item.innerHTML = `
-                                <h3>${host.id} <small>(Range)</small></h3>
-                                <p>
-                                    <strong>Count:</strong> ${host.count} | 
-                                    <strong>Prefix:</strong> ${host.prefix} | 
-                                    <strong>Range:</strong> ${host.start}..${host.end}
-                                </p>
-                                <p style="margin: 5px 0 0 0; font-size: 0.9em; color: #666;">
-                                    <em>Defined in YAML Inventory</em>
-                                </p>
+                                <h3>${host.id} <small style="color: #28a745;">(Range: ${host.count} hosts)</small> <small>(${host.source})</small></h3>
+                                <p>${rangeDetails.join(' | ')}</p>
+                                ${isYaml ? '' : `<button class="btn" onclick="showEditHostRangeModal('${host.id}')">Edit Range</button>
+                                <button class="btn btn-danger" onclick="deleteHostRange('${host.id}')">Delete Range</button>`}
                             `;
                         } else {
                             const isYaml = host.source === 'yaml';

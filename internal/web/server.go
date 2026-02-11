@@ -649,13 +649,50 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 			continue
 		}
 
+		// Use the first host as a representative for shared properties
+		rep := groupHosts[0]
+
+		// Check if addresses follow a pattern
+		addressPattern := s.detectAddressPattern(groupHosts)
+
+		// Build clean metadata (exclude internal keys)
+		cleanMeta := make(map[string]string)
+		for k, v := range rep.Metadata {
+			if !strings.HasPrefix(k, "_") {
+				cleanMeta[k] = v
+			}
+		}
+		metadataBytes, _ := json.Marshal(cleanMeta)
+		tagsBytes, _ := json.Marshal(rep.Tags)
+
+		source := "yaml"
+		if rep.Metadata != nil {
+			if srcVal, ok := rep.Metadata["_source"]; ok {
+				source = srcVal
+			}
+		}
+
+		// Determine overall status for the range
+		status := s.getRangeStatus(groupHosts)
+
 		result = append(result, gin.H{
-			"type":   "range",
-			"id":     def,
-			"prefix": prefix,
-			"start":  start,
-			"end":    end,
-			"count":  len(groupHosts),
+			"type":           "range",
+			"id":             def,
+			"prefix":         prefix,
+			"start":          start,
+			"end":            end,
+			"count":          len(groupHosts),
+			"address":        addressPattern,
+			"port":           rep.Port,
+			"user":           rep.User,
+			"key_file":       rep.KeyFile,
+			"auth_method":    rep.AuthMethod,
+			"groups":         strings.Join(rep.Groups, ","),
+			"connector_type": rep.ConnectorType,
+			"metadata":       string(metadataBytes),
+			"tags":           string(tagsBytes),
+			"source":         source,
+			"status":         status,
 		})
 	}
 
@@ -672,13 +709,45 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 			// Try to find a range
 			prefix, start, end, ok := findRange(singles, i)
 			if ok && end-start >= 2 { // Only group if at least 3 hosts
+				// Use the first host in the range as representative
+				rep := singles[i]
+				cleanMeta := make(map[string]string)
+				for k, v := range rep.Metadata {
+					if !strings.HasPrefix(k, "_") {
+						cleanMeta[k] = v
+					}
+				}
+				hMetaBytes, _ := json.Marshal(cleanMeta)
+				hTagsBytes, _ := json.Marshal(rep.Tags)
+				hSource := "yaml"
+				if rep.Metadata != nil {
+					if srcVal, ok := rep.Metadata["_source"]; ok {
+						hSource = srcVal
+					}
+				}
+				// Collect the range subgroup for status and address pattern
+				rangeSubgroup := singles[i : i+end-start+1]
+				hStatus := s.getRangeStatus(rangeSubgroup)
+				hAddressPattern := s.detectAddressPattern(rangeSubgroup)
+
 				result = append(result, gin.H{
-					"type":   "range",
-					"id":     fmt.Sprintf("%s[%0*d..%0*d]", prefix, len(fmt.Sprintf("%d", end)), start, len(fmt.Sprintf("%d", end)), end),
-					"prefix": prefix,
-					"start":  start,
-					"end":    end,
-					"count":  end - start + 1,
+					"type":           "range",
+					"id":             fmt.Sprintf("%s[%0*d..%0*d]", prefix, len(fmt.Sprintf("%d", end)), start, len(fmt.Sprintf("%d", end)), end),
+					"prefix":         prefix,
+					"start":          start,
+					"end":            end,
+					"count":          end - start + 1,
+					"address":        hAddressPattern,
+					"port":           rep.Port,
+					"user":           rep.User,
+					"key_file":       rep.KeyFile,
+					"auth_method":    rep.AuthMethod,
+					"groups":         strings.Join(rep.Groups, ","),
+					"connector_type": rep.ConnectorType,
+					"metadata":       string(hMetaBytes),
+					"tags":           string(hTagsBytes),
+					"source":         hSource,
+					"status":         hStatus,
 				})
 				i += end - start + 1
 			} else {
@@ -962,6 +1031,305 @@ func (s *Server) DeleteHost(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Host deleted successfully"})
+}
+
+// getRangeStatus determines the overall status for a group of hosts in a range
+func (s *Server) getRangeStatus(hosts []*inventory.Host) string {
+	if len(hosts) == 0 {
+		return "unknown"
+	}
+	reachable := 0
+	unreachable := 0
+	for _, h := range hosts {
+		status := s.getHostStatus(h.ID)
+		switch status {
+		case "reachable":
+			reachable++
+		case "unreachable":
+			unreachable++
+		}
+	}
+	total := len(hosts)
+	if reachable == total {
+		return "reachable"
+	}
+	if unreachable == total {
+		return "unreachable"
+	}
+	if reachable > 0 || unreachable > 0 {
+		return fmt.Sprintf("%d/%d reachable", reachable, total)
+	}
+	return "unknown"
+}
+
+// detectAddressPattern tries to detect if hosts in a range have sequential addresses
+func (s *Server) detectAddressPattern(hosts []*inventory.Host) string {
+	if len(hosts) < 2 {
+		return hosts[0].Address
+	}
+
+	// For ranges, don't show addresses since they don't have meaningful addresses
+	if _, ok := hosts[0].Metadata["_range_def"]; ok {
+		return ""
+	}
+
+	// Check if all addresses are the same
+	firstAddr := hosts[0].Address
+	allSame := true
+	for _, h := range hosts[1:] {
+		if h.Address != firstAddr {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		return firstAddr
+	}
+
+	// Try to detect sequential pattern (e.g., 192.168.1.101, 192.168.1.102, ...)
+	// This is a simple heuristic - look for the last number in the address
+	addrParts := make([]string, len(hosts))
+	numbers := make([]int, len(hosts))
+	
+	for i, h := range hosts {
+		addrParts[i] = h.Address
+		// Extract last number from address
+		parts := strings.Split(h.Address, ".")
+		if len(parts) >= 1 {
+			lastPart := parts[len(parts)-1]
+			if num, err := strconv.Atoi(lastPart); err == nil {
+				numbers[i] = num
+			} else {
+				return hosts[0].Address // Can't detect pattern
+			}
+		} else {
+			return hosts[0].Address
+		}
+	}
+
+	// Check if numbers are sequential
+	if len(numbers) >= 2 {
+		startNum := numbers[0]
+		sequential := true
+		for i, num := range numbers {
+			expected := startNum + i
+			if num != expected {
+				sequential = false
+				break
+			}
+		}
+		if sequential {
+			// Replace the last number with {num} pattern
+			baseAddr := strings.TrimSuffix(hosts[0].Address, fmt.Sprintf("%d", startNum))
+			return fmt.Sprintf("%s{num}", baseAddr)
+		}
+	}
+
+	// Fallback to showing first address
+	return hosts[0].Address
+}
+
+// AddHostRange creates a new host range in the database
+func (s *Server) AddHostRange(c *gin.Context) {
+	var req struct {
+		Prefix        string `json:"prefix" binding:"required"`
+		Start         int    `json:"start" binding:"required"`
+		End           int    `json:"end" binding:"required"`
+		Port          int    `json:"port"`
+		User          string `json:"user"`
+		Password      string `json:"password"`
+		SudoPassword  string `json:"sudo_password"`
+		KeyFile       string `json:"key_file"`
+		AuthMethod    string `json:"auth_method"`
+		Groups        string `json:"groups"`
+		Metadata      string `json:"metadata"`
+		Tags          string `json:"tags"`
+		ConnectorType string `json:"connector_type"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if req.Start > req.End {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Start must be less than or equal to end"})
+		return
+	}
+	if req.End-req.Start > 999 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Range too large (maximum 1000 hosts)"})
+		return
+	}
+	if req.Port == 0 {
+		req.Port = 22
+	}
+
+	// Build the range definition for metadata
+	padLen := len(fmt.Sprintf("%d", req.End))
+	rangeDef := fmt.Sprintf("%s[%0*d..%0*d]", req.Prefix, padLen, req.Start, padLen, req.End)
+
+	// Inject _range_def into metadata JSON
+	metaMap := make(map[string]string)
+	if req.Metadata != "" {
+		_ = json.Unmarshal([]byte(req.Metadata), &metaMap)
+	}
+	metaMap["_range_def"] = rangeDef
+	metaMap["_source"] = "database"
+	metaBytes, _ := json.Marshal(metaMap)
+	metadataJSON := string(metaBytes)
+
+	tagsJSON := req.Tags
+	if tagsJSON == "" {
+		tagsJSON = "{}"
+	}
+
+	created := 0
+	skipped := 0
+	for i := req.Start; i <= req.End; i++ {
+		hostID := fmt.Sprintf("%s%0*d", req.Prefix, padLen, i)
+		
+		// Host ranges don't have addresses - use empty string (will be treated as localhost)
+		hostAddress := ""
+
+		// Check if host already exists
+		var existingID string
+		err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", hostID).Scan(&existingID)
+		if err == nil {
+			skipped++
+			continue
+		}
+
+		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			hostID, hostAddress, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+		if err != nil {
+			s.logger.Error("Failed to create host in range", "host_id", hostID, "error", err)
+			continue
+		}
+		created++
+	}
+
+	// Reload inventory
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts", "error", err)
+	}
+
+	s.logger.Info("Host range created", "range", rangeDef, "created", created, "skipped", skipped)
+	c.JSON(http.StatusCreated, gin.H{
+		"message": fmt.Sprintf("Host range created: %d hosts added, %d skipped (already exist)", created, skipped),
+		"created": created,
+		"skipped": skipped,
+	})
+}
+
+// UpdateHostRange updates all hosts in a range
+func (s *Server) UpdateHostRange(c *gin.Context) {
+	rangeID := c.Param("id")
+
+	var req struct {
+		Port          int    `json:"port"`
+		User          string `json:"user"`
+		Password      string `json:"password"`
+		SudoPassword  string `json:"sudo_password"`
+		KeyFile       string `json:"key_file"`
+		AuthMethod    string `json:"auth_method"`
+		Groups        string `json:"groups"`
+		Metadata      string `json:"metadata"`
+		Tags          string `json:"tags"`
+		ConnectorType string `json:"connector_type"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if req.Port == 0 {
+		req.Port = 22
+	}
+
+	prefix, start, end, err := parseRangeDef(rangeID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid range ID: " + err.Error()})
+		return
+	}
+
+	// Build metadata with _range_def preserved
+	metaMap := make(map[string]string)
+	if req.Metadata != "" {
+		_ = json.Unmarshal([]byte(req.Metadata), &metaMap)
+	}
+	metaMap["_range_def"] = rangeID
+	metaMap["_source"] = "database"
+	metaBytes, _ := json.Marshal(metaMap)
+	metadataJSON := string(metaBytes)
+
+	tagsJSON := req.Tags
+	if tagsJSON == "" {
+		tagsJSON = "{}"
+	}
+
+	padLen := len(fmt.Sprintf("%d", end))
+	updated := 0
+	for i := start; i <= end; i++ {
+		hostID := fmt.Sprintf("%s%0*d", prefix, padLen, i)
+		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, hostID)
+		if err != nil {
+			s.logger.Error("Failed to update host in range", "host_id", hostID, "error", err)
+			continue
+		}
+		if rows, _ := result.RowsAffected(); rows > 0 {
+			updated++
+		}
+	}
+
+	// Reload inventory
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts", "error", err)
+	}
+
+	s.logger.Info("Host range updated", "range", rangeID, "updated", updated)
+	c.JSON(http.StatusOK, gin.H{
+		"message": fmt.Sprintf("Host range updated: %d hosts modified", updated),
+		"updated": updated,
+	})
+}
+
+// DeleteHostRange deletes all hosts in a range from the database
+func (s *Server) DeleteHostRange(c *gin.Context) {
+	rangeID := c.Param("id")
+
+	prefix, start, end, err := parseRangeDef(rangeID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid range ID: " + err.Error()})
+		return
+	}
+
+	padLen := len(fmt.Sprintf("%d", end))
+	deleted := 0
+	for i := start; i <= end; i++ {
+		hostID := fmt.Sprintf("%s%0*d", prefix, padLen, i)
+		result, err := s.db.Exec("DELETE FROM hosts WHERE id = ?", hostID)
+		if err != nil {
+			s.logger.Error("Failed to delete host in range", "host_id", hostID, "error", err)
+			continue
+		}
+		if rows, _ := result.RowsAffected(); rows > 0 {
+			deleted++
+		}
+	}
+
+	// Reload inventory
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to reload database hosts", "error", err)
+	}
+
+	s.logger.Info("Host range deleted", "range", rangeID, "deleted", deleted)
+	c.JSON(http.StatusOK, gin.H{
+		"message": fmt.Sprintf("Host range deleted: %d hosts removed", deleted),
+		"deleted": deleted,
+	})
 }
 
 // getExecutions returns the execution history
