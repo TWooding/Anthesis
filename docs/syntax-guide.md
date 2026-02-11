@@ -593,15 +593,21 @@ steps:
 ```
 
 **Available facts:**
-- `facts.hostname`: System hostname
-- `facts.os`: Operating system (Linux, Windows, Darwin)
-- `facts.os_family`: OS family
+- `facts.hostname`: The system's hostname
+- `facts.os`: Operating system name (Linux, Windows, Darwin)
+- `facts.os_family`: OS family (Linux, Windows, Darwin, Unix)
 - `facts.os_version`: OS version string
-- `facts.architecture`: CPU architecture (x86_64, arm64)
-- `facts.distribution`: Linux distro (Ubuntu, CentOS, etc.)
-- `facts.ip_address`: Primary IP address
+- `facts.architecture`: System architecture (x86_64, arm64, etc.)
+- `facts.kernel`: Kernel version
+- `facts.distribution`: Linux distribution name (Ubuntu, CentOS, etc.)
+- `facts.distribution_version`: Distribution version
 - `facts.cpu_count`: Number of CPU cores
 - `facts.memory_total`: Total system memory
+- `facts.disk_total`: Total disk space on root filesystem
+- `facts.ip_address`: Primary IP address
+- `facts.inventory_hostname`: Host ID from inventory
+- `facts.connection_type`: Connection protocol used (ssh, winrm, local)
+- `facts.user`: Username used for connection
 
 ### Conditional Execution
 
@@ -835,28 +841,7 @@ steps:
 
 ### Command Cheat Sheet
 
-```bash
-# Build from source
-go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
-
-# Preview changes (dry run)
-anthesis plan playbook.yaml --inventories inventory.yaml
-
-# Apply playbook
-anthesis apply playbook.yaml --inventories inventory.yaml
-
-# List inventory hosts
-anthesis inventories list production --inventories inventory.yaml
-
-# Start web UI
-anthesis web --port 8080
-
-# Run as agent (pull mode)
-anthesis agent --source playbook.yaml --interval 5m
-
-# Enable verbose logging
-anthesis apply playbook.yaml --verbose
-```
+See [Usage Guide](usage.md#command-reference) for the complete command reference.
 
 ### File Structure
 

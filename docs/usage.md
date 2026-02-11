@@ -33,52 +33,16 @@ anthesis --version
 
 ## Quick Start
 
-1. **Create a simple playbook** (`hello-world.yaml`):
+See the [Syntax Guide](syntax-guide.md) for detailed instructions on creating playbooks and inventories. The examples below assume you have created a playbook file named `playbook.yaml` and an inventory file named `inventory.yaml`.
 
-```yaml
-apiVersion: anthesis/v1
-kind: Playbook
-metadata:
-  name: hello-world
-  version: "1.0.0"
-  description: A simple hello world playbook
-
-targets:
-  - localhost
-
-steps:
-  - name: hello-message
-    module: debug
-    config:
-      message: "Hello, Anthesis World!"
-```
-
-2. **Create an inventory file** (`inventory.yaml`):
-
-```yaml
----
-apiVersion: anthesis/v1
-kind: Inventory
-metadata:
-  name: home
-  description: "Local home environment"
-
-hosts:
-  - hostname: localhost
-    address: 127.0.0.1
-    port: 22
-    user: user
-    auth_method: password  # or key
-```
-
-3. **Run the playbook**:
+**Run the playbook**:
 
 ```bash
 # Show execution plan first
-anthesis apply hello-world.yaml --plan
+anthesis apply playbook.yaml --plan
 
 # Apply the playbook
-anthesis apply hello-world.yaml --inventories inventory.yaml
+anthesis apply playbook.yaml --inventories inventory.yaml
 ```
 
 > **Tip:** You can combine the inventory and playbook into a single file using YAML document separators (`---`). See the [Syntax Guide](syntax-guide.md#example-4-mixed-configuration-file) for details.
@@ -219,162 +183,9 @@ Display the version information.
 anthesis --version
 ```
 
-## Playbook Structure
+## Playbook and Inventory Structure
 
-Anthesis playbooks are written in YAML and define the desired state of your infrastructure.
-
-### Basic Structure
-
-```yaml
-apiVersion: anthesis/v1          # Required: API version
-kind: Playbook                   # Required: Must be "Playbook"
-metadata:                        # Required: Playbook metadata
-  name: my-playbook             # Required: Unique playbook name
-  version: "1.0.0"              # Required: Semantic version
-  description: "Description"    # Optional: Human-readable description
-
-targets:                        # Required: List of target inventories
-  - production
-  - staging
-
-steps:                          # Required: List of execution steps
-  - name: step-name             # Optional: Step name for logging
-    module: module-type         # Required: Module to execute (debug, file, package, service, shell)
-    target: target-group        # Optional: Override target (defaults to playbook targets)
-    depends_on:                 # Optional: List of step dependencies
-      - previous-step
-    when: condition             # Optional: Conditional execution
-    register: variable_name     # Optional: Register result in a variable
-    config:                     # Module-specific configuration
-      key: value
-```
-
-### Step Dependencies
-
-Steps can depend on other steps using `depends_on`:
-
-```yaml
-steps:
-  - name: install-package
-    module: package
-    config:
-      packages:
-        - name: nginx
-
-  - name: configure-service
-    module: service
-    depends_on:
-      - install-package
-    config:
-      name: nginx
-      state: started
-```
-
-### Variables
-
-Anthesis supports variable substitution in playbooks:
-
-```yaml
-steps:
-  - name: show-user
-    module: debug
-    config:
-      message: "Creating user: {{ app_user }}"
-  
-  - name: create-directory
-    module: file
-    config:
-      path: "/home/{{ app_user }}"
-      state: directory
-```
-
-Variables can be defined in inventory files or passed via command line.
-
-#### System Facts
-
-Anthesis automatically collects system information (facts) from each host during playbook execution. These facts are available as variables:
-
-```yaml
-steps:
-  - name: show-system-info
-    module: debug
-    config:
-      message: "Host {{ facts.hostname }} runs {{ facts.os }} {{ facts.os_family }}"
-  
-  - name: conditional-task
-    module: shell
-    config:
-      command: "apt update"
-    when: "facts.os_family == 'Linux'"
-```
-
-**Available System Facts:**
-- `hostname`: The system's hostname
-- `os`: Operating system name (Linux, Windows, Darwin)
-- `os_family`: OS family (Linux, Windows, Darwin, Unix)
-- `os_version`: OS version string
-- `architecture`: System architecture (x86_64, arm64, etc.)
-- `kernel`: Kernel version
-- `distribution`: Linux distribution name (Ubuntu, CentOS, etc.)
-- `distribution_version`: Distribution version
-- `cpu_count`: Number of CPU cores
-- `memory_total`: Total system memory
-- `disk_total`: Total disk space on root filesystem
-- `ip_address`: Primary IP address
-- `inventory_hostname`: Host ID from inventory
-- `connection_type`: Connection protocol used (ssh, winrm, local)
-- `user`: Username used for connection
-
-Facts are available under two variable names:
-- `facts`: Standard Anthesis variable name
-- `host_{hostname}_facts`: Host-specific variable name
-
-Facts collection happens automatically during playbook execution and requires no special configuration.
-
-## Inventory Management
-
-### Static Inventory
-
-Define hosts directly in the inventory file:
-
-```yaml
-apiVersion: anthesis/v1
-kind: Inventory
-metadata:
-  name: production
-  description: "Production environment servers"
-
-hosts:
-  - hostname: web-01
-    address: 192.168.1.10
-    port: 22
-    user: admin
-    auth_method: key
-    key_file: ~/.ssh/id_rsa
-  - hostname: web-02
-    address: 192.168.1.11
-    port: 22
-    user: admin
-    auth_method: password
-```
-
-### Groups
-
-Organize hosts into groups:
-
-```yaml
-groups:
-  webservers:
-    selector:
-      - "role=web"
-    vars:
-      nginx_port: 80
-  databases:
-    selector:
-      - "role=db"
-    vars:
-      db_port: 5432
-```
+For detailed information on Playbook structure, Inventory management, variables, and system facts, please refer to the [Syntax Guide](syntax-guide.md).
 
 ## Configuration
 
@@ -419,94 +230,7 @@ export ANTHESIS_SSH_DEFAULT_USER=ubuntu
 
 ## Examples
 
-### Web Server Setup
-
-```yaml
-apiVersion: anthesis/v1
-kind: Playbook
-metadata:
-  name: webserver-setup
-  version: "1.0.0"
-  description: Complete web server setup
-
-targets:
-  - production
-
-steps:
-  - name: update-system
-    module: package
-    config:
-      update_cache: true
-
-  - name: install-nginx
-    module: package
-    config:
-      packages:
-        - name: nginx
-          state: present
-
-  - name: configure-nginx
-    module: file
-    config:
-      path: /etc/nginx/sites-available/default
-      state: file
-      content: |
-        server {
-            listen 80;
-            server_name _;
-            root /var/www/html;
-            index index.html;
-        }
-
-  - name: enable-site
-    module: file
-    config:
-      path: /etc/nginx/sites-enabled/default
-      state: link
-      source: /etc/nginx/sites-available/default
-
-  - name: start-nginx
-    module: service
-    config:
-      name: nginx
-      state: started
-      enabled: true
-```
-
-### Multi-Environment Deployment
-
-```yaml
-apiVersion: anthesis/v1
-kind: Playbook
-metadata:
-  name: app-deployment
-  version: "1.0.0"
-
-targets:
-  - "{{ target_env }}"
-
-steps:
-  - name: deploy-app
-    module: file
-    config:
-      path: /opt/myapp
-      state: directory
-
-  - name: copy-binary
-    module: file
-    config:
-      path: /opt/myapp/myapp
-      state: file
-      source: ./build/myapp
-      mode: "755"
-
-  - name: create-service
-    module: service
-    config:
-      name: myapp
-      state: started
-      exec: /opt/myapp/myapp
-```
+For complete examples of web server setup, multi-environment deployment, and more, check the `examples/` directory in the repository or the [Syntax Guide](syntax-guide.md#complete-examples).
 
 ## Troubleshooting
 
