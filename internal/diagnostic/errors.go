@@ -67,7 +67,7 @@ func PlaybookParseError(filename string, line, col int, yamlErr error, source st
 		WithSource(source).
 		WithNote(fmt.Sprintf("YAML parsing failed: %v", yamlErr)).
 		WithHelp("Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#yaml-basics")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#yaml-basics")
 }
 
 func PlaybookMissingFieldError(filename string, fieldName string, source string) *Diagnostic {
@@ -90,7 +90,7 @@ func PlaybookMissingFieldError(filename string, fieldName string, source string)
 		d.WithSuggestedFix("steps:\n  - name: first-step\n    module: debug\n    config:\n      message: Hello")
 	}
 
-	return d.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#playbook-structure")
+	return d.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#playbook-structure")
 }
 
 func PlaybookInvalidAPIVersionError(filename string, version string, line int, source string) *Diagnostic {
@@ -99,7 +99,7 @@ func PlaybookInvalidAPIVersionError(filename string, version string, line int, s
 		WithSource(source).
 		WithNote("Currently, only 'anthesis/v1' is supported.").
 		WithHelp("Change 'apiVersion: " + version + "' to 'apiVersion: anthesis/v1'").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#api-version")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#api-version")
 }
 
 func PlaybookInvalidKindError(filename string, kind string, line int, source string) *Diagnostic {
@@ -108,7 +108,7 @@ func PlaybookInvalidKindError(filename string, kind string, line int, source str
 		WithSource(source).
 		WithNote("The 'kind' field must be 'Playbook' for playbook files.").
 		WithHelp("Change 'kind: " + kind + "' to 'kind: Playbook'").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#playbook-structure")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#playbook-structure")
 }
 
 func PlaybookNoTargetsError(filename string, source string) *Diagnostic {
@@ -116,7 +116,7 @@ func PlaybookNoTargetsError(filename string, source string) *Diagnostic {
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source).
 		WithHelp("Add a 'targets' field with at least one inventory group or host. Example:\n  targets:\n    - production\n    - webservers").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#targets")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#targets")
 }
 
 func PlaybookNoStepsError(filename string, source string) *Diagnostic {
@@ -124,7 +124,7 @@ func PlaybookNoStepsError(filename string, source string) *Diagnostic {
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source).
 		WithHelp("Add a 'steps' field with at least one step. Example:\n  steps:\n    - name: example\n      module: debug\n      config:\n        message: Hello").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#steps")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#steps")
 }
 
 // Module Errors
@@ -146,7 +146,7 @@ func ModuleNotFoundError(moduleName, stepName string, availableModules []string)
 		}
 	}
 
-	return diag.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md")
+	return diag.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md")
 }
 
 func ModuleValidationError(moduleName, reason string) *Diagnostic {
@@ -154,20 +154,20 @@ func ModuleValidationError(moduleName, reason string) *Diagnostic {
 		WithNote(reason).
 		WithHelp("Review the module documentation for required fields and valid values").
 		WithSimilarIssue("Common causes: typos in field names, incorrect data types, missing required fields").
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
 }
 
 func ModuleMissingFieldError(moduleName, fieldName, stepName string) *Diagnostic {
 	return NewError(ErrCodeModuleMissingField, fmt.Sprintf("required field '%s' missing in module '%s'", fieldName, moduleName)).
 		WithNote(fmt.Sprintf("Step: %s", stepName)).
 		WithHelp(fmt.Sprintf("Add the '%s' field to the module config.", fieldName)).
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
 }
 
 func ModuleInvalidStateError(moduleName, state string, validStates []string) *Diagnostic {
 	return NewError(ErrCodeModuleInvalidState, fmt.Sprintf("invalid state '%s' for module '%s'", state, moduleName)).
 		WithHelp(fmt.Sprintf("Valid states: %v", validStates)).
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
 }
 
 // Connection Errors
@@ -185,7 +185,7 @@ func ConnectionFailedError(hostID, connType string, err error) *Diagnostic {
 		WithDebugInfo("connector", connType).
 		WithRelatedError(ErrCodeConnectionTimeout).
 		WithRelatedError(ErrCodeConnectionAuth).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/connector-architecture.md")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md")
 }
 
 func ConnectionAuthError(hostID, authMethod string) *Diagnostic {
@@ -199,14 +199,14 @@ func ConnectionAuthError(hostID, authMethod string) *Diagnostic {
 		WithDebugInfo("host", hostID).
 		WithDebugInfo("auth_method", authMethod).
 		WithRelatedError(ErrCodeConnectionFailed).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/connector-architecture.md#authentication")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication")
 }
 
 func ConnectionTimeoutError(hostID string, timeout string) *Diagnostic {
 	return NewError(ErrCodeConnectionTimeout, fmt.Sprintf("connection to host '%s' timed out", hostID)).
 		WithNote(fmt.Sprintf("Timeout: %s", timeout)).
 		WithHelp("Try:\n  - Increasing the timeout value in configuration\n  - Checking network connectivity\n  - Verifying the host is online and responding").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage.md#configuration")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/usage.md#configuration")
 }
 
 // Execution Errors
@@ -215,7 +215,7 @@ func ExecutionFailedError(moduleName, hostID string, err error) *Diagnostic {
 	return NewError(ErrCodeExecutionFailed, fmt.Sprintf("execution failed for module '%s' on host '%s'", moduleName, hostID)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Review the module configuration and ensure all required fields are present and valid.").
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
 }
 
 func VariableNotFoundError(varName, context string) *Diagnostic {
@@ -226,14 +226,14 @@ func VariableNotFoundError(varName, context string) *Diagnostic {
 		WithSuggestedFix("Register it from a previous step using 'register: " + varName + "'").
 		WithSuggestedFix("Check if it should be a fact: try 'facts." + varName + "'").
 		WithRelatedError(ErrCodeVariableInvalidType).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#variables")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
 }
 
 func ConditionEvaluationError(condition string, err error) *Diagnostic {
 	return NewError(ErrCodeConditionEvaluation, fmt.Sprintf("failed to evaluate condition: %s", condition)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Check your condition syntax. Conditions should be simple expressions like:\n  - 'variable == value'\n  - 'facts.os == \"linux\"'\n  - 'result.changed == true'").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#conditional-execution")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#conditional-execution")
 }
 
 // Inventory Errors
@@ -241,7 +241,7 @@ func ConditionEvaluationError(condition string, err error) *Diagnostic {
 func InventoryNotFoundError(inventoryName string) *Diagnostic {
 	return NewError(ErrCodeInventoryNotFound, fmt.Sprintf("inventory '%s' not found", inventoryName)).
 		WithHelp("Check that the inventory file exists and the path is correct. Use --inventories flag to specify inventory files.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/multi-inventory.md")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md")
 }
 
 func InventoryParseError(filename string, err error, source string) *Diagnostic {
@@ -250,13 +250,13 @@ func InventoryParseError(filename string, err error, source string) *Diagnostic 
 		WithSource(source).
 		WithNote(fmt.Sprintf("Parse error: %v", err)).
 		WithHelp("Check your inventory YAML syntax and structure.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/multi-inventory.md#inventory-format")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#inventory-format")
 }
 
 func InventoryNoHostsError(inventoryName string) *Diagnostic {
 	return NewError(ErrCodeInventoryNoHosts, fmt.Sprintf("no hosts found in inventory '%s'", inventoryName)).
 		WithHelp("Add hosts to your inventory file under 'hosts' or ensure dynamic sources are configured correctly.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/multi-inventory.md#static-hosts")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#static-hosts")
 }
 
 // Syntax Migration Helpers - for breaking changes
@@ -269,7 +269,7 @@ func PackageSingleConfigError(moduleName, stepName string) *Diagnostic {
 		WithSuggestedFix("Change from:\\n  config:\\n    name: nginx\\n    state: present\\n\\nTo:\\n  config:\\n    packages:\\n      - name: nginx\\n        state: present").
 		WithSimilarIssue("This change ensures consistency across all package operations").
 		WithRelatedError(ErrCodeModuleValidation).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#package-module")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#package-module")
 }
 
 // FileSourceParameterError helps users migrate from source parameter to transfer module
@@ -280,7 +280,7 @@ func FileSourceParameterError(stepName string) *Diagnostic {
 		WithSuggestedFix("Change from:\\n  module: file\\n  config:\\n    path: /remote/path\\n    source: ./local/file\\n\\nTo:\\n  module: transfer\\n  config:\\n    src: ./local/file\\n    dest: /remote/path").
 		WithSimilarIssue("This separation makes the distinction between local and remote operations clearer").
 		WithRelatedError(ErrCodeModuleConfig).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/modules.md#transfer-module")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#transfer-module")
 }
 
 // StepTargetFieldError helps users migrate from step-level target to playbook-level targets
@@ -291,7 +291,7 @@ func StepTargetFieldError(stepName string) *Diagnostic {
 		WithSuggestedFix("Remove 'target: specific-group' from the step and use:\\n\\ntargets:\\n  - specific-group\\n\\nat the playbook level instead.").
 		WithSimilarIssue("If you need different hosts for different steps, create separate playbooks").
 		WithRelatedError(ErrCodePlaybookValidation).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#playbook-structure")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#playbook-structure")
 }
 
 // RegisterVariableAccessError helps users with correct variable access syntax
@@ -305,5 +305,5 @@ func RegisterVariableAccessError(varName, attemptedAccess string) *Diagnostic {
 		WithSuggestedFix(fmt.Sprintf("To check if changed, use: {{ %s.changed }}", varName)).
 		WithSimilarIssue("Variables from 'register' are objects with multiple fields, not simple values").
 		WithRelatedError(ErrCodeVariableInvalidType).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/syntax-guide.md#registered-variables")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#registered-variables")
 }
