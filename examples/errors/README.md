@@ -19,6 +19,12 @@ Demonstrates error E103 - Invalid state value
 ### 5. malformed-yaml.yaml
 Demonstrates error E001 - YAML parse error
 
+### 6. invalid-targets.yaml
+Demonstrates error E009 - Invalid targets (all targets are invalid)
+
+### 7. invalid-targets-mixed.yaml
+Demonstrates error E009 - Invalid targets (mix of valid and invalid)
+
 ## Running Examples
 
 To see the error messages:
@@ -38,6 +44,12 @@ anthesis apply examples/errors/invalid-state.yaml
 
 # Malformed YAML
 anthesis apply examples/errors/malformed-yaml.yaml
+
+# Invalid targets (all invalid)
+anthesis apply examples/errors/invalid-targets.yaml --inventories examples/inventories.yaml
+
+# Invalid targets (mixed valid/invalid)
+anthesis apply examples/errors/invalid-targets-mixed.yaml --inventories examples/inventories.yaml
 ```
 
 Each will display a rich, Rust-like error message with:

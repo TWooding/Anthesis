@@ -248,3 +248,63 @@ Please open an issue! We continuously improve error messages based on user feedb
 | E500-E599 | Variables | Not found, type errors, conditions |
 
 For the complete error code reference, see [`docs/usage/error-guide.md`](../../docs/usage/error-guide.md).
+
+---
+
+## 8. Invalid Targets (Error E009)
+
+**File**: `examples/errors/invalid-targets.yaml`
+
+```bash
+anthesis apply examples/errors/invalid-targets.yaml --inventories examples/inventories.yaml
+```
+
+**Expected Output**:
+```
+error[E009]: target 'nonexistent-inventory' not found in any inventory
+  --> playbook.yaml:1:1
+   |
+  = help: Targets can be:
+           - Inventory names (to target all hosts in an inventory)
+           - Group names (to target all hosts in a group)
+           - Host IDs (to target specific hosts)
+           - 'localhost' (to target the local machine)
+
+         Available inventories: production, staging
+         Available groups: webservers, databases, appservers
+         Available hosts: web01, web02, db01, db02, db03, ... and 5 more
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#targets
+```
+
+**What it shows**: Shows which target is invalid in the error message and lists all available options (inventories, groups, hosts) to help you choose the correct ones. For single invalid targets, avoids repetition.
+
+---
+
+## 9. Mixed Valid/Invalid Targets (Error E009)
+
+**File**: `examples/errors/invalid-targets-mixed.yaml`
+
+```bash
+anthesis apply examples/errors/invalid-targets-mixed.yaml --inventories examples/inventories.yaml
+```
+
+**Expected Output**:
+```
+error[E009]: 2 targets not found in any inventory
+  --> playbook.yaml:1:1
+   |
+  = note: Invalid targets: nonexistent-group, fake-inventory
+  = help: Targets can be:
+           - Inventory names (to target all hosts in an inventory)
+           - Group names (to target all hosts in a group)
+           - Host IDs (to target specific hosts)
+           - 'localhost' (to target the local machine)
+
+         Available inventories: production, staging
+         Available groups: webservers, databases, appservers
+         Available hosts: web01, web02, db01, db02, db03, ... and 5 more
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#targets
+```
+
+**What it shows**: When you have multiple invalid targets, the error shows the count in the message and lists which specific targets are invalid in the notes. Valid targets (like 'localhost') don't appear in the error.
+

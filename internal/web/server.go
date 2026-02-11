@@ -263,8 +263,24 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	}
 
 	// Validate YAML content
-	_, err := playbook.LoadFromBytes([]byte(req.Content))
+	pb, err := playbook.LoadFromBytes([]byte(req.Content))
 	if err != nil {
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+
+	// Load database hosts into inventory and validate targets
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
+		return
+	}
+
+	// Validate targets exist in inventory
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	_, err = resolver.Resolve(pb)
+	if err != nil {
+		s.logger.Error("Failed to resolve playbook targets", "error", err)
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
@@ -342,6 +358,22 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	// Validate YAML content by parsing it as a playbook
 	pb, err := playbook.LoadFromBytes(data)
 	if err != nil {
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+
+	// Load database hosts into inventory and validate targets
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
+		return
+	}
+
+	// Validate targets exist in inventory
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	_, err = resolver.Resolve(pb)
+	if err != nil {
+		s.logger.Error("Failed to resolve playbook targets", "error", err)
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
@@ -564,8 +596,24 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 	}
 
 	// Validate YAML content
-	_, err := playbook.LoadFromBytes([]byte(req.Content))
+	pb, err := playbook.LoadFromBytes([]byte(req.Content))
 	if err != nil {
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+
+	// Load database hosts into inventory and validate targets
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
+		return
+	}
+
+	// Validate targets exist in inventory
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	_, err = resolver.Resolve(pb)
+	if err != nil {
+		s.logger.Error("Failed to resolve playbook targets", "error", err)
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
@@ -1632,6 +1680,15 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
 		s.logger.Error("Failed to load database hosts into inventory", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
+		return
+	}
+
+	// Validate targets before starting execution
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	_, err = resolver.Resolve(pb)
+	if err != nil {
+		s.logger.Error("Failed to resolve playbook targets", "error", err)
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
 

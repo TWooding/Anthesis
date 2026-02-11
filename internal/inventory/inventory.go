@@ -434,7 +434,18 @@ func (i *Inventory) GetHosts() []*Host {
 
 	return hosts
 }
+// GetAllGroups returns all groups in the inventory
+func (i *Inventory) GetAllGroups() []*Group {
+	i.mutex.RLock()
+	defer i.mutex.RUnlock()
 
+	groups := make([]*Group, 0, len(i.groups))
+	for _, group := range i.groups {
+		groups = append(groups, group)
+	}
+
+	return groups
+}
 // GetGroup retrieves a group by name
 func (i *Inventory) GetGroup(name string) (*Group, bool) {
 	i.mutex.RLock()

@@ -16,6 +16,7 @@ const (
 	ErrCodePlaybookNoTargets         = "E006"
 	ErrCodePlaybookNoSteps           = "E007"
 	ErrCodePlaybookEmptyTarget       = "E008"
+	ErrCodePlaybookInvalidTargets    = "E009"
 
 	// Module errors (E100-E199)
 	ErrCodeModuleNotFound     = "E100"
@@ -125,6 +126,75 @@ func PlaybookNoStepsError(filename string, source string) *Diagnostic {
 		WithSource(source).
 		WithHelp("Add a 'steps' field with at least one step. Example:\n  steps:\n    - name: example\n      module: debug\n      config:\n        message: Hello").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#steps")
+}
+
+func PlaybookInvalidTargetsError(filename string, invalidTargets []string, availableInventories []string, availableGroups []string, availableHosts []string, source string) *Diagnostic {
+	var message string
+	if len(invalidTargets) == 1 {
+		message = fmt.Sprintf("target '%s' not found in any inventory", invalidTargets[0])
+	} else {
+		message = fmt.Sprintf("%d targets not found in any inventory", len(invalidTargets))
+	}
+
+	diag := NewError(ErrCodePlaybookInvalidTargets, message).
+		WithLocation(Location{File: filename, Line: 1, Column: 1}).
+		WithSource(source)
+	
+	// Only add note for multiple targets (avoid redundancy)
+	if len(invalidTargets) > 1 {
+		diag.WithNote(fmt.Sprintf("Invalid targets: %s", strings.Join(invalidTargets, ", ")))
+	}
+
+	// Build help message with available options
+	helpMsg := "Targets can be:\n  - Inventory names (to target all hosts in an inventory)\n  - Group names (to target all hosts in a group)\n  - Host IDs (to target specific hosts)\n  - 'localhost' (to target the local machine)\n\n"
+
+	if len(availableInventories) > 0 {
+		helpMsg += fmt.Sprintf("Available inventories: %s\n", strings.Join(availableInventories, ", "))
+	}
+	if len(availableGroups) > 0 {
+		// Limit to first 10 groups to avoid overwhelming output
+		groups := availableGroups
+		if len(groups) > 10 {
+			groups = append(groups[:10], "...")
+		}
+		helpMsg += fmt.Sprintf("Available groups: %s\n", strings.Join(groups, ", "))
+	}
+	if len(availableHosts) > 0 {
+		// Limit to first 5 hosts to avoid overwhelming output
+		hosts := availableHosts
+		if len(hosts) > 5 {
+			hosts = append(hosts[:5], fmt.Sprintf("... and %d more", len(availableHosts)-5))
+		}
+		helpMsg += fmt.Sprintf("Available hosts: %s\n", strings.Join(hosts, ", "))
+	}
+
+	if len(availableInventories) == 0 && len(availableGroups) == 0 && len(availableHosts) == 0 {
+		helpMsg += "No inventories loaded. Use --inventories flag to specify inventory files."
+	}
+
+	diag.WithHelp(helpMsg)
+
+	// Try to suggest similar targets using fuzzy matching
+	allCandidates := make([]string, 0, len(availableInventories)+len(availableGroups)+len(availableHosts))
+	allCandidates = append(allCandidates, availableInventories...)
+	allCandidates = append(allCandidates, availableGroups...)
+	allCandidates = append(allCandidates, availableHosts...)
+
+	for _, invalidTarget := range invalidTargets {
+		if invalidTarget == "localhost" {
+			continue // localhost is always valid
+		}
+		closestMatches := findClosestMatches(invalidTarget, allCandidates, 3)
+		if len(closestMatches) > 0 {
+			for _, match := range closestMatches {
+				diag.WithSuggestedFix(fmt.Sprintf("Did you mean '%s' instead of '%s'?", match, invalidTarget))
+			}
+		}
+	}
+
+	return diag.
+		WithDebugInfo("invalid_targets", strings.Join(invalidTargets, ",")).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#targets")
 }
 
 // Module Errors

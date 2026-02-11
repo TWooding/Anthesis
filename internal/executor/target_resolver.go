@@ -26,15 +26,43 @@ func NewTargetResolver(invMgr *inventory.MultiInventoryManager, logger logger.Lo
 // Resolve resolves a target string to a list of hosts using the inventory manager
 func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, error) {
 	var allHosts []*inventory.Host
+	var invalidTargets []string
 
 	// Resolve each target in the playbook
 	for _, target := range pb.Targets {
 		hosts, err := tr.resolveTarget(target)
 		if err != nil {
 			tr.logger.Warn("Failed to resolve target", "target", target, "error", err)
+			invalidTargets = append(invalidTargets, target)
 			continue
 		}
 		allHosts = append(allHosts, hosts...)
+	}
+
+	// If there are invalid targets, return a detailed diagnostic error
+	if len(invalidTargets) > 0 {
+		filename := "playbook.yaml"
+		if pb != nil {
+			// Try to get the filename from the playbook if available
+			filename = "playbook.yaml"
+		}
+		
+		// Collect available targets for suggestions
+		availableInventories := tr.invMgr.ListInventories()
+		availableGroups := tr.collectAllGroups()
+		availableHosts := tr.collectAllHostIDs()
+		
+		// Get playbook source if available for better error display
+		source := ""
+		
+		return nil, diagnostic.PlaybookInvalidTargetsError(
+			filename,
+			invalidTargets,
+			availableInventories,
+			availableGroups,
+			availableHosts,
+			source,
+		)
 	}
 
 	if len(allHosts) == 0 {
@@ -114,4 +142,52 @@ func (tr *TargetResolver) deduplicateHosts(hosts []*inventory.Host) []*inventory
 	}
 
 	return result
+}
+
+// collectAllGroups collects all group names from all inventories
+func (tr *TargetResolver) collectAllGroups() []string {
+	groupSet := make(map[string]bool)
+	var groups []string
+
+	for _, invName := range tr.invMgr.ListInventories() {
+		inv, ok := tr.invMgr.GetInventory(invName)
+		if !ok {
+			continue
+		}
+
+		// Get all groups from this inventory
+		allGroups := inv.GetAllGroups()
+		for _, group := range allGroups {
+			if !groupSet[group.Name] {
+				groupSet[group.Name] = true
+				groups = append(groups, group.Name)
+			}
+		}
+	}
+
+	return groups
+}
+
+// collectAllHostIDs collects all host IDs from all inventories
+func (tr *TargetResolver) collectAllHostIDs() []string {
+	hostSet := make(map[string]bool)
+	var hosts []string
+
+	for _, invName := range tr.invMgr.ListInventories() {
+		inv, ok := tr.invMgr.GetInventory(invName)
+		if !ok {
+			continue
+		}
+
+		// Get all hosts from this inventory
+		allHosts := inv.GetAllHosts()
+		for _, host := range allHosts {
+			if !hostSet[host.ID] {
+				hostSet[host.ID] = true
+				hosts = append(hosts, host.ID)
+			}
+		}
+	}
+
+	return hosts
 }
