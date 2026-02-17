@@ -71,8 +71,17 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	if address, ok := raw["address"].(string); ok {
 		h.Address = address
 	}
-	if port, ok := raw["port"].(int); ok {
-		h.Port = port
+	if v, ok := raw["port"]; ok {
+		switch port := v.(type) {
+		case int:
+			h.Port = port
+		case int64:
+			h.Port = int(port)
+		case uint64:
+			h.Port = int(port)
+		case float64:
+			h.Port = int(port)
+		}
 	}
 	if user, ok := raw["user"].(string); ok {
 		h.User = user
@@ -434,6 +443,7 @@ func (i *Inventory) GetHosts() []*Host {
 
 	return hosts
 }
+
 // GetAllGroups returns all groups in the inventory
 func (i *Inventory) GetAllGroups() []*Group {
 	i.mutex.RLock()
@@ -446,6 +456,7 @@ func (i *Inventory) GetAllGroups() []*Group {
 
 	return groups
 }
+
 // GetGroup retrieves a group by name
 func (i *Inventory) GetGroup(name string) (*Group, bool) {
 	i.mutex.RLock()
@@ -660,9 +671,6 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 	name := config.Metadata.Name
 	if name == "" {
 		return fmt.Errorf("inventory metadata name is required")
-	}
-	if config.Metadata.Description == "" {
-		return fmt.Errorf("inventory metadata description is required")
 	}
 
 	m.logger.Debug("Adding inventory configuration", "name", name, "description", config.Metadata.Description)
