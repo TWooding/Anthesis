@@ -23,6 +23,9 @@ RUN apk --no-cache add ca-certificates
 
 WORKDIR /root/
 
+# Create .ssh directory for potential SSH keys if needed
+RUN mkdir -p /root/.ssh && chmod 700 /root/.ssh
+
 # Copy the binary from builder stage
 COPY --from=builder /app/anthesis .
 
