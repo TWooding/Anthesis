@@ -21,13 +21,13 @@ FROM alpine:latest
 # Install ca-certificates for HTTPS requests if needed
 RUN apk --no-cache add ca-certificates
 
-WORKDIR /root/
+WORKDIR /app
 
 # Create .ssh directory for potential SSH keys if needed
 RUN mkdir -p /root/.ssh && chmod 700 /root/.ssh
 
 # Copy the binary from builder stage
-COPY --from=builder /app/anthesis .
+COPY --from=builder /app/anthesis ./
 
 # Expose the web port
 EXPOSE 8080
