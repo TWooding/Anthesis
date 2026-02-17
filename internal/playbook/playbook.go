@@ -131,9 +131,6 @@ func (p *Playbook) Validate() error {
 	if p.Metadata.Version == "" {
 		return diagnostic.PlaybookMissingFieldError(filename, "metadata.version", source)
 	}
-	if p.Metadata.Description == "" {
-		return diagnostic.PlaybookMissingFieldError(filename, "metadata.description", source)
-	}
 	if len(p.Targets) == 0 {
 		return diagnostic.PlaybookNoTargetsError(filename, source)
 	}
