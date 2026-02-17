@@ -320,9 +320,17 @@
             display: inline-block;
         }
 
-        .inv-stat-dot.reachable { background: #28a745; }
-        .inv-stat-dot.unreachable { background: #dc3545; }
-        .inv-stat-dot.unknown { background: #6c757d; }
+        .inv-stat-dot.reachable {
+            background: #28a745;
+        }
+
+        .inv-stat-dot.unreachable {
+            background: #dc3545;
+        }
+
+        .inv-stat-dot.unknown {
+            background: #6c757d;
+        }
 
         .inv-group {
             margin-bottom: 1rem;
@@ -440,9 +448,17 @@
             flex-shrink: 0;
         }
 
-        .inv-status-dot.reachable { background: #28a745; }
-        .inv-status-dot.unreachable { background: #dc3545; }
-        .inv-status-dot.unknown { background: #adb5bd; }
+        .inv-status-dot.reachable {
+            background: #28a745;
+        }
+
+        .inv-status-dot.unreachable {
+            background: #dc3545;
+        }
+
+        .inv-status-dot.unknown {
+            background: #adb5bd;
+        }
 
         .inv-host-details {
             display: flex;
@@ -546,6 +562,49 @@
         .inv-clear-btn:hover {
             color: #dc3545;
         }
+
+        /* Code Editor with Line Numbers */
+        .editor-wrapper {
+            display: flex;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            background: #fff;
+            position: relative;
+            overflow: hidden;
+            height: 500px;
+        }
+
+        .line-numbers {
+            background-color: #f7f7f7;
+            color: #999;
+            padding: 10px 5px;
+            text-align: right;
+            user-select: none;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 14px;
+            line-height: 1.5;
+            min-width: 35px;
+            border-right: 1px solid #ddd;
+            white-space: pre;
+            overflow: hidden;
+        }
+
+        .editor-wrapper textarea {
+            flex: 1;
+            border: none !important;
+            padding: 10px;
+            margin: 0;
+            outline: none;
+            resize: none;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 14px;
+            line-height: 1.5;
+            white-space: pre;
+            overflow: auto;
+            tab-size: 2;
+            height: 100%;
+            box-sizing: border-box;
+        }
     </style>
 </head>
 
@@ -573,7 +632,8 @@
             {{if eq .Title "Playbook Management"}}
             {{if .CanWritePlaybooks}}
             <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
-            <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from YAML</button>
+            <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from
+                YAML</button>
             {{end}}
             <div class="playbook-list" id="playbook-list">
                 <!-- Playbooks will be loaded here -->
@@ -582,14 +642,17 @@
             {{if .CanWriteInventory}}
             <div class="inv-toolbar">
                 <button class="btn" onclick="showAddHostModal()">+ Host</button>
-                <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+ Range</button>
-                <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import YAML</button>
+                <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+
+                    Range</button>
+                <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import
+                    YAML</button>
             </div>
             {{end}}
 
             <div class="inv-search-bar">
                 <span class="inv-search-icon">&#128269;</span>
-                <input type="text" id="inv-search" placeholder="Search hosts, groups, addresses, users..." oninput="debounceSearch()">
+                <input type="text" id="inv-search" placeholder="Search hosts, groups, addresses, users..."
+                    oninput="debounceSearch()">
                 <button class="inv-clear-btn" onclick="clearSearch()" title="Clear search">&times;</button>
             </div>
 
@@ -608,8 +671,10 @@
                     <option value="database">Database</option>
                 </select>
                 <!-- Legacy selector filter, hidden behind Advanced toggle -->
-                <input type="text" id="selector-filter" class="inv-filter-select" placeholder="Selector (key=value)" style="min-width: 180px; display: none;">
-                <button class="inv-btn-sm inv-btn-edit" onclick="toggleAdvancedFilter()" id="adv-filter-toggle" title="Toggle advanced selector filter">Advanced</button>
+                <input type="text" id="selector-filter" class="inv-filter-select" placeholder="Selector (key=value)"
+                    style="min-width: 180px; display: none;">
+                <button class="inv-btn-sm inv-btn-edit" onclick="toggleAdvancedFilter()" id="adv-filter-toggle"
+                    title="Toggle advanced selector filter">Advanced</button>
             </div>
 
             <div id="inv-summary" class="inv-summary" style="margin-top: 0.75rem;">
@@ -662,7 +727,8 @@
                 </div>
                 <div class="form-group">
                     <label for="setting-health-check-interval">Health Check Interval (seconds):</label>
-                    <input type="number" id="setting-health-check-interval" value="{{.Config.HealthCheckInterval}}" min="10">
+                    <input type="number" id="setting-health-check-interval" value="{{.Config.HealthCheckInterval}}"
+                        min="10">
                     <small style="color: #666;">How often to check host reachability (minimum 10 seconds).</small>
                 </div>
                 <!-- Store inventories path but read-only for now via web to prevent fs abuse -->
@@ -674,18 +740,21 @@
 
                 <button type="submit" class="btn">Save Settings</button>
             </form>
-            
+
             <!-- Dangerous Operations Section -->
-            <div style="margin-top: 3rem; padding: 1.5rem; background-color: #fff3cd; border: 2px solid #ffc107; border-radius: 8px;">
+            <div
+                style="margin-top: 3rem; padding: 1.5rem; background-color: #fff3cd; border: 2px solid #ffc107; border-radius: 8px;">
                 <h3 style="color: #856404; margin-top: 0;">⚠️ Danger Zone</h3>
                 <p style="color: #856404; margin-bottom: 1rem;">
-                    <strong>Warning:</strong> These operations are irreversible and should only be used when there is a critical issue with the database.
+                    <strong>Warning:</strong> These operations are irreversible and should only be used when there is a
+                    critical issue with the database.
                 </p>
-                
+
                 <div style="background-color: white; padding: 1rem; border-radius: 4px; margin-top: 1rem;">
                     <h4 style="color: #dc3545; margin-top: 0;">Reset Database</h4>
                     <p style="color: #666; margin-bottom: 1rem;">
-                        This will permanently delete all data including playbooks, hosts, executions, scheduled jobs, and users. 
+                        This will permanently delete all data including playbooks, hosts, executions, scheduled jobs,
+                        and users.
                         The database will be reinitialized with the default user (anthesis/anthesis).
                     </p>
                     <button type="button" class="btn btn-danger" onclick="showResetDatabaseConfirmation()">
@@ -693,7 +762,7 @@
                     </button>
                 </div>
             </div>
-            
+
             {{else}}
             <p>{{.Content}}</p>
             <!-- TODO: Add specific management interface here -->
@@ -715,9 +784,13 @@
                     <label for="playbook-description">Description:</label>
                     <input type="text" id="playbook-description">
                 </div>
-                <div class="form-group">
+                <div class="form-group" style="margin-top: 1rem;">
                     <label for="playbook-content">YAML Content:</label>
-                    <textarea id="playbook-content" required></textarea>
+                    <div class="editor-wrapper" style="height: 500px;">
+                        <div id="playbook-gutter" class="line-numbers"></div>
+                        <textarea id="playbook-content" required
+                            placeholder="apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: my-first-playbook\n  version: &#34;1.0.0&#34;\n\ntargets:\n  - my-inventory\n\nsteps:\n  - name: say-hello\n    module: debug\n    config:\n      message: &#34;Hello World!&#34;"></textarea>
+                    </div>
                 </div>
                 <button type="submit" class="btn">Save Playbook</button>
             </form>
@@ -791,11 +864,17 @@
                 </div>
                 <div class="form-group">
                     <label for="host-metadata">Metadata (JSON):</label>
-                    <textarea id="host-metadata" rows="3" placeholder='{"key": "value"}'></textarea>
+                    <div class="editor-wrapper" style="min-height: 100px;">
+                        <div id="host-metadata-gutter" class="line-numbers"></div>
+                        <textarea id="host-metadata" rows="3" placeholder='{"key": "value"}'></textarea>
+                    </div>
                 </div>
                 <div class="form-group">
                     <label for="host-tags">Tags (JSON):</label>
-                    <textarea id="host-tags" rows="3" placeholder='{"key": "value"}'></textarea>
+                    <div class="editor-wrapper" style="min-height: 100px;">
+                        <div id="host-tags-gutter" class="line-numbers"></div>
+                        <textarea id="host-tags" rows="3" placeholder='{"key": "value"}'></textarea>
+                    </div>
                 </div>
                 <button type="submit" class="btn">Save Host</button>
             </form>
@@ -873,11 +952,17 @@
                 </div>
                 <div class="form-group">
                     <label for="range-metadata">Metadata (JSON):</label>
-                    <textarea id="range-metadata" rows="3" placeholder='{"key": "value"}'></textarea>
+                    <div class="editor-wrapper" style="min-height: 100px;">
+                        <div id="range-metadata-gutter" class="line-numbers"></div>
+                        <textarea id="range-metadata" rows="3" placeholder='{"key": "value"}'></textarea>
+                    </div>
                 </div>
                 <div class="form-group">
                     <label for="range-tags">Tags (JSON):</label>
-                    <textarea id="range-tags" rows="3" placeholder='{"key": "value"}'></textarea>
+                    <div class="editor-wrapper" style="min-height: 100px;">
+                        <div id="range-tags-gutter" class="line-numbers"></div>
+                        <textarea id="range-tags" rows="3" placeholder='{"key": "value"}'></textarea>
+                    </div>
                 </div>
                 <input type="hidden" id="range-editing-id" value="">
                 <button type="submit" class="btn">Save Host Range</button>
@@ -896,7 +981,8 @@
                 </div>
                 <div id="import-inventory-preview" style="display: none; margin-bottom: 1rem;">
                     <label>Preview:</label>
-                    <div style="background: #f4f4f4; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto;">
+                    <div
+                        style="background: #f4f4f4; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto;">
                         <strong>File:</strong> <span id="import-inventory-preview-file"></span><br>
                         <strong>Inventories found:</strong> <span id="import-inventory-preview-count"></span><br>
                         <div id="import-inventory-preview-details"></div>
@@ -918,7 +1004,8 @@
                 </div>
                 <div id="import-preview" style="display: none; margin-bottom: 1rem;">
                     <label>Preview:</label>
-                    <div style="background: #f4f4f4; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto;">
+                    <div
+                        style="background: #f4f4f4; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto;">
                         <strong>Name:</strong> <span id="import-preview-name"></span><br>
                         <strong>Description:</strong> <span id="import-preview-desc"></span><br>
                         <strong>File:</strong> <span id="import-preview-file"></span>
@@ -952,6 +1039,36 @@
         const canWriteInventory = {{if .CanWriteInventory}}true{{else}}false{{end}};
         const canManageExecutions = {{if .CanManageExecutions}}true{{else}}false{{end}};
 
+        // Code Editor Line Numbers Logic
+        function updateLineNumbers(textareaId, gutterId) {
+            const textarea = document.getElementById(textareaId);
+            const gutter = document.getElementById(gutterId);
+            if (!textarea || !gutter) return;
+            const lines = textarea.value.split('\n');
+            const numLines = lines.length;
+            gutter.innerText = Array.from({ length: numLines }, (_, i) => i + 1).join('\n');
+            syncScroll(textareaId, gutterId);
+        }
+
+        function syncScroll(textareaId, gutterId) {
+            const textarea = document.getElementById(textareaId);
+            const gutter = document.getElementById(gutterId);
+            if (!textarea || !gutter) return;
+            gutter.scrollTop = textarea.scrollTop;
+        }
+
+        function initCodeEditor(textareaId, gutterId) {
+            const textarea = document.getElementById(textareaId);
+            if (!textarea) return;
+            textarea.addEventListener('input', () => updateLineNumbers(textareaId, gutterId));
+            textarea.addEventListener('scroll', () => syncScroll(textareaId, gutterId));
+            // Ensure resize doesn't break scroll sync if we ever enable it
+            const observer = new ResizeObserver(() => syncScroll(textareaId, gutterId));
+            observer.observe(textarea);
+            // Initial call
+            updateLineNumbers(textareaId, gutterId);
+        }
+
         // Helper function to format error messages
         function formatError(error) {
             if (typeof error === 'string') {
@@ -982,13 +1099,38 @@
             {{ else if eq .Title "Execution History" }}
             loadExecutions();
             {{ end }}
+
+            // Initialize code editors
+            initCodeEditor('playbook-content', 'playbook-gutter');
+            initCodeEditor('host-metadata', 'host-metadata-gutter');
+            initCodeEditor('host-tags', 'host-tags-gutter');
+            initCodeEditor('range-metadata', 'range-metadata-gutter');
+            initCodeEditor('range-tags', 'range-tags-gutter');
         });
 
         function showCreatePlaybookModal() {
             editingPlaybookId = null;
             document.getElementById('modal-title').textContent = 'Create Playbook';
             document.getElementById('playbook-form').reset();
+
+            // Set default template for new playbook
+            document.getElementById('playbook-content').value = `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: my-first-playbook
+  version: "1.0.0"
+
+targets:
+  - my-inventory
+
+steps:
+  - name: say-hello
+    module: debug
+    config:
+      message: "Hello World!"`;
+
             document.getElementById('playbook-modal').style.display = 'block';
+            updateLineNumbers('playbook-content', 'playbook-gutter');
         }
 
         function showImportPlaybookModal() {
@@ -998,14 +1140,14 @@
         }
 
         // Preview YAML file metadata when selected
-        document.getElementById('import-playbook-file').addEventListener('change', function(e) {
+        document.getElementById('import-playbook-file').addEventListener('change', function (e) {
             const file = e.target.files[0];
             if (!file) {
                 document.getElementById('import-preview').style.display = 'none';
                 return;
             }
             const reader = new FileReader();
-            reader.onload = function(ev) {
+            reader.onload = function (ev) {
                 const content = ev.target.result;
                 // Simple YAML metadata extraction for preview
                 const nameMatch = content.match(/^\s*name:\s*(.+)$/m);
@@ -1018,7 +1160,7 @@
             reader.readAsText(file);
         });
 
-        document.getElementById('import-playbook-form').addEventListener('submit', function(e) {
+        document.getElementById('import-playbook-form').addEventListener('submit', function (e) {
             e.preventDefault();
             const fileInput = document.getElementById('import-playbook-file');
             const file = fileInput.files[0];
@@ -1058,6 +1200,7 @@
                     document.getElementById('playbook-description').value = data.description;
                     document.getElementById('playbook-content').value = data.content;
                     document.getElementById('playbook-modal').style.display = 'block';
+                    updateLineNumbers('playbook-content', 'playbook-gutter');
                 });
         }
 
@@ -1068,14 +1211,14 @@
         }
 
         // Preview inventory YAML file when selected
-        document.getElementById('import-inventory-file').addEventListener('change', function(e) {
+        document.getElementById('import-inventory-file').addEventListener('change', function (e) {
             const file = e.target.files[0];
             if (!file) {
                 document.getElementById('import-inventory-preview').style.display = 'none';
                 return;
             }
             const reader = new FileReader();
-            reader.onload = function(ev) {
+            reader.onload = function (ev) {
                 const content = ev.target.result;
                 // Count inventory documents by looking for kind: Inventory
                 const inventoryMatches = content.match(/kind:\s*Inventory/g);
@@ -1094,7 +1237,7 @@
             reader.readAsText(file);
         });
 
-        document.getElementById('import-inventory-form').addEventListener('submit', function(e) {
+        document.getElementById('import-inventory-form').addEventListener('submit', function (e) {
             e.preventDefault();
             const fileInput = document.getElementById('import-inventory-file');
             const file = fileInput.files[0];
@@ -1130,47 +1273,31 @@
             document.getElementById('host-form').reset();
             document.getElementById('host-id').readOnly = false;
             document.getElementById('host-modal').style.display = 'block';
-            loadSSHKeys();
+            updateLineNumbers('host-metadata', 'host-metadata-gutter');
+            updateLineNumbers('host-tags', 'host-tags-gutter');
+            populateSSHKeySelect('host-key-file-select');
         }
 
-        function loadSSHKeys() {
-            fetch('/api/v1/ssh-keys')
-                .then(response => response.json())
-                .then(data => {
-                    const select = document.getElementById('host-key-file-select');
-                    // Save current selection if valid
-                    const currentVal = document.getElementById('host-key-file').value;
+        async function populateSSHKeySelect(selectId) {
+            try {
+                const response = await fetch('/api/v1/ssh-keys');
+                const data = await response.json();
 
-                    select.innerHTML = '<option value="">Select a key...</option>';
+                const select = document.getElementById(selectId);
+                if (!select) return;
 
-                    data.keys.forEach(key => {
-                        const opt = document.createElement('option');
-                        opt.value = key;
-                        // Show only filename for brevity, but value is full path
-                        opt.textContent = key.split(/[\\/]/).pop();
-                        select.appendChild(opt);
-                    });
+                select.innerHTML = '<option value="">Select a key...</option>';
 
-                    // If current text matches an option, select it
-                    // Or if specific logic needed, add here.
-                })
-                .catch(err => console.error("Failed to load keys", err));
-        }
-
-        function loadSSHKeysForRange() {
-            fetch('/api/v1/ssh-keys')
-                .then(response => response.json())
-                .then(data => {
-                    const select = document.getElementById('range-key-file-select');
-                    select.innerHTML = '<option value="">Select a key...</option>';
-                    data.keys.forEach(key => {
-                        const opt = document.createElement('option');
-                        opt.value = key;
-                        opt.textContent = key.split(/[\\/]/).pop();
-                        select.appendChild(opt);
-                    });
-                })
-                .catch(err => console.error("Failed to load keys for range", err));
+                data.keys.forEach(key => {
+                    const opt = document.createElement('option');
+                    opt.value = key;
+                    // Show only filename for brevity, but value is full path
+                    opt.textContent = key.split(/[\\/]/).pop();
+                    select.appendChild(opt);
+                });
+            } catch (err) {
+                console.error("Failed to load keys", err);
+            }
         }
 
         function showAddHostRangeModal() {
@@ -1181,40 +1308,51 @@
             document.getElementById('range-start').readOnly = false;
             document.getElementById('range-end').readOnly = false;
             document.getElementById('host-range-modal').style.display = 'block';
-            loadSSHKeysForRange();
+            updateLineNumbers('range-metadata', 'range-metadata-gutter');
+            updateLineNumbers('range-tags', 'range-tags-gutter');
+            populateSSHKeySelect('range-key-file-select');
         }
 
-        function showEditHostRangeModal(rangeId) {
-            loadSSHKeysForRange();
+        async function showEditHostRangeModal(rangeId) {
+            populateSSHKeySelect('range-key-file-select');
             const selector = document.getElementById('selector-filter').value.trim();
             const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
-            fetch(url)
-                .then(response => response.json())
-                .then(data => {
-                    const range = data.hosts.find(h => h.id === rangeId && h.type === 'range');
-                    if (!range) return;
-                    if (range.source === 'yaml') {
-                        alert('YAML-defined host ranges cannot be edited through the web interface. Please edit the inventories file directly.');
-                        return;
-                    }
-                    document.getElementById('host-range-modal-title').textContent = 'Edit Host Range';
-                    document.getElementById('range-editing-id').value = rangeId;
-                    document.getElementById('range-prefix').value = range.prefix;
-                    document.getElementById('range-prefix').readOnly = true;
-                    document.getElementById('range-start').value = range.start;
-                    document.getElementById('range-start').readOnly = true;
-                    document.getElementById('range-end').value = range.end;
-                    document.getElementById('range-end').readOnly = true;
-                    document.getElementById('range-port').value = range.port || 22;
-                    document.getElementById('range-user').value = range.user || '';
-                    document.getElementById('range-key-file').value = range.key_file || '';
-                    document.getElementById('range-auth-method').value = range.auth_method || 'password';
-                    document.getElementById('range-groups').value = range.groups || '';
-                    document.getElementById('range-connector-type').value = range.connector_type || '';
-                    document.getElementById('range-metadata').value = range.metadata || '';
-                    document.getElementById('range-tags').value = range.tags || '';
-                    document.getElementById('host-range-modal').style.display = 'block';
-                });
+
+            try {
+                const response = await fetch(url);
+                const data = await response.json();
+
+                const range = data.hosts.find(h => h.id === rangeId && h.type === 'range');
+                if (!range) return;
+
+                if (range.source === 'yaml') {
+                    alert('YAML-defined host ranges cannot be edited through the web interface. Please edit the inventories file directly.');
+                    return;
+                }
+
+                document.getElementById('host-range-modal-title').textContent = 'Edit Host Range';
+                document.getElementById('range-editing-id').value = rangeId;
+                document.getElementById('range-prefix').value = range.prefix;
+                document.getElementById('range-prefix').readOnly = true;
+                document.getElementById('range-start').value = range.start;
+                document.getElementById('range-start').readOnly = true;
+                document.getElementById('range-end').value = range.end;
+                document.getElementById('range-end').readOnly = true;
+                document.getElementById('range-port').value = range.port || 22;
+                document.getElementById('range-user').value = range.user || '';
+                document.getElementById('range-key-file').value = range.key_file || '';
+                document.getElementById('range-auth-method').value = range.auth_method || 'password';
+                document.getElementById('range-groups').value = range.groups || '';
+                document.getElementById('range-connector-type').value = range.connector_type || '';
+                document.getElementById('range-metadata').value = range.metadata || '';
+                document.getElementById('range-tags').value = range.tags || '';
+                document.getElementById('host-range-modal').style.display = 'block';
+                updateLineNumbers('range-metadata', 'range-metadata-gutter');
+                updateLineNumbers('range-tags', 'range-tags-gutter');
+            } catch (err) {
+                console.error('Failed to load host range details:', err);
+                alert('Error loading host range details');
+            }
         }
 
         document.getElementById('host-range-form').addEventListener('submit', function (e) {
@@ -1294,36 +1432,43 @@
                 });
         }
 
-        function showEditHostModal(id) {
+        async function showEditHostModal(id) {
             // Find the host in the current list
-            loadSSHKeys();
-            const selector = document.getElementById('selector-filter').value.trim();
-            const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
-            fetch(url)
-                .then(response => response.json())
-                .then(data => {
-                    const host = data.hosts.find(h => h.id === id);
-                    if (host) {
-                        if (host.source === 'yaml') {
-                            alert('YAML-defined hosts cannot be edited through the web interface. Please edit the inventories.yaml file directly.');
-                            return;
-                        }
-                        editingHostId = id;
-                        document.getElementById('host-modal-title').textContent = 'Edit Host';
-                        document.getElementById('host-id').value = host.id;
-                        document.getElementById('host-id').readOnly = false;
-                        document.getElementById('host-address').value = host.address;
-                        document.getElementById('host-port').value = host.port;
-                        document.getElementById('host-user').value = host.user;
-                        document.getElementById('host-key-file').value = host.key_file;
-                        document.getElementById('host-auth-method').value = host.auth_method;
-                        document.getElementById('host-groups').value = host.groups;
-                        document.getElementById('host-connector-type').value = host.connector_type || "";
-                        document.getElementById('host-metadata').value = host.metadata || "";
-                        document.getElementById('host-tags').value = host.tags || "";
-                        document.getElementById('host-modal').style.display = 'block';
+            try {
+                populateSSHKeySelect('host-key-file-select');
+                const selector = document.getElementById('selector-filter').value.trim();
+                const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
+
+                const response = await fetch(url);
+                const data = await response.json();
+
+                const host = data.hosts.find(h => h.id === id);
+                if (host) {
+                    if (host.source === 'yaml') {
+                        alert('YAML-defined hosts cannot be edited through the web interface. Please edit the inventories.yaml file directly.');
+                        return;
                     }
-                });
+                    editingHostId = id;
+                    document.getElementById('host-modal-title').textContent = 'Edit Host';
+                    document.getElementById('host-id').value = host.id;
+                    document.getElementById('host-id').readOnly = false;
+                    document.getElementById('host-address').value = host.address;
+                    document.getElementById('host-port').value = host.port;
+                    document.getElementById('host-user').value = host.user;
+                    document.getElementById('host-key-file').value = host.key_file;
+                    document.getElementById('host-auth-method').value = host.auth_method;
+                    document.getElementById('host-groups').value = host.groups;
+                    document.getElementById('host-connector-type').value = host.connector_type || "";
+                    document.getElementById('host-metadata').value = host.metadata || "";
+                    document.getElementById('host-tags').value = host.tags || "";
+                    document.getElementById('host-modal').style.display = 'block';
+                    updateLineNumbers('host-metadata', 'host-metadata-gutter');
+                    updateLineNumbers('host-tags', 'host-tags-gutter');
+                }
+            } catch (err) {
+                console.error('Failed to load host details:', err);
+                alert('Error loading host details');
+            }
         }
 
         function closeModal() {
@@ -1395,46 +1540,53 @@
                 });
         });
 
-        function loadPlaybooks() {
-            fetch('/api/v1/playbooks')
-                .then(response => response.json())
-                .then(data => {
-                    const list = document.getElementById('playbook-list');
-                    if (!list) return;
-                    list.innerHTML = '';
+        async function loadPlaybooks() {
+            try {
+                const response = await fetch('/api/v1/playbooks');
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
-                    const playbooks = Array.isArray(data) ? data : [];
-                    if (playbooks.length === 0) {
-                        list.innerHTML = '<p>No playbooks found.</p>';
-                        return;
-                    }
+                const data = await response.json();
+                const list = document.getElementById('playbook-list');
+                if (!list) return;
 
-                    playbooks.forEach(pb => {
-                        const item = document.createElement('div');
-                        item.className = 'playbook-item';
-                        const writeButtons = canWritePlaybooks ? `
-                            <button class="btn" onclick="showEditPlaybookModal(${pb.id})">Edit</button>
-                            <button class="btn btn-danger" onclick="deletePlaybook(${pb.id})">Delete</button>
-                        ` : '';
-                        const execButtons = canExecutePlaybooks ? `
-                            <button class="btn" style="background-color: #ffc107; color: black;" onclick="planPlaybook(${pb.id})">Plan</button>
-                            <button class="btn" onclick="executePlaybook(${pb.id})">Execute</button>
-                        ` : '';
-                        item.innerHTML = `
-                            <h3>${pb.name}</h3>
-                            <p>${pb.description}</p>
-                            ${writeButtons}
-                            ${execButtons}
-                        `;
-                        list.appendChild(item);
-                    });
-                })
-                .catch(error => {
-                    console.error('Failed to load playbooks:', error);
+                list.innerHTML = '';
+                const playbooks = Array.isArray(data) ? data : [];
+
+                if (playbooks.length === 0) {
+                    list.innerHTML = '<p>No playbooks found.</p>';
+                    return;
+                }
+
+                playbooks.forEach(pb => {
+                    const item = document.createElement('div');
+                    item.className = 'playbook-item';
+
+                    const writeButtons = canWritePlaybooks ? `
+                        <button class="btn" onclick="showEditPlaybookModal(${pb.id})">Edit</button>
+                        <button class="btn btn-danger" onclick="deletePlaybook(${pb.id})">Delete</button>
+                    ` : '';
+
+                    const execButtons = canExecutePlaybooks ? `
+                        <button class="btn" style="background-color: #ffc107; color: black;" onclick="planPlaybook(${pb.id})">Plan</button>
+                        <button class="btn" onclick="executePlaybook(${pb.id})">Execute</button>
+                    ` : '';
+
+                    item.innerHTML = `
+                        <h3>${pb.name}</h3>
+                        <p>${pb.description}</p>
+                        ${writeButtons}
+                        ${execButtons}
+                    `;
+                    list.appendChild(item);
                 });
+            } catch (error) {
+                console.error('Failed to load playbooks:', error);
+                const list = document.getElementById('playbook-list');
+                if (list) list.innerHTML = '<p>Error loading playbooks.</p>';
+            }
         }
 
-        function loadInventory(selector = '') {
+        async function loadInventory(selector = '') {
             const searchVal = document.getElementById('inv-search') ? document.getElementById('inv-search').value.trim().toLowerCase() : '';
             const groupVal = document.getElementById('inv-filter-group') ? document.getElementById('inv-filter-group').value : '';
             const statusVal = document.getElementById('inv-filter-status') ? document.getElementById('inv-filter-status').value : '';
@@ -1449,107 +1601,111 @@
 
             const url = '/api/v1/inventory' + (params.toString() ? '?' + params.toString() : '');
 
-            fetch(url)
-                .then(response => response.json())
-                .then(data => {
-                    if (!data) return;
-                    const list = document.getElementById('inventory-list');
-                    list.innerHTML = '';
-                    let hosts = data.hosts || [];
-                    const apiGroups = data.groups || [];
+            try {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
-                    // Client-side free-text search filter
-                    if (searchVal) {
-                        hosts = hosts.filter(h => {
-                            const idMatch = (h.id || '').toLowerCase().includes(searchVal);
-                            const addrMatch = (h.address || '').toLowerCase().includes(searchVal);
-                            const userMatch = (h.user || '').toLowerCase().includes(searchVal);
-                            const groupsMatch = (h.groups || '').toLowerCase().includes(searchVal);
-                            const connMatch = (h.connector_type || '').toLowerCase().includes(searchVal);
-                            const sourceMatch = (h.source || '').toLowerCase().includes(searchVal);
-                            const statusMatch = (h.status || '').toLowerCase().includes(searchVal);
-                            const authMatch = (h.auth_method || '').toLowerCase().includes(searchVal);
-                            // Search in metadata/tags JSON strings
-                            const metaMatch = (h.metadata || '').toLowerCase().includes(searchVal);
-                            const tagsMatch = (h.tags || '').toLowerCase().includes(searchVal);
-                            return idMatch || addrMatch || userMatch || groupsMatch || connMatch || sourceMatch || statusMatch || authMatch || metaMatch || tagsMatch;
+                const data = await response.json();
+                if (!data) return;
+
+                const list = document.getElementById('inventory-list');
+                list.innerHTML = '';
+                let hosts = data.hosts || [];
+                const apiGroups = data.groups || [];
+
+                // Client-side free-text search filter
+                if (searchVal) {
+                    hosts = hosts.filter(h => {
+                        const idMatch = (h.id || '').toLowerCase().includes(searchVal);
+                        const addrMatch = (h.address || '').toLowerCase().includes(searchVal);
+                        const userMatch = (h.user || '').toLowerCase().includes(searchVal);
+                        const groupsMatch = (h.groups || '').toLowerCase().includes(searchVal);
+                        const connMatch = (h.connector_type || '').toLowerCase().includes(searchVal);
+                        const sourceMatch = (h.source || '').toLowerCase().includes(searchVal);
+                        const statusMatch = (h.status || '').toLowerCase().includes(searchVal);
+                        const authMatch = (h.auth_method || '').toLowerCase().includes(searchVal);
+                        // Search in metadata/tags JSON strings
+                        const metaMatch = (h.metadata || '').toLowerCase().includes(searchVal);
+                        const tagsMatch = (h.tags || '').toLowerCase().includes(searchVal);
+                        return idMatch || addrMatch || userMatch || groupsMatch || connMatch || sourceMatch || statusMatch || authMatch || metaMatch || tagsMatch;
+                    });
+                }
+
+                // Populate group filter dropdown (only if not already filtered)
+                populateGroupFilter(apiGroups);
+
+                // Build summary
+                renderSummary(hosts, apiGroups);
+
+                if (hosts.length === 0) {
+                    list.innerHTML = '<div class="inv-empty"><div class="inv-empty-icon">&#128269;</div>No hosts found matching your criteria.</div>';
+                    return;
+                }
+
+                // Organize hosts by group
+                const groupedHosts = {};
+                const hostSeen = {};
+
+                hosts.forEach(host => {
+                    const groupsList = host.groups ? host.groups.split(',').map(g => g.trim()).filter(g => g) : [];
+                    if (groupsList.length === 0) {
+                        if (!groupedHosts['_ungrouped']) groupedHosts['_ungrouped'] = [];
+                        groupedHosts['_ungrouped'].push(host);
+                    } else {
+                        groupsList.forEach(g => {
+                            if (!groupedHosts[g]) groupedHosts[g] = [];
+                            // Avoid duplicating the same host under the same group
+                            const key = g + ':' + host.id;
+                            if (!hostSeen[key]) {
+                                groupedHosts[g].push(host);
+                                hostSeen[key] = true;
+                            }
                         });
                     }
-
-                    // Populate group filter dropdown (only if not already filtered)
-                    populateGroupFilter(apiGroups);
-
-                    // Build summary
-                    renderSummary(hosts, apiGroups);
-
-                    if (hosts.length === 0) {
-                        list.innerHTML = '<div class="inv-empty"><div class="inv-empty-icon">&#128269;</div>No hosts found matching your criteria.</div>';
-                        return;
-                    }
-
-                    // Organize hosts by group
-                    const groupedHosts = {};
-                    const hostSeen = {};
-
-                    hosts.forEach(host => {
-                        const groupsList = host.groups ? host.groups.split(',').map(g => g.trim()).filter(g => g) : [];
-                        if (groupsList.length === 0) {
-                            if (!groupedHosts['_ungrouped']) groupedHosts['_ungrouped'] = [];
-                            groupedHosts['_ungrouped'].push(host);
-                        } else {
-                            groupsList.forEach(g => {
-                                if (!groupedHosts[g]) groupedHosts[g] = [];
-                                // Avoid duplicating the same host under the same group
-                                const key = g + ':' + host.id;
-                                if (!hostSeen[key]) {
-                                    groupedHosts[g].push(host);
-                                    hostSeen[key] = true;
-                                }
-                            });
-                        }
-                    });
-
-                    // Sort group names, "ungrouped" last
-                    const sortedGroups = Object.keys(groupedHosts).sort((a, b) => {
-                        if (a === '_ungrouped') return 1;
-                        if (b === '_ungrouped') return -1;
-                        return a.localeCompare(b);
-                    });
-
-                    sortedGroups.forEach(groupName => {
-                        const groupHosts = groupedHosts[groupName];
-                        const displayName = groupName === '_ungrouped' ? 'Ungrouped' : groupName;
-
-                        const groupEl = document.createElement('div');
-                        groupEl.className = 'inv-group';
-
-                        const header = document.createElement('div');
-                        header.className = 'inv-group-header';
-                        header.innerHTML = `
-                            <span class="inv-group-chevron">&#9660;</span>
-                            <span class="inv-group-name">${escapeHtml(displayName)}</span>
-                            <span class="inv-group-count">${groupHosts.length}</span>
-                        `;
-                        header.addEventListener('click', function () {
-                            this.classList.toggle('collapsed');
-                            body.classList.toggle('collapsed');
-                        });
-
-                        const body = document.createElement('div');
-                        body.className = 'inv-group-body';
-
-                        groupHosts.forEach(host => {
-                            body.appendChild(renderHostCard(host));
-                        });
-
-                        groupEl.appendChild(header);
-                        groupEl.appendChild(body);
-                        list.appendChild(groupEl);
-                    });
-                })
-                .catch(error => {
-                    console.error('Failed to load inventory:', error);
                 });
+
+                // Sort group names, "ungrouped" last
+                const sortedGroups = Object.keys(groupedHosts).sort((a, b) => {
+                    if (a === '_ungrouped') return 1;
+                    if (b === '_ungrouped') return -1;
+                    return a.localeCompare(b);
+                });
+
+                sortedGroups.forEach(groupName => {
+                    const groupHosts = groupedHosts[groupName];
+                    const displayName = groupName === '_ungrouped' ? 'Ungrouped' : groupName;
+
+                    const groupEl = document.createElement('div');
+                    groupEl.className = 'inv-group';
+
+                    const header = document.createElement('div');
+                    header.className = 'inv-group-header';
+                    header.innerHTML = `
+                        <span class="inv-group-chevron">&#9660;</span>
+                        <span class="inv-group-name">${escapeHtml(displayName)}</span>
+                        <span class="inv-group-count">${groupHosts.length}</span>
+                    `;
+                    header.addEventListener('click', function () {
+                        this.classList.toggle('collapsed');
+                        body.classList.toggle('collapsed');
+                    });
+
+                    const body = document.createElement('div');
+                    body.className = 'inv-group-body';
+
+                    groupHosts.forEach(host => {
+                        body.appendChild(renderHostCard(host));
+                    });
+
+                    groupEl.appendChild(header);
+                    groupEl.appendChild(body);
+                    list.appendChild(groupEl);
+                });
+            } catch (error) {
+                console.error('Failed to load inventory:', error);
+                const list = document.getElementById('inventory-list');
+                if (list) list.innerHTML = '<p>Error loading inventory.</p>';
+            }
         }
 
         function renderHostCard(host) {
@@ -1812,142 +1968,137 @@
                 });
         }
 
+        function renderExecutionStats(data) {
+            if (data.Duration === undefined) return '';
+            return `<div style="margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 10px; display: flex; gap: 15px;">
+                <span style="color: ${data.Success ? '#6a9955' : '#f44747'}; font-weight: bold;">${data.Success ? 'SUCCESS' : 'FAILED'}</span>
+                <span style="color: #6a9955;">OK: ${data.OK !== undefined ? data.OK : (data.Success ? 1 : 0)}</span>
+                <span style="color: #569cd6;">Changed: ${data.Changed}</span> 
+                <span style="color: #f44747;">Failed: ${data.Failed}</span> 
+                <span style="color: #c586c0;">Skipped: ${data.Skipped}</span> 
+                <span style="color: #808080;">Duration: ${(data.Duration / 1000000).toFixed(2)}ms</span>
+            </div>`;
+        }
+
+        function renderExecutionResult(r) {
+            const status = r.Skipped ? 'SKIPPED' : (r.Success ? (r.Changed ? 'CHANGED' : 'OK') : 'FAILED');
+            const color = r.Skipped ? '#c586c0' : (r.Success ? (r.Changed ? '#569cd6' : '#6a9955') : '#f44747');
+            const stepName = r.StepName ? r.StepName : (r.ModuleName || 'Unknown Step');
+
+            let html = `<div style="margin-bottom: 8px;">
+                <span style="color: ${color}; font-weight: bold; display: inline-block; width: 70px;">[${status}]</span> 
+                <span style="color: #dcdcaa; font-weight: bold;">${stepName}</span> 
+                <span style="color: #808080;">(${r.ModuleName})</span>
+            </div>`;
+
+            if (r.Message) {
+                const lines = r.Message.split('\n');
+                lines.forEach(line => {
+                    if (line.trim()) {
+                        html += `<div style="margin-left: 74px; color: #ce9178;">${line}</div>`;
+                    }
+                });
+            }
+
+            if (r.ErrorMessage) {
+                html += `<div style="margin-left: 74px; color: #f44747;">Error: ${r.ErrorMessage}</div>`;
+            } else if (r.Error) {
+                let errStr = '';
+                if (typeof r.Error === 'object' && r.Error !== null) {
+                    if (r.Error.summary) errStr = r.Error.summary;
+                    else if (r.Error.message) errStr = r.Error.message;
+                    else errStr = JSON.stringify(r.Error);
+                } else {
+                    errStr = String(r.Error);
+                }
+                html += `<div style="margin-left: 74px; color: #f44747;">Error: ${errStr}</div>`;
+
+                if (r.Error && r.Error.help) {
+                    html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${r.Error.help}</div>`;
+                }
+            }
+
+            if (r.Diagnostic) {
+                const diag = r.Diagnostic;
+                html += `<div style="margin-left: 74px; margin-top: 8px; padding: 10px; background: #252526; border-left: 3px solid #f44747; border-radius: 3px;">`;
+
+                html += `<div style="color: #f44747; font-weight: bold; margin-bottom: 8px;">`;
+                html += `${diag.severity}[${diag.code}]: ${diag.message}`;
+                html += `</div>`;
+
+                if (diag.location) {
+                    html += `<div style="color: #569cd6; font-size: 0.9em; margin-bottom: 8px;">`;
+                    html += `→ ${diag.location.File}:${diag.location.Line}:${diag.location.Column}`;
+                    html += `</div>`;
+                }
+
+                if (diag.source_snippet) {
+                    html += `<pre style="margin: 8px 0; padding: 8px; background: #1e1e1e; border-radius: 3px; overflow-x: auto; font-size: 0.9em;">${diag.source_snippet}</pre>`;
+                }
+
+                if (diag.notes && diag.notes.length > 0) {
+                    diag.notes.forEach(note => {
+                        html += `<div style="color: #569cd6; margin: 4px 0;">`;
+                        html += `<span style="color: #569cd6;">ℹ</span> <strong>Note:</strong> ${note}`;
+                        html += `</div>`;
+                    });
+                }
+
+                if (diag.help) {
+                    html += `<div style="color: #4ec9b0; margin: 8px 0; padding: 8px; background: #1e1e1e; border-left: 2px solid #4ec9b0; border-radius: 3px;">`;
+                    html += `<strong>Help:</strong> ${diag.help.replace(/\n/g, '<br>')}`;
+                    html += `</div>`;
+                }
+
+                if (diag.suggested_fixes && diag.suggested_fixes.length > 0) {
+                    html += `<div style="margin: 8px 0;">`;
+                    html += `<div style="color: #4ec9b0; font-weight: bold; margin-bottom: 4px;">✓ Suggested Fixes:</div>`;
+                    diag.suggested_fixes.forEach((fix, idx) => {
+                        html += `<div style="color: #4ec9b0; margin-left: 10px; font-size: 0.9em;">${idx + 1}. ${fix.replace(/\n/g, '<br>&nbsp;&nbsp;&nbsp;')}</div>`;
+                    });
+                    html += `</div>`;
+                }
+
+                if (diag.similar_issues && diag.similar_issues.length > 0) {
+                    html += `<div style="margin: 8px 0;">`;
+                    html += `<div style="color: #dcdcaa; font-weight: bold; margin-bottom: 4px;">⚠ Similar Issues:</div>`;
+                    diag.similar_issues.forEach(issue => {
+                        html += `<div style="color: #ce9178; margin-left: 10px; font-size: 0.9em;">• ${issue}</div>`;
+                    });
+                    html += `</div>`;
+                }
+
+                if (diag.docs_url) {
+                    html += `<div style="margin-top: 8px;">`;
+                    html += `<a href="${diag.docs_url}" target="_blank" style="color: #569cd6; text-decoration: none;">📚 View Documentation →</a>`;
+                    html += `</div>`;
+                }
+
+                if (diag.related_errors && diag.related_errors.length > 0) {
+                    html += `<div style="margin-top: 8px; color: #808080; font-size: 0.9em;">`;
+                    html += `See also: ${diag.related_errors.map(e => '[' + e + ']').join(', ')}`;
+                    html += `</div>`;
+                }
+
+                html += `</div>`;
+            }
+
+            return html;
+        }
+
         function formatExecutionResults(jsonString) {
             if (!jsonString) return '';
             try {
                 const data = JSON.parse(jsonString);
-                // Handle case where it's just an error string or valid JSON but not our struct
                 if (!data || typeof data !== 'object') return `<pre>${jsonString}</pre>`;
 
                 let html = '<div class="execution-logs" style="font-family: \'Consolas\', \'Monaco\', monospace; background: #1e1e1e; color: #d4d4d4; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 13px; line-height: 1.5;">';
 
-                // Show overall stats if available
-                if (data.Duration !== undefined) {
-                    html += `<div style="margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 10px; display: flex; gap: 15px;">
-                        <span style="color: ${data.Success ? '#6a9955' : '#f44747'}; font-weight: bold;">${data.Success ? 'SUCCESS' : 'FAILED'}</span>
-                        <span style="color: #6a9955;">OK: ${data.OK !== undefined ? data.OK : (data.Success ? 1 : 0)}</span>
-                        <span style="color: #569cd6;">Changed: ${data.Changed}</span> 
-                        <span style="color: #f44747;">Failed: ${data.Failed}</span> 
-                        <span style="color: #c586c0;">Skipped: ${data.Skipped}</span> 
-                        <span style="color: #808080;">Duration: ${(data.Duration / 1000000).toFixed(2)}ms</span>
-                    </div>`;
-                }
+                html += renderExecutionStats(data);
 
                 if (Array.isArray(data.Results)) {
                     data.Results.forEach(r => {
-                        const status = r.Skipped ? 'SKIPPED' : (r.Success ? (r.Changed ? 'CHANGED' : 'OK') : 'FAILED');
-                        const color = r.Skipped ? '#c586c0' : (r.Success ? (r.Changed ? '#569cd6' : '#6a9955') : '#f44747');
-                        const stepName = r.StepName ? r.StepName : (r.ModuleName || 'Unknown Step');
-
-                        html += `<div style="margin-bottom: 8px;">
-                            <span style="color: ${color}; font-weight: bold; display: inline-block; width: 70px;">[${status}]</span> 
-                            <span style="color: #dcdcaa; font-weight: bold;">${stepName}</span> 
-                            <span style="color: #808080;">(${r.ModuleName})</span>
-                        </div>`;
-
-                        if (r.Message) {
-                            const lines = r.Message.split('\n');
-                            lines.forEach(line => {
-                                if (line.trim()) {
-                                    html += `<div style="margin-left: 74px; color: #ce9178;">${line}</div>`;
-                                }
-                            });
-                        }
-
-                        if (r.ErrorMessage) {
-                            html += `<div style="margin-left: 74px; color: #f44747;">Error: ${r.ErrorMessage}</div>`;
-                        } else if (r.Error) {
-                            let errStr = '';
-                            if (typeof r.Error === 'object' && r.Error !== null) {
-                                // Try to extract helpful diagnostic info if available
-                                if (r.Error.summary) errStr = r.Error.summary;
-                                else if (r.Error.message) errStr = r.Error.message;
-                                else errStr = JSON.stringify(r.Error);
-                            } else {
-                                errStr = String(r.Error);
-                            }
-                            html += `<div style="margin-left: 74px; color: #f44747;">Error: ${errStr}</div>`;
-
-                            // Visualize detailed error structure if possible
-                            if (r.Error && r.Error.help) {
-                                html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${r.Error.help}</div>`;
-                            }
-                        }
-
-                        // Display detailed diagnostic information if available
-                        if (r.Diagnostic) {
-                            const diag = r.Diagnostic;
-                            html += `<div style="margin-left: 74px; margin-top: 8px; padding: 10px; background: #252526; border-left: 3px solid #f44747; border-radius: 3px;">`;
-                            
-                            // Error code and message
-                            html += `<div style="color: #f44747; font-weight: bold; margin-bottom: 8px;">`;
-                            html += `${diag.severity}[${diag.code}]: ${diag.message}`;
-                            html += `</div>`;
-
-                            // Location if available
-                            if (diag.location) {
-                                html += `<div style="color: #569cd6; font-size: 0.9em; margin-bottom: 8px;">`;
-                                html += `→ ${diag.location.File}:${diag.location.Line}:${diag.location.Column}`;
-                                html += `</div>`;
-                            }
-
-                            // Source snippet if available
-                            if (diag.source_snippet) {
-                                html += `<pre style="margin: 8px 0; padding: 8px; background: #1e1e1e; border-radius: 3px; overflow-x: auto; font-size: 0.9em;">${diag.source_snippet}</pre>`;
-                            }
-
-                            // Notes
-                            if (diag.notes && diag.notes.length > 0) {
-                                diag.notes.forEach(note => {
-                                    html += `<div style="color: #569cd6; margin: 4px 0;">`;
-                                    html += `<span style="color: #569cd6;">ℹ</span> <strong>Note:</strong> ${note}`;
-                                    html += `</div>`;
-                                });
-                            }
-
-                            // Help message
-                            if (diag.help) {
-                                html += `<div style="color: #4ec9b0; margin: 8px 0; padding: 8px; background: #1e1e1e; border-left: 2px solid #4ec9b0; border-radius: 3px;">`;
-                                html += `<strong>Help:</strong> ${diag.help.replace(/\n/g, '<br>')}`;
-                                html += `</div>`;
-                            }
-
-                            // Suggested fixes
-                            if (diag.suggested_fixes && diag.suggested_fixes.length > 0) {
-                                html += `<div style="margin: 8px 0;">`;
-                                html += `<div style="color: #4ec9b0; font-weight: bold; margin-bottom: 4px;">✓ Suggested Fixes:</div>`;
-                                diag.suggested_fixes.forEach((fix, idx) => {
-                                    html += `<div style="color: #4ec9b0; margin-left: 10px; font-size: 0.9em;">${idx + 1}. ${fix.replace(/\n/g, '<br>&nbsp;&nbsp;&nbsp;')}</div>`;
-                                });
-                                html += `</div>`;
-                            }
-
-                            // Similar issues
-                            if (diag.similar_issues && diag.similar_issues.length > 0) {
-                                html += `<div style="margin: 8px 0;">`;
-                                html += `<div style="color: #dcdcaa; font-weight: bold; margin-bottom: 4px;">⚠ Similar Issues:</div>`;
-                                diag.similar_issues.forEach(issue => {
-                                    html += `<div style="color: #ce9178; margin-left: 10px; font-size: 0.9em;">• ${issue}</div>`;
-                                });
-                                html += `</div>`;
-                            }
-
-                            // Documentation link
-                            if (diag.docs_url) {
-                                html += `<div style="margin-top: 8px;">`;
-                                html += `<a href="${diag.docs_url}" target="_blank" style="color: #569cd6; text-decoration: none;">📚 View Documentation →</a>`;
-                                html += `</div>`;
-                            }
-
-                            // Related errors
-                            if (diag.related_errors && diag.related_errors.length > 0) {
-                                html += `<div style="margin-top: 8px; color: #808080; font-size: 0.9em;">`;
-                                html += `See also: ${diag.related_errors.map(e => '[' + e + ']').join(', ')}`;
-                                html += `</div>`;
-                            }
-
-                            html += `</div>`;
-                        }
+                        html += renderExecutionResult(r);
                     });
                 } else if (data.error) {
                     html += `<div style="color: #f44747;">${data.error}</div>`;
@@ -1957,54 +2108,55 @@
                 return html;
 
             } catch (e) {
-                // Fallback to raw JSON if parsing fails
                 return `<pre style="background: #eee; padding: 10px;">${jsonString}</pre>`;
             }
         }
 
-        function loadExecutions() {
-            fetch('/api/v1/executions')
-                .then(response => response.json())
-                .then(data => {
-                    const list = document.getElementById('execution-list');
-                    if (!list) return;
-                    list.innerHTML = '';
+        async function loadExecutions() {
+            try {
+                const response = await fetch('/api/v1/executions');
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
-                    const executions = (data && data.executions) ? data.executions : [];
-                    if (executions.length === 0) {
-                        list.innerHTML = '<p>No executions found.</p>';
-                        return;
-                    }
+                const data = await response.json();
+                const list = document.getElementById('execution-list');
+                if (!list) return;
 
-                    executions.forEach(exec => {
-                        const item = document.createElement('div');
-                        item.className = 'execution-item';
-                        const statusClass = exec.status.toLowerCase();
+                list.innerHTML = '';
+                const executions = (data && data.executions) ? data.executions : [];
 
-                        // Use our new formatter
-                        const resultsHtml = exec.results ? formatExecutionResults(exec.results) : '';
+                if (executions.length === 0) {
+                    list.innerHTML = '<p>No executions found.</p>';
+                    return;
+                }
 
-                        const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${exec.id})">Stop</button>` : '';
-                        item.innerHTML = `
-                            <h3>Execution #${exec.id}</h3>
-                            <p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'} (ID: ${exec.playbook_id})</p>
-                            <p><strong>Status:</strong> <span class="status ${statusClass}">${exec.status}</span></p>
-                            <div class="execution-details">
-                                <p><strong>Started:</strong> ${exec.started_at || 'N/A'}</p>
-                                <p><strong>Finished:</strong> ${exec.finished_at || 'N/A'}</p>
-                            </div>
-                            <div class="execution-results-container" style="margin-top: 15px;">
-                                ${resultsHtml}
-                            </div>
-                            ${stopButton}
-                        `;
-                        list.appendChild(item);
-                    });
-                })
-                .catch(error => {
-                    console.error('Error loading executions:', error);
-                    document.getElementById('execution-list').innerHTML = '<p>Error loading executions.</p>';
+                executions.forEach(exec => {
+                    const item = document.createElement('div');
+                    item.className = 'execution-item';
+                    const statusClass = exec.status ? exec.status.toLowerCase() : 'unknown';
+                    const resultsHtml = exec.results ? formatExecutionResults(exec.results) : '';
+
+                    const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${exec.id})">Stop</button>` : '';
+
+                    item.innerHTML = `
+                        <h3>Execution #${exec.id}</h3>
+                        <p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'} (ID: ${exec.playbook_id})</p>
+                        <p><strong>Status:</strong> <span class="status ${statusClass}">${exec.status}</span></p>
+                        <div class="execution-details">
+                            <p><strong>Started:</strong> ${exec.started_at || 'N/A'}</p>
+                            <p><strong>Finished:</strong> ${exec.finished_at || 'N/A'}</p>
+                        </div>
+                        <div class="execution-results-container" style="margin-top: 15px;">
+                            ${resultsHtml}
+                        </div>
+                        ${stopButton}
+                    `;
+                    list.appendChild(item);
                 });
+            } catch (error) {
+                console.error('Error loading executions:', error);
+                const list = document.getElementById('execution-list');
+                if (list) list.innerHTML = '<p>Error loading executions.</p>';
+            }
         }
 
         // Settings Form Handler
@@ -2143,3 +2295,5 @@
             }
         }
     </script>
+</body>
+</html>
