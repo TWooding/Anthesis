@@ -106,7 +106,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 
 	// Register Modules
 	registry := module.NewRegistry()
-	_ = registry.Register("debug", &module.DebugModule{})
+	_ = registry.Register("debug", module.NewDebugModule(compositeManager, c.logger))
 	_ = registry.Register("file", module.NewFileModule(compositeManager, c.logger))
 	_ = registry.Register("package", module.NewPackageModule(compositeManager, c.logger))
 	_ = registry.Register("service", module.NewServiceModule(compositeManager, c.logger))

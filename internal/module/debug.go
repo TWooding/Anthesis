@@ -3,10 +3,24 @@ package module
 import (
 	"context"
 	"fmt"
+
+	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/logger"
 )
 
 // DebugModule is a simple module for testing and debugging
-type DebugModule struct{}
+type DebugModule struct {
+	connManager connector.Manager
+	logger      logger.Logger
+}
+
+// NewDebugModule creates a new debug module
+func NewDebugModule(connManager connector.Manager, logger logger.Logger) *DebugModule {
+	return &DebugModule{
+		connManager: connManager,
+		logger:      logger,
+	}
+}
 
 func (d *DebugModule) Name() string {
 	return "debug"
@@ -27,9 +41,15 @@ func (d *DebugModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 		message = "Debug module executed"
 	}
 
+	// Print message on DEBUG level if logger is available
+	if d.logger != nil {
+		d.logger.Debug("Debug module execution", "message", message)
+	}
+
 	return &ApplyResult{
 		Changed: false,
-		Message: message,
+		Message: "Debug message printed to log",
+		Changes: []string{},
 		Details: configMap,
 	}, nil
 }
