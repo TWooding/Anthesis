@@ -209,6 +209,7 @@
     <div class="header">
         <h1>Scheduled Jobs Management</h1>
         <form action="/logout" method="POST" style="margin: 0;">
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
             <button type="submit" class="logout-btn">Logout</button>
         </form>
     </div>
@@ -294,6 +295,10 @@
     </div>
 
     <script>
+        function getCsrfToken() {
+            return document.querySelector('input[name="_csrf"]').value;
+        }
+
         let jobs = [];
         let playbooks = [];
         const userRole = '{{.Role}}';
@@ -424,7 +429,8 @@
             fetch(`/api/v1/scheduled-jobs/${jobId}`, {
                 method: 'PUT',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken()
                 },
                 body: JSON.stringify(jobData)
             })
@@ -448,7 +454,8 @@
             if (!confirm('Are you sure you want to delete this scheduled job?')) return;
 
             fetch(`/api/v1/scheduled-jobs/${jobId}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() }
             })
             .then(response => {
                 if (response.ok) {
@@ -479,7 +486,8 @@
             fetch(url, {
                 method: method,
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken()
                 },
                 body: JSON.stringify(jobData)
             })

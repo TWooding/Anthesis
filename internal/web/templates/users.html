@@ -432,6 +432,7 @@
     <div class="header">
         <h1>User Management</h1>
         <form action="/logout" method="POST" style="margin: 0;">
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
             <button type="submit" class="logout-btn">Logout</button>
         </form>
     </div>
@@ -784,7 +785,10 @@
 
             fetch('/api/v1/users', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
+                },
                 body: JSON.stringify(data)
             })
                 .then(r => r.json().then(body => ({ ok: r.ok, body })))
@@ -825,7 +829,10 @@
 
             fetch('/api/v1/users/' + id, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
+                },
                 body: JSON.stringify(data)
             })
                 .then(r => r.json().then(body => ({ ok: r.ok, body })))
@@ -847,7 +854,12 @@
         function deleteUser(id, username) {
             if (!confirm('Are you sure you want to delete user "' + username + '"? This cannot be undone.')) return;
 
-            fetch('/api/v1/users/' + id, { method: 'DELETE' })
+            fetch('/api/v1/users/' + id, {
+                method: 'DELETE',
+                headers: {
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
+                }
+            })
                 .then(r => r.json().then(body => ({ ok: r.ok, body })))
                 .then(({ ok, body }) => {
                     if (!ok) {
@@ -960,7 +972,10 @@
 
             fetch('/api/v1/custom-roles', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
+                },
                 body: JSON.stringify(data)
             })
                 .then(r => r.json().then(body => ({ ok: r.ok, body })))
@@ -995,7 +1010,10 @@
 
             fetch('/api/v1/custom-roles/' + id, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
+                },
                 body: JSON.stringify(data)
             })
                 .then(r => r.json().then(body => ({ ok: r.ok, body })))
@@ -1017,7 +1035,12 @@
         function deleteRole(id, name) {
             if (!confirm('Delete custom role "' + name + '"? Users assigned this role will need to be reassigned.')) return;
 
-            fetch('/api/v1/custom-roles/' + id, { method: 'DELETE' })
+            fetch('/api/v1/custom-roles/' + id, { 
+                method: 'DELETE',
+                headers: {
+                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
+                }
+            })
                 .then(r => r.json().then(body => ({ ok: r.ok, body })))
                 .then(({ ok, body }) => {
                     if (!ok) {

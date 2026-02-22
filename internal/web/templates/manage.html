@@ -612,6 +612,7 @@
     <div class="header">
         <h1>{{.Title}}</h1>
         <form action="/logout" method="POST" style="margin: 0;">
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
             <button type="submit" class="logout-btn">Logout</button>
         </form>
     </div>
@@ -1031,6 +1032,10 @@
     </div>
 
     <script>
+        function getCsrfToken() {
+            return document.querySelector('input[name="_csrf"]').value;
+        }
+
         let editingPlaybookId = null;
         let editingHostId = null;
         const userRole = '{{.Role}}';
@@ -1172,6 +1177,7 @@ steps:
             formData.append('file', file);
             fetch('/api/v1/playbooks/import', {
                 method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() },
                 body: formData
             })
                 .then(response => response.json())
@@ -1249,6 +1255,7 @@ steps:
             formData.append('file', file);
             fetch('/api/v1/inventory/import', {
                 method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() },
                 body: formData
             })
                 .then(response => response.json())
@@ -1385,7 +1392,7 @@ steps:
 
             fetch(url, {
                 method: method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() },
                 body: JSON.stringify(data)
             })
                 .then(response => response.json())
@@ -1417,7 +1424,7 @@ steps:
                         return;
                     }
                     if (confirm(`Are you sure you want to delete host range "${rangeId}"? This will remove all ${range ? range.count : ''} hosts in this range.`)) {
-                        fetch(`/api/v1/inventory/range/${encodeURIComponent(rangeId)}`, { method: 'DELETE' })
+                        fetch(`/api/v1/inventory/range/${encodeURIComponent(rangeId)}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': getCsrfToken() } })
                             .then(response => response.json())
                             .then(result => {
                                 if (result.error) {
@@ -1491,7 +1498,7 @@ steps:
             const url = editingPlaybookId ? `/api/v1/playbooks/${editingPlaybookId}` : '/api/v1/playbooks';
             fetch(url, {
                 method: method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() },
                 body: JSON.stringify(data)
             })
                 .then(response => response.json())
@@ -1525,7 +1532,7 @@ steps:
             const url = editingHostId ? `/api/v1/inventory/${editingHostId}` : '/api/v1/inventory';
             fetch(url, {
                 method: method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() },
                 body: JSON.stringify(data)
             })
                 .then(response => response.json())
@@ -1896,7 +1903,7 @@ steps:
 
         function deletePlaybook(id) {
             if (confirm('Are you sure you want to delete this playbook?')) {
-                fetch(`/api/v1/playbooks/${id}`, { method: 'DELETE' })
+                fetch(`/api/v1/playbooks/${id}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': getCsrfToken() } })
                     .then(() => loadPlaybooks());
             }
         }
@@ -1905,7 +1912,7 @@ steps:
             if (confirm('Execute this playbook?')) {
                 fetch(`/api/v1/playbooks/${id}/execute`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() }
                 })
                     .then(response => response.json())
                     .then(result => {
@@ -1930,7 +1937,7 @@ steps:
 
             fetch(`/api/v1/playbooks/${id}/plan`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() }
             })
                 .then(response => response.json())
                 .then(result => {
@@ -1959,7 +1966,7 @@ steps:
                         return;
                     }
                     if (confirm('Are you sure you want to delete this host?')) {
-                        fetch(`/api/v1/inventory/${id}`, { method: 'DELETE' })
+                        fetch(`/api/v1/inventory/${id}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': getCsrfToken() } })
                             .then(() => {
                                 const selector = document.getElementById('selector-filter').value.trim();
                                 loadInventory(selector);
