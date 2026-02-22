@@ -2147,6 +2147,7 @@ steps:
                     item.innerHTML = `
                         <h3>Execution #${exec.id}</h3>
                         <p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'} (ID: ${exec.playbook_id})</p>
+                        <p><strong>Executed By:</strong> ${exec.executed_by || 'Unknown'}</p>
                         <p><strong>Status:</strong> <span class="status ${statusClass}">${exec.status}</span></p>
                         <div class="execution-details">
                             <p><strong>Started:</strong> ${exec.started_at || 'N/A'}</p>

@@ -238,8 +238,8 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 	// Insert execution record using queue system
 	execOpName := fmt.Sprintf("insert_execution_job_%d", jobID)
 	execErr := s.executeWithRetry(execOpName, func() error {
-		_, insertErr := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at, finished_at, results) VALUES (?, ?, ?, ?, ?)",
-			playbookID, status, now, time.Now(), string(resultsJSON))
+		_, insertErr := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at, finished_at, results, executed_by) VALUES (?, ?, ?, ?, ?, ?)",
+			playbookID, status, now, time.Now(), string(resultsJSON), "Scheduler")
 		return insertErr
 	})
 	if execErr != nil {

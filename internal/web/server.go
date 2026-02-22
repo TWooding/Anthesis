@@ -1634,7 +1634,7 @@ func (s *Server) DeleteHostRange(c *gin.Context) {
 // getExecutions returns the execution history
 func (s *Server) GetExecutions(c *gin.Context) {
 	rows, err := s.db.Query(`
-		SELECT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results
+		SELECT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results, e.executed_by
 		FROM executions e
 		LEFT JOIN playbooks p ON e.playbook_id = p.id
 		ORDER BY e.started_at DESC
@@ -1650,9 +1650,9 @@ func (s *Server) GetExecutions(c *gin.Context) {
 	for rows.Next() {
 		var id, playbookId int
 		var status, startedAt string
-		var playbookName, results sql.NullString
+		var playbookName, results, executedBy sql.NullString
 		var finishedAt sql.NullString
-		err := rows.Scan(&id, &playbookId, &playbookName, &status, &startedAt, &finishedAt, &results)
+		err := rows.Scan(&id, &playbookId, &playbookName, &status, &startedAt, &finishedAt, &results, &executedBy)
 		if err != nil {
 			s.logger.Error("Failed to scan execution row", "error", err)
 			continue
@@ -1672,6 +1672,11 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			resultsStr = results.String
 		}
 
+		executedByStr := "Unknown"
+		if executedBy.Valid && executedBy.String != "" {
+			executedByStr = executedBy.String
+		}
+
 		// Clean and format results
 		formattedResults := s.sanitizeAndFormatJSONString(resultsStr)
 
@@ -1683,6 +1688,7 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			"started_at":    startedAt,
 			"finished_at":   finishedAtStr,
 			"results":       formattedResults,
+			"executed_by":   executedByStr,
 		})
 	}
 
@@ -1873,9 +1879,13 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		return
 	}
 
+	// Get current user injected by InjectUserContext middleware
+	username, _ := c.Get("currentUser")
+	usernameStr, _ := username.(string)
+
 	// Insert execution record
-	result, err := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at) VALUES (?, ?, ?)",
-		id, "running", time.Now())
+	result, err := s.db.Exec("INSERT INTO executions (playbook_id, status, started_at, executed_by) VALUES (?, ?, ?, ?)",
+		id, "running", time.Now(), usernameStr)
 	if err != nil {
 		s.logger.Error("Failed to create execution record", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to start execution"})

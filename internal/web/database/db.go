@@ -100,11 +100,18 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		started_at DATETIME,
 		finished_at DATETIME,
 		results TEXT,
+		executed_by TEXT,
 		FOREIGN KEY (playbook_id) REFERENCES playbooks(id)
 	);`
 	_, err = db.Exec(createExecutionsTableSQL)
 	if err != nil {
 		return err
+	}
+
+	// Migration: Add executed_by column to executions if it doesn't exist
+	_, err = db.Exec(`ALTER TABLE executions ADD COLUMN executed_by TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add executed_by column", "error", err)
 	}
 
 	// Create scheduled_jobs table
