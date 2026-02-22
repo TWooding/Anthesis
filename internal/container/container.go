@@ -99,7 +99,9 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	)
 
 	// Local Manager
-	connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(c.logger)
+	if cfg.EnableLocalConnector {
+		connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(c.logger)
+	}
 
 	// Create composite manager for modules
 	compositeManager := executor.NewCompositeManager(c.invMgr, connManagers)

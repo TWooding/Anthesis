@@ -34,6 +34,9 @@ type Config struct {
 	SessionTimeout    int    // session max age in minutes (0 = session cookie)
 	InactivityTimeout int    // inactivity timeout in minutes (0 = disabled)
 
+	// Security
+	EnableLocalConnector bool // allow local connector type
+
 	// Version
 	Version string
 }
@@ -41,17 +44,18 @@ type Config struct {
 // DefaultConfig returns default configuration
 func DefaultConfig() *Config {
 	return &Config{
-		LogLevel:            "info",
-		Verbose:             false,
-		MaxParallel:         10,
-		SSHTimeout:          30,
-		SSHKeepAlive:        false,
-		KeepAliveDuration:   300,
-		HealthCheckInterval: 120,
-		SessionSecret:       "",  // Must be set via environment or config file
-		SessionTimeout:      480, // 8 hours default
-		InactivityTimeout:   30,  // 30 minutes default
-		Version:             "1.0.0",
+		LogLevel:             "info",
+		Verbose:              false,
+		MaxParallel:          10,
+		SSHTimeout:           30,
+		SSHKeepAlive:         false,
+		KeepAliveDuration:    300,
+		HealthCheckInterval:  120,
+		SessionSecret:        "",  // Must be set via environment or config file
+		SessionTimeout:       480, // 8 hours default
+		InactivityTimeout:    30,  // 30 minutes default
+		EnableLocalConnector: false,
+		Version:              "1.0.0",
 	}
 }
 
@@ -125,6 +129,7 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	viper.Set("web.session_timeout", 480)
 	viper.Set("web.inactivity_timeout", 30)
 	viper.Set("web.health_check.interval", 120)
+	viper.Set("security.enable_local_connector", false)
 
 	// Determine config file path
 	var configPath string
@@ -135,9 +140,16 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 		configPath = ".anthesis.yaml"
 	}
 
-	// Write the config file
+	// Write the config file 
+	// We use a temporary method or just standard os call if needed, but viper usually uses 0644.
+	// Let's ensure restricted permissions AFTER viper writes it if possible.
 	if err := viper.WriteConfigAs(configPath); err != nil {
 		return fmt.Errorf("failed to write default config file: %w", err)
+	}
+
+	// Restrict permissions to owner only (0600)
+	if err := os.Chmod(configPath, 0600); err != nil {
+		fmt.Printf("Warning: Failed to set permissions on config file: %v\n", err)
 	}
 
 	// Log that we created a default config (this will be available after logger is initialized)
@@ -182,6 +194,9 @@ func (s *Service) updateFromViper() {
 	}
 	if viper.IsSet("web.inactivity_timeout") {
 		s.config.InactivityTimeout = viper.GetInt("web.inactivity_timeout")
+	}
+	if viper.IsSet("security.enable_local_connector") {
+		s.config.EnableLocalConnector = viper.GetBool("security.enable_local_connector")
 	}
 }
 

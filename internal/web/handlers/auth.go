@@ -41,9 +41,9 @@ func (h *AuthHandlers) LoginPage(c *gin.Context) {
 	}
 
 	if displayError != nil {
-		c.HTML(http.StatusOK, "login.html", gin.H{"Error": displayError})
+		c.HTML(http.StatusOK, "login.html", gin.H{"Error": displayError, "CSRFToken": c.GetString("csrf")})
 	} else {
-		c.HTML(http.StatusOK, "login.html", gin.H{})
+		c.HTML(http.StatusOK, "login.html", gin.H{"CSRFToken": c.GetString("csrf")})
 	}
 }
 
@@ -104,6 +104,8 @@ func (h *AuthHandlers) Logout(c *gin.Context) {
 		h.logger.Info("User logged out", "username", user.(string))
 	}
 	session.Clear()
+	// Set MaxAge -1 to delete cookie immediately
+	session.Options(sessions.Options{Path: "/", MaxAge: -1})
 	_ = session.Save()
 	c.Redirect(http.StatusFound, "/login")
 }

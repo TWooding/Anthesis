@@ -18,9 +18,9 @@ const (
 	PermDatabaseReset  Permission = "database.reset"
 
 	// Playbook operations
-	PermPlaybooksRead    Permission = "playbooks.read"
-	PermPlaybooksWrite   Permission = "playbooks.write"
-	PermPlaybooksExecute Permission = "playbooks.execute"
+	PermPlaybookRead    Permission = "playbook.read"
+	PermPlaybookWrite   Permission = "playbook.write"
+	PermPlaybookExecute Permission = "playbook.execute"
 
 	// Inventory operations
 	PermInventoryRead  Permission = "inventory.read"
@@ -36,6 +36,9 @@ const (
 
 	// Dashboard
 	PermDashboardRead Permission = "dashboard.read"
+
+	// System Execution
+	PermPlaybookLocalExec Permission = "playbook.local.exec"
 )
 
 // AllPermissions returns every known permission constant.
@@ -45,9 +48,10 @@ func AllPermissions() []Permission {
 		PermRolesManage,
 		PermSettingsManage,
 		PermDatabaseReset,
-		PermPlaybooksRead,
-		PermPlaybooksWrite,
-		PermPlaybooksExecute,
+		PermPlaybookRead,
+		PermPlaybookWrite,
+		PermPlaybookExecute,
+		PermPlaybookLocalExec,
 		PermInventoryRead,
 		PermInventoryWrite,
 		PermExecutionsRead,
@@ -75,9 +79,9 @@ func PermissionDescription(p Permission) string {
 		PermRolesManage:        "Manage custom roles",
 		PermSettingsManage:     "Manage system settings",
 		PermDatabaseReset:      "Reset database",
-		PermPlaybooksRead:      "View playbooks",
-		PermPlaybooksWrite:     "Create/edit/delete playbooks",
-		PermPlaybooksExecute:   "Execute playbooks",
+		PermPlaybookRead:      "View playbooks",
+		PermPlaybookWrite:     "Create/edit/delete playbooks",
+		PermPlaybookExecute:   "Execute playbooks",
 		PermInventoryRead:      "View inventory",
 		PermInventoryWrite:     "Create/edit/delete hosts",
 		PermExecutionsRead:     "View executions",
@@ -85,6 +89,7 @@ func PermissionDescription(p Permission) string {
 		PermScheduledJobsRead:  "View scheduled jobs",
 		PermScheduledJobsWrite: "Create/edit/delete scheduled jobs",
 		PermDashboardRead:      "View dashboard",
+		PermPlaybookLocalExec:  "Execute playbooks on the local machine",
 	}
 	if d, ok := descriptions[p]; ok {
 		return d
@@ -125,9 +130,9 @@ var builtinPermissions = map[Role][]Permission{
 		PermRolesManage,
 		PermSettingsManage,
 		PermDatabaseReset,
-		PermPlaybooksRead,
-		PermPlaybooksWrite,
-		PermPlaybooksExecute,
+		PermPlaybookRead,
+		PermPlaybookWrite,
+		PermPlaybookExecute,
 		PermInventoryRead,
 		PermInventoryWrite,
 		PermExecutionsRead,
@@ -135,11 +140,12 @@ var builtinPermissions = map[Role][]Permission{
 		PermScheduledJobsRead,
 		PermScheduledJobsWrite,
 		PermDashboardRead,
+		PermPlaybookLocalExec,
 	},
 	RoleOperator: {
-		PermPlaybooksRead,
-		PermPlaybooksWrite,
-		PermPlaybooksExecute,
+		PermPlaybookRead,
+		PermPlaybookWrite,
+		PermPlaybookExecute,
 		PermInventoryRead,
 		PermInventoryWrite,
 		PermExecutionsRead,
@@ -149,7 +155,7 @@ var builtinPermissions = map[Role][]Permission{
 		PermDashboardRead,
 	},
 	RoleViewer: {
-		PermPlaybooksRead,
+		PermPlaybookRead,
 		PermInventoryRead,
 		PermExecutionsRead,
 		PermScheduledJobsRead,
@@ -305,9 +311,9 @@ func (rs *RoleStore) TemplateContext(roleName string) map[string]bool {
 		"CanManageRoles":        rs.HasPermission(roleName, PermRolesManage),
 		"CanManageSettings":     rs.HasPermission(roleName, PermSettingsManage),
 		"CanResetDatabase":      rs.HasPermission(roleName, PermDatabaseReset),
-		"CanReadPlaybooks":      rs.HasPermission(roleName, PermPlaybooksRead),
-		"CanWritePlaybooks":     rs.HasPermission(roleName, PermPlaybooksWrite),
-		"CanExecutePlaybooks":   rs.HasPermission(roleName, PermPlaybooksExecute),
+		"CanReadPlaybooks":      rs.HasPermission(roleName, PermPlaybookRead),
+		"CanWritePlaybooks":     rs.HasPermission(roleName, PermPlaybookWrite),
+		"CanExecutePlaybooks":   rs.HasPermission(roleName, PermPlaybookExecute),
 		"CanReadInventory":      rs.HasPermission(roleName, PermInventoryRead),
 		"CanWriteInventory":     rs.HasPermission(roleName, PermInventoryWrite),
 		"CanReadExecutions":     rs.HasPermission(roleName, PermExecutionsRead),

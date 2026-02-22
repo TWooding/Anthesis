@@ -202,7 +202,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	r.SetHTMLTemplate(tmpl)
 
 	// Setup routes with inactivity timeout
-	routes.SetupRoutes(r, server, cfg.Get().InactivityTimeout)
+	routes.SetupRoutes(r, server, cfg.Get().InactivityTimeout, cfg.Get().SessionSecret)
 
 	return server
 }
@@ -225,8 +225,9 @@ func (s *Server) pageContext(c *gin.Context, pairs ...any) gin.H {
 	role, _ := session.Get("role").(string)
 
 	ctx := gin.H{
-		"Role":    role,
-		"IsAdmin": role == "admin",
+		"Role":      role,
+		"IsAdmin":   role == "admin",
+		"CSRFToken": c.GetString("csrf"),
 	}
 
 	// Merge permission flags from RoleStore
@@ -1798,11 +1799,41 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 
 	// Validate targets before starting execution
 	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
-	_, err = resolver.Resolve(pb)
+	hosts, err := resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
+	}
+
+	// Security check: restrict "local" connector execution to admins
+	for _, h := range hosts {
+		if h.ConnectorType == "local" {
+			// Get current user and role injected by InjectUserContext middleware
+			username, _ := c.Get("currentUser")
+			roleVal, exists := c.Get("currentRole")
+			if !exists {
+				// Should be unreachable due to APIAuthRequired middleware, but safe guard
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+				return
+			}
+			role, ok := roleVal.(string)
+			if !ok {
+				c.AbortWithStatus(http.StatusInternalServerError)
+				return
+			}
+
+			// Check permission
+			if !models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec) {
+				s.logger.Warn("User attempted to execute local playbook without permission",
+					"user", username, "role", role)
+				c.JSON(http.StatusForbidden, gin.H{
+					"error": "Permission denied: execution of playbooks on the local system is restricted to administrators.",
+				})
+				return
+			}
+			break // Only need to check once
+		}
 	}
 
 	// Check for running executions (prevent concurrent executions for idempotency)
@@ -1965,11 +1996,50 @@ func (s *Server) PlanPlaybook(c *gin.Context) {
 		return
 	}
 
-	// Load database hosts into inventory before execution
+	// Load database hosts into inventory before planning
 	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
 		s.logger.Error("Failed to load database hosts into inventory", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
 		return
+	}
+
+	// Resolve targets so we can inspect connector types
+	planResolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	hosts, err := planResolver.Resolve(pb)
+	if err != nil {
+		s.logger.Error("Failed to resolve playbook targets", "error", err)
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+
+	// Security check: restrict "local" connector execution to admins
+	for _, h := range hosts {
+		if h.ConnectorType == "local" {
+			// Get current user and role injected by InjectUserContext middleware
+			username, _ := c.Get("currentUser")
+			roleVal, exists := c.Get("currentRole")
+			if !exists {
+				// Should be unreachable due to APIAuthRequired middleware, but safe guard
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+				return
+			}
+			role, ok := roleVal.(string)
+			if !ok {
+				c.AbortWithStatus(http.StatusInternalServerError)
+				return
+			}
+
+			// Check permission
+			if !models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec) {
+				s.logger.Warn("User attempted to plan local playbook without permission",
+					"user", username, "role", role)
+				c.JSON(http.StatusForbidden, gin.H{
+					"error": "Permission denied: planning of playbooks on the local system is restricted to administrators.",
+				})
+				return
+			}
+			break // Only need to check once
+		}
 	}
 
 	ctx := c.Request.Context()
@@ -2753,9 +2823,12 @@ func (s *Server) sanitizeRecursive(v interface{}) {
 			// Check if key is sensitive
 			kLower := strings.ToLower(k)
 			if strings.Contains(kLower, "password") ||
+				strings.Contains(kLower, "pass") ||
+				strings.Contains(kLower, "pwd") ||
 				strings.Contains(kLower, "secret") ||
 				strings.Contains(kLower, "token") ||
-				strings.Contains(kLower, "private_key") {
+				strings.Contains(kLower, "key") ||
+				strings.Contains(kLower, "cred") {
 				val[k] = "********"
 			} else {
 				s.sanitizeRecursive(vVal)
