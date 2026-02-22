@@ -299,6 +299,33 @@ Execute a playbook asynchronously.
 
 **Note:** This endpoint starts asynchronous execution. Use the `/api/v1/executions` endpoint to monitor execution status.
 
+### Plan Playbook
+
+Perform a dry-run (plan) of a playbook execution to see what changes would be made without actually applying them.
+
+**Endpoint:** `POST /api/v1/playbooks/:id/plan`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Playbook ID
+
+**Response:**
+```json
+{
+  "message": "Playbook plan started",
+  "playbook_id": "1",
+  "execution_id": 43
+}
+```
+
+**Status Codes:**
+- `200 OK` - Playbook plan started
+- `400 Bad Request` - Invalid playbook content
+- `401 Unauthorized` - Authentication required
+- `404 Not Found` - Playbook not found
+- `500 Internal Server Error` - Failed to start plan
+
 ---
 
 ## Inventory
@@ -417,6 +444,85 @@ Add a new host to the inventory.
 - `400 Bad Request` - Invalid request body
 - `401 Unauthorized` - Authentication required
 - `500 Internal Server Error` - Database error (e.g., duplicate ID)
+
+### Import Inventory
+
+Import multiple hosts from a YAML file content.
+
+**Endpoint:** `POST /api/v1/inventory/import`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**Request Body:**
+```json
+{
+  "content": "apiVersion: anthesis/v1\nkind: Inventory\n..."
+}
+```
+
+**Required Fields:**
+- `content` (string) - YAML inventory content
+
+**Response:**
+```json
+{
+  "message": "Inventory imported successfully"
+}
+```
+
+**Status Codes:**
+- `201 Created` - Inventory imported successfully
+- `400 Bad Request` - Invalid YAML content or syntax
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
+
+### Add Host Range
+
+Add a range of hosts using CIDR notation or sequential IDs.
+
+**Endpoint:** `POST /api/v1/inventory/range`
+
+**Authentication:** Required
+
+**Content-Type:** `application/json`
+
+**Request Body:**
+```json
+{
+  "name": "staging-cluster",
+  "address_range": "192.168.10.0/24",
+  "id_pattern": "staging-server-{{.IP.Last}}",
+  "port": 22,
+  "user": "admin",
+  "auth_method": "key",
+  "groups": "staging,linux",
+  "connector_type": "ssh"
+}
+```
+
+**Required Fields:**
+- `name` (string) - Range identifier
+- `address_range` (string) - CIDR (e.g., 10.0.0.0/24) or hyphenated range (e.g., 10.0.0.1-10.0.0.50)
+- `id_pattern` (string) - Template for host IDs (uses Go template syntax)
+
+**Optional Fields:**
+- `port`, `user`, `password`, `key_file`, `auth_method`, `groups`, `connector_type`
+
+**Response:**
+```json
+{
+  "message": "Host range added successfully",
+  "id": 5
+}
+```
+
+**Status Codes:**
+- `201 Created` - Range added successfully
+- `400 Bad Request` - Invalid address range or template
+- `401 Unauthorized` - Authentication required
+- `500 Internal Server Error` - Database error
 
 ---
 
@@ -556,6 +662,33 @@ Retrieve playbook execution history.
 
 ---
 
+### Stop Execution
+
+Stop a running playbook execution.
+
+**Endpoint:** `POST /api/v1/executions/:id/stop`
+
+**Authentication:** Required
+
+**URL Parameters:**
+- `id` (integer) - Execution ID
+
+**Response:**
+```json
+{
+  "message": "Execution stopped successfully"
+}
+```
+
+**Status Codes:**
+- `200 OK` - Execution stopped successfully
+- `400 Bad Request` - Invalid execution ID or not running
+- `401 Unauthorized` - Authentication required
+- `404 Not Found` - Execution not found
+- `500 Internal Server Error` - Database error
+
+---
+
 ### Clear Executions
 
 Delete all execution history records.
@@ -618,7 +751,7 @@ Retrieve all scheduled jobs.
 - `name` (string) - Job name
 - `description` (string) - Job description
 - `playbook_id` (integer) - Associated playbook ID
-- `cron_expr` (string) - Cron expression (with seconds)
+- `cron_expr` (string) - Cron expression (format: `minute hour day month weekday`)
 - `enabled` (boolean) - Whether the job is enabled
 - `next_run` (string) - Next scheduled execution time (ISO 8601)
 - `last_run` (string, nullable) - Last execution time (ISO 8601)
@@ -693,17 +826,17 @@ Create a new scheduled job.
 **Required Fields:**
 - `name` (string) - Job name
 - `playbook_id` (integer) - Playbook ID to execute
-- `cron_expr` (string) - Cron expression (format: `second minute hour day month weekday`)
+- `cron_expr` (string) - Cron expression (format: `minute hour day month weekday`)
 
 **Optional Fields:**
 - `description` (string) - Job description
 
 **Cron Expression Examples:**
-- `0 0 * * *` - Daily at midnight
+- `0 0 * * *` - Daily at midnight (00:00)
 - `0 */2 * * *` - Every 2 hours
 - `0 9 * * 1` - Every Monday at 9:00 AM
 - `0 0 1 * *` - First day of every month at midnight
-- `*/30 * * * *` - Every 30 seconds
+- `*/30 * * * *` - Every 30 minutes
 
 **Response:**
 ```json
@@ -821,6 +954,114 @@ Delete a scheduled job.
 - `400 Bad Request` - Invalid job ID
 - `401 Unauthorized` - Authentication required
 - `500 Internal Server Error` - Database or scheduling error
+
+---
+
+## User Management (Admin Only)
+
+### List Users
+`GET /api/v1/users` - Retrieves a list of all users.
+
+**Status Codes:**
+- `200 OK` - Success
+- `401 Unauthorized` - Authentication required
+- `403 Forbidden` - Insufficient permissions (`users.manage`)
+
+### Create User
+`POST /api/v1/users` - Creates a new user account.
+
+**Request Body:**
+```json
+{
+  "username": "newuser",
+  "password": "securepassword",
+  "role": "operator"
+}
+```
+*Note: `role` can be "admin", "operator", "viewer", or the name of a custom role.*
+
+**Status Codes:**
+- `201 Created` - User created successfully
+- `400 Bad Request` - Invalid input or user already exists
+- `403 Forbidden` - Insufficient permissions (`users.manage`)
+
+### Update User
+`PUT /api/v1/users/:id` - Updates an existing user's details.
+
+**Request Body:**
+```json
+{
+  "username": "updatedname",
+  "password": "newpassword",
+  "role": "admin"
+}
+```
+*Note: Fields are optional; only provided fields will be updated.*
+
+### Delete User
+`DELETE /api/v1/users/:id` - Permanently removes a user account.
+
+---
+
+## Roles and Permissions (Admin Only)
+
+### List Roles
+`GET /api/v1/roles` - Lists all available system and custom roles.
+
+### List Permissions
+`GET /api/v1/permissions` - Lists all available granular permissions that can be assigned to custom roles.
+
+### List Custom Roles
+`GET /api/v1/custom-roles` - Returns all user-defined custom roles.
+
+### Create Custom Role
+`POST /api/v1/custom-roles` - Creates a new custom role with specific permissions.
+
+**Request Body:**
+```json
+{
+  "name": "developer",
+  "permissions": ["playbook.read", "playbook.write", "inventory.read"]
+}
+```
+
+### Update Custom Role
+`PUT /api/v1/custom-roles/:id` - Updates the permissions assigned to a custom role.
+
+### Delete Custom Role
+`DELETE /api/v1/custom-roles/:id` - Removes a custom role. Users assigned to this role will lose their associated permissions.
+
+---
+
+## System Administration (Admin Only)
+
+### Update Settings
+`POST /api/v1/settings` - Updates global system settings (e.g., sessions, logging).
+
+**Request Body:**
+```json
+{
+  "session_timeout": 60,
+  "log_level": "debug"
+}
+```
+
+### Reset Database
+`POST /api/v1/database/reset` - **CRITICAL:** Wipes all data from the database and restores it to the default state (one admin user `anthesis:anthesis`). Use with extreme caution.
+
+### Get SSH Keys
+`GET /api/v1/ssh-keys` - Lists all configured SSH public keys.
+
+---
+
+## Performance & Monitoring
+
+### Get Stats
+`GET /api/v1/stats` - Returns overall system metrics (counts of playbooks, inventories, jobs, and recent execution statuses).
+
+**Status Codes:**
+- `200 OK` - Success
+- `403 Forbidden` - Insufficient permissions (`dashboard.read`)
 
 ---
 
