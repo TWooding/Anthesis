@@ -71,7 +71,7 @@ type Server struct {
 }
 
 // NewServer creates a new web server instance
-func NewServer(logger logger.Logger, port string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) *Server {
+func NewServer(logger logger.Logger, port string, dbPath string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) *Server {
 	// Set Gin to release mode for security
 	gin.SetMode(gin.ReleaseMode)
 
@@ -117,7 +117,7 @@ func NewServer(logger logger.Logger, port string, inventoryManager *inventory.Mu
 	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"}) // Only trust localhost
 
 	// Initialize database
-	db, err := sql.Open("sqlite", "./anthesis.db")
+	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		logger.Error("Failed to open database", "error", err)
 		panic(err)

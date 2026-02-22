@@ -17,11 +17,14 @@ var webCmd = &cobra.Command{
 }
 
 var webPort string
+var dbPath string
 
 func init() {
 	rootCmd.AddCommand(webCmd)
 
 	webCmd.Flags().StringVarP(&webPort, "port", "p", "8080", "port to run the web server on")
+	// Database path
+	webCmd.Flags().StringVarP(&dbPath, "db", "d", "anthesis.db", "path to the SQLite database file.")
 }
 
 func runWeb(ctx context.Context) error {
@@ -32,9 +35,9 @@ func runWeb(ctx context.Context) error {
 	// Create non-interactive executor for web
 	exec := appContainer.CreateExecutor(false)
 
-	log.Info("Starting Anthesis Web UI", "port", webPort)
+	log.Info("Starting Anthesis Web UI", "port", webPort, "db", dbPath)
 
-	server := web.NewServer(log, webPort, invMgr, exec, cfg)
+	server := web.NewServer(log, webPort, dbPath, invMgr, exec, cfg)
 
 	// Start server in a goroutine
 	go func() {
