@@ -153,9 +153,9 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		return err
 	}
 
-	// Check if default user exists, if not create it
+	// Check if any admin user exists, if not create the default one
 	var count int
-	err = db.QueryRow("SELECT COUNT(*) FROM users WHERE username = ?", "anthesis").Scan(&count)
+	err = db.QueryRow("SELECT COUNT(*) FROM users WHERE role = ?", "admin").Scan(&count)
 	if err != nil {
 		return err
 	}
