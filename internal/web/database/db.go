@@ -218,13 +218,19 @@ func ResetDB(db *sql.DB, dbPath string, logger logger.Logger) (*sql.DB, error) {
 
 // LoadCustomRoles reads all custom roles and their permissions from the database
 // and loads them into the given RoleStore.
+//
+// Important: roles are collected first and the rows are closed before querying
+// permissions for each role. This avoids a connection-pool deadlock when
+// MaxOpenConns is 1 (nested db.Query calls would otherwise block forever
+// waiting for the single connection held by the outer rows iterator).
 func LoadCustomRoles(db *sql.DB, store *models.RoleStore, logger logger.Logger) error {
 	rows, err := db.Query("SELECT id, name, description, created_at FROM custom_roles ORDER BY name ASC")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 
+	// Collect all roles first so we can close rows before issuing more queries.
+	var roles []models.RoleInfo
 	for rows.Next() {
 		var info models.RoleInfo
 		var createdAt string
@@ -233,11 +239,19 @@ func LoadCustomRoles(db *sql.DB, store *models.RoleStore, logger logger.Logger) 
 			continue
 		}
 		info.IsBuiltin = false
+		roles = append(roles, info)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
 
-		// Load permissions for this role
-		permRows, err := db.Query("SELECT permission FROM role_permissions WHERE role_name = ?", info.Name)
+	// Now load permissions for each role (connection is free).
+	for i := range roles {
+		permRows, err := db.Query("SELECT permission FROM role_permissions WHERE role_name = ?", roles[i].Name)
 		if err != nil {
-			logger.Error("Failed to load permissions for role", "role", info.Name, "error", err)
+			logger.Error("Failed to load permissions for role", "role", roles[i].Name, "error", err)
 			continue
 		}
 		for permRows.Next() {
@@ -246,13 +260,13 @@ func LoadCustomRoles(db *sql.DB, store *models.RoleStore, logger logger.Logger) 
 				logger.Error("Failed to scan permission", "error", err)
 				continue
 			}
-			info.Permissions = append(info.Permissions, perm)
+			roles[i].Permissions = append(roles[i].Permissions, perm)
 		}
 		permRows.Close()
 
-		store.LoadCustomRole(&info)
-		logger.Debug("Loaded custom role", "name", info.Name, "permissions", len(info.Permissions))
+		store.LoadCustomRole(&roles[i])
+		logger.Debug("Loaded custom role", "name", roles[i].Name, "permissions", len(roles[i].Permissions))
 	}
 
-	return rows.Err()
+	return nil
 }
