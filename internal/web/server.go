@@ -92,13 +92,14 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	store := cookie.NewStore(sessionSecret)
 
 	// Configure session options for security
+	secureCookies := cfg.Get().SecureCookies
 	sessionTimeout := cfg.Get().SessionTimeout
 	if sessionTimeout > 0 {
 		store.Options(sessions.Options{
 			Path:     "/",
 			MaxAge:   sessionTimeout * 60, // Convert minutes to seconds
 			HttpOnly: true,                // Prevent JavaScript access
-			Secure:   false,               // Set to true if using HTTPS
+			Secure:   secureCookies,       // Requires HTTPS when true
 			SameSite: http.SameSiteLaxMode,
 		})
 	} else {
@@ -107,7 +108,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 			Path:     "/",
 			MaxAge:   0,
 			HttpOnly: true,
-			Secure:   false,
+			Secure:   secureCookies,
 			SameSite: http.SameSiteLaxMode,
 		})
 	}
@@ -179,7 +180,14 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		// Continue anyway - built-in roles are still available
 	}
 
-	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager, server.getHostStatus, roleStore)
+	// Create account lockout tracker for login brute-force protection
+	accountLockout := middleware.NewAccountLockout(
+		middleware.DefaultMaxLoginAttempts,
+		15*time.Minute,
+		middleware.DefaultLockoutDuration,
+	)
+
+	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager, server.getHostStatus, roleStore, accountLockout)
 
 	// Load hosts from database initially
 	if err := server.loadDatabaseHostsIntoInventory(); err != nil {
@@ -852,6 +860,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 			"user":           rep.User,
 			"key_file":       rep.KeyFile,
 			"auth_method":    rep.AuthMethod,
+			"has_password":   rep.Password != "",
 			"groups":         strings.Join(rep.Groups, ","),
 			"connector_type": rep.ConnectorType,
 			"metadata":       string(metadataBytes),
@@ -907,6 +916,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"user":           rep.User,
 					"key_file":       rep.KeyFile,
 					"auth_method":    rep.AuthMethod,
+					"has_password":   rep.Password != "",
 					"groups":         strings.Join(rep.Groups, ","),
 					"connector_type": rep.ConnectorType,
 					"metadata":       string(hMetaBytes),
@@ -941,6 +951,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"user":           host.User,
 					"key_file":       host.KeyFile,
 					"auth_method":    host.AuthMethod,
+					"has_password":   host.Password != "",
 					"groups":         strings.Join(host.Groups, ","),
 					"metadata":       metadataStr,
 					"tags":           tagsStr,

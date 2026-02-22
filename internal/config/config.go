@@ -36,6 +36,7 @@ type Config struct {
 
 	// Security
 	EnableLocalConnector bool // allow local connector type
+	SecureCookies        bool // set Secure flag on session cookies (requires HTTPS)
 
 	// Version
 	Version string
@@ -55,6 +56,7 @@ func DefaultConfig() *Config {
 		SessionTimeout:       480, // 8 hours default
 		InactivityTimeout:    30,  // 30 minutes default
 		EnableLocalConnector: false,
+		SecureCookies:        false,
 		Version:              "1.0.0",
 	}
 }
@@ -130,6 +132,7 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	viper.Set("web.inactivity_timeout", 30)
 	viper.Set("web.health_check.interval", 120)
 	viper.Set("security.enable_local_connector", false)
+	viper.Set("security.secure_cookies", false)
 
 	// Determine config file path
 	var configPath string
@@ -197,6 +200,9 @@ func (s *Service) updateFromViper() {
 	}
 	if viper.IsSet("security.enable_local_connector") {
 		s.config.EnableLocalConnector = viper.GetBool("security.enable_local_connector")
+	}
+	if viper.IsSet("security.secure_cookies") {
+		s.config.SecureCookies = viper.GetBool("security.secure_cookies")
 	}
 }
 
@@ -307,6 +313,8 @@ func (s *Service) Save() error {
 	viper.Set("web.session_secret", s.config.SessionSecret)
 	viper.Set("web.session_timeout", s.config.SessionTimeout)
 	viper.Set("web.inactivity_timeout", s.config.InactivityTimeout)
+	viper.Set("security.enable_local_connector", s.config.EnableLocalConnector)
+	viper.Set("security.secure_cookies", s.config.SecureCookies)
 
 	// If no config file is used/found, simplify to ".anthesis.yaml" in current dir
 	if viper.ConfigFileUsed() == "" {
@@ -352,4 +360,6 @@ func (s *Service) Update(newConfig *Config) {
 	if newConfig.InactivityTimeout >= 0 {
 		s.config.InactivityTimeout = newConfig.InactivityTimeout
 	}
+
+	s.config.SecureCookies = newConfig.SecureCookies
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/web/middleware"
 	"github.com/twooding/anthesis/internal/web/models"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -108,8 +109,8 @@ func (h *UserHandlers) CreateUser(c *gin.Context) {
 		return
 	}
 
-	if len(req.Password) < 8 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Password must be at least 8 characters"})
+	if err := middleware.DefaultPasswordPolicy().Validate(req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -215,8 +216,8 @@ func (h *UserHandlers) UpdateUser(c *gin.Context) {
 	}
 
 	if req.Password != "" {
-		if len(req.Password) < 8 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must be at least 8 characters"})
+		if err := middleware.DefaultPasswordPolicy().Validate(req.Password); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)

@@ -64,8 +64,8 @@ func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 			return
 		}
 		
-		// If they have no access to any page, log them out
-		c.Redirect(302, "/logout")
+		// If they have no access to any page, send to login
+		c.Redirect(302, "/login")
 		return
 	}
 
@@ -73,11 +73,12 @@ func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 	stats := h.GetStats()
 
 	ctx := gin.H{
-		"Title":   "Anthesis Management Panel",
-		"User":    username,
-		"Role":    role,
-		"IsAdmin": role == "admin",
-		"Stats":   stats,
+		"Title":     "Anthesis Management Panel",
+		"User":      username,
+		"Role":      role,
+		"IsAdmin":   role == "admin",
+		"Stats":     stats,
+		"CSRFToken": c.GetString("csrf"),
 	}
 
 	// Merge permission flags

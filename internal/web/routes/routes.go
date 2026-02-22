@@ -34,7 +34,6 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	// Public routes
 	router.GET("/login", s.(interface{ LoginPage(*gin.Context) }).LoginPage)
 	router.POST("/login", middleware.RateLimit(loginRL), s.(interface{ Login(*gin.Context) }).Login)
-	router.GET("/logout", s.(interface{ Logout(*gin.Context) }).Logout)
 	router.POST("/logout", s.(interface{ Logout(*gin.Context) }).Logout)
 
 	// Protected routes (require authentication)
