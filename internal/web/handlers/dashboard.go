@@ -36,6 +36,39 @@ func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 	username := session.Get("user")
 	role, _ := session.Get("role").(string)
 
+	// Check if user has dashboard read permission
+	if !models.RoleHasPermission(models.Role(role), models.PermDashboardRead) {
+		// Redirect to the first page they have access to
+		if models.RoleHasPermission(models.Role(role), models.PermPlaybookRead) {
+			c.Redirect(302, "/manage/playbooks")
+			return
+		}
+		if models.RoleHasPermission(models.Role(role), models.PermInventoryRead) {
+			c.Redirect(302, "/manage/inventory")
+			return
+		}
+		if models.RoleHasPermission(models.Role(role), models.PermExecutionsRead) {
+			c.Redirect(302, "/manage/executions")
+			return
+		}
+		if models.RoleHasPermission(models.Role(role), models.PermScheduledJobsRead) {
+			c.Redirect(302, "/manage/scheduled-jobs")
+			return
+		}
+		if models.RoleHasPermission(models.Role(role), models.PermSettingsManage) {
+			c.Redirect(302, "/manage/settings")
+			return
+		}
+		if models.RoleHasPermission(models.Role(role), models.PermUsersManage) {
+			c.Redirect(302, "/manage/users")
+			return
+		}
+		
+		// If they have no access to any page, log them out
+		c.Redirect(302, "/logout")
+		return
+	}
+
 	// Get real stats from database
 	stats := h.GetStats()
 

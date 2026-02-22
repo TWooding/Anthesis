@@ -54,6 +54,7 @@ type Server struct {
 	router            *gin.Engine
 	logger            logger.Logger
 	port              string
+	dbPath            string
 	db                *sql.DB
 	executor          *executor.Executor
 	inventoryManager  *inventory.MultiInventoryManager
@@ -142,6 +143,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		router:            r,
 		logger:            logger,
 		port:              port,
+		dbPath:            dbPath,
 		db:                db,
 		executor:          exec,
 		inventoryManager:  inventoryManager,
@@ -2202,7 +2204,7 @@ func (s *Server) ResetDatabase(c *gin.Context) {
 	}
 
 	// Reset the database
-	newDB, err := database.ResetDB(s.db, "./anthesis.db", s.logger)
+	newDB, err := database.ResetDB(s.db, s.dbPath, s.logger)
 	if err != nil {
 		s.logger.Error("Failed to reset database", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset database: " + err.Error()})
@@ -2642,17 +2644,22 @@ func (s *Server) submitDBOperation(name string, fn func() error) error {
 // Stop stops the web server
 func (s *Server) Stop() error {
 	s.logger.Info("Stopping web server")
+	var shutdownErr error
+
 	if s.server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := s.server.Shutdown(ctx); err != nil {
 			s.logger.Error("Error shutting down server", "error", err)
-			return err
+			shutdownErr = err
 		}
 	}
 	if s.scheduler != nil {
 		if err := s.scheduler.Stop(); err != nil {
 			s.logger.Error("Error stopping scheduler", "error", err)
+			if shutdownErr == nil {
+				shutdownErr = err
+			}
 		}
 	}
 
@@ -2666,10 +2673,12 @@ func (s *Server) Stop() error {
 	if s.db != nil {
 		if err := s.db.Close(); err != nil {
 			s.logger.Error("Error closing database", "error", err)
-			return err
+			if shutdownErr == nil {
+				shutdownErr = err
+			}
 		}
 	}
-	return nil
+	return shutdownErr
 }
 
 // startHealthChecks starts a periodic background job to check host health

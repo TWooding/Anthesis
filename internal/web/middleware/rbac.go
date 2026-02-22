@@ -31,21 +31,22 @@ func RequirePermission(perm models.Permission) gin.HandlerFunc {
 	}
 }
 
-// RequirePermissionPage is the same as RequirePermission but redirects to the
-// dashboard with a flash message for page (non-API) requests.
-func RequirePermissionPage(perm models.Permission) gin.HandlerFunc {
+// RequirePermissionPage is the same as RequirePermission but redirects to
+// redirectTo for page (non-API) requests instead of returning JSON.
+// Pass "/" to redirect to the dashboard, or "/logout" for the dashboard route itself.
+func RequirePermissionPage(perm models.Permission, redirectTo string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
 		roleVal := session.Get("role")
 		if roleVal == nil {
-			c.Redirect(http.StatusFound, "/")
+			c.Redirect(http.StatusFound, redirectTo)
 			c.Abort()
 			return
 		}
 
 		role := models.Role(roleVal.(string))
 		if !models.RoleHasPermission(role, perm) {
-			c.Redirect(http.StatusFound, "/")
+			c.Redirect(http.StatusFound, redirectTo)
 			c.Abort()
 			return
 		}

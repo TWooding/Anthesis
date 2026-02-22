@@ -618,11 +618,11 @@
     </div>
 
     <div class="nav">
-        <a href="/">Dashboard</a>
-        <a href="/manage/playbooks">Playbooks</a>
-        <a href="/manage/inventory">Inventory</a>
-        <a href="/manage/executions">Executions</a>
-        <a href="/manage/scheduled-jobs">Scheduled Jobs</a>
+        {{if .CanReadDashboard}}<a href="/">Dashboard</a>{{end}}
+        {{if .CanReadPlaybooks}}<a href="/manage/playbooks">Playbooks</a>{{end}}
+        {{if .CanReadInventory}}<a href="/manage/inventory">Inventory</a>{{end}}
+        {{if .CanReadExecutions}}<a href="/manage/executions">Executions</a>{{end}}
+        {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs">Scheduled Jobs</a>{{end}}
         {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
         {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
     </div>

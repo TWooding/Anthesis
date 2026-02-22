@@ -48,11 +48,11 @@ func main() {
 		// Cancel context to signal shutdown
 		cancel()
 
-		// Give pending operations up to 5 seconds to complete
+		// Give pending operations up to 10 seconds to complete
 		select {
 		case <-execDone:
 			log.Info("Graceful shutdown completed")
-		case <-time.After(5 * time.Second):
+		case <-time.After(10 * time.Second):
 			log.Info("Graceful shutdown timed out")
 		}
 
