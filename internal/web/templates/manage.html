@@ -2184,7 +2184,10 @@ steps:
 
                 fetch('/api/v1/settings', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrfToken() 
+                    },
                     body: JSON.stringify(data)
                 })
                     .then(response => response.json())
@@ -2206,7 +2209,10 @@ steps:
 
         function stopExecution(id) {
             if (confirm('Are you sure you want to stop this execution?')) {
-                fetch(`/api/v1/executions/${id}/stop`, { method: 'POST' })
+                fetch(`/api/v1/executions/${id}/stop`, { 
+                    method: 'POST',
+                    headers: { 'X-CSRF-TOKEN': getCsrfToken() }
+                })
                     .then(response => response.json())
                     .then(result => {
                         if (result.error) {
@@ -2261,7 +2267,10 @@ steps:
 
             fetch('/api/v1/database/reset', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken()
+                },
                 body: JSON.stringify({ confirmation: confirmation })
             })
                 .then(response => response.json())
@@ -2286,7 +2295,10 @@ steps:
 
         function clearHistory() {
             if (confirm('Are you sure you want to clear all execution history? This action cannot be undone.')) {
-                fetch('/api/v1/executions', { method: 'DELETE' })
+                fetch('/api/v1/executions', { 
+                    method: 'DELETE',
+                    headers: { 'X-CSRF-TOKEN': getCsrfToken() }
+                })
                     .then(response => response.json())
                     .then(result => {
                         if (result.error) {
