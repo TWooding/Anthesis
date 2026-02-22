@@ -103,8 +103,8 @@ func (h *UserHandlers) CreateUser(c *gin.Context) {
 		return
 	}
 
-	if len(req.Username) < 3 || len(req.Username) > 64 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Username must be between 3 and 64 characters"})
+	if len(req.Username) < 2 || len(req.Username) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Username must be between 2 and 64 characters"})
 		return
 	}
 
