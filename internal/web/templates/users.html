@@ -558,14 +558,14 @@
             <form id="create-user-form" onsubmit="createUser(event)">
                 <div class="form-group">
                     <label for="new-username">Username:</label>
-                    <input type="text" id="new-username" required minlength="3" maxlength="64"
+                    <input type="text" id="new-username" required minlength="2" maxlength="64"
                         pattern="[a-zA-Z0-9_\-\.]+" title="Alphanumeric, underscores, hyphens, and dots only">
-                    <small>3-64 characters. Letters, numbers, underscores, hyphens, and dots.</small>
+                    <small>2-64 characters. Letters, numbers, underscores, hyphens, and dots.</small>
                 </div>
                 <div class="form-group">
                     <label for="new-password">Password:</label>
                     <input type="password" id="new-password" required minlength="8">
-                    <small>Minimum 8 characters.</small>
+                    <small>Minimum 8 characters with one uppercase letter, one lowercase letter, and one special character</small>
                 </div>
                 <div class="form-group">
                     <label for="new-confirm-password">Confirm Password:</label>
