@@ -804,33 +804,41 @@
             <h3 id="host-modal-title">Add Host</h3>
             <form id="host-form">
                 <div class="form-group">
+                    <label for="host-connector-type">Connector Type:</label>
+                    <select id="host-connector-type" onchange="toggleHostFields()">
+                        <option value="ssh">SSH</option>
+                        <option value="local">Local</option>
+                        <option value="winrm">WinRM</option>
+                    </select>
+                </div>
+                <div class="form-group" id="host-id-group">
                     <label for="host-id">ID:</label>
                     <input type="text" id="host-id" required>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-address-group">
                     <label for="host-address">Address:</label>
                     <input type="text" id="host-address" required>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-port-group">
                     <label for="host-port">Port:</label>
                     <input type="number" id="host-port" value="22">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-user-group">
                     <label for="host-user">User:</label>
                     <input type="text" id="host-user">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-password-group">
                     <label for="host-password">SSH Password (optional):</label>
                     <input type="password" id="host-password">
                     <small style="color: #666;">For SSH password authentication. Leave empty if using SSH keys.</small>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-sudo-password-group">
                     <label for="host-sudo-password">Sudo Password (optional):</label>
                     <input type="password" id="host-sudo-password">
                     <small style="color: #666;">Password for sudo operations. Required if NOPASSWD sudo is not
                         configured.</small>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-key-file-group">
                     <label for="host-key-file">Key File:</label>
                     <div style="display: flex; gap: 0.5rem;">
                         <select id="host-key-file-select"
@@ -843,7 +851,7 @@
                     <input type="text" id="host-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="host-auth-method-group">
                     <label for="host-auth-method">Auth Method:</label>
                     <select id="host-auth-method">
                         <option value="password">Password</option>
@@ -854,10 +862,9 @@
                     <label for="host-groups">Groups:</label>
                     <input type="text" id="host-groups">
                 </div>
-                <div class="form-group">
-                    <label for="host-connector-type">Connector Type:</label>
-                    <select id="host-connector-type">
-                        <option value="">Default (SSH)</option>
+                <div class="form-group" style="display: none;">
+                    <label for="host-connector-type-old">Connector Type:</label>
+                    <select id="host-connector-type-old">
                         <option value="ssh">SSH</option>
                         <option value="winrm">WinRM</option>
                         <option value="local">Local</option>
@@ -888,11 +895,19 @@
             <h3 id="host-range-modal-title">Add Host Range</h3>
             <form id="host-range-form">
                 <div class="form-group">
+                    <label for="range-connector-type">Connector Type:</label>
+                    <select id="range-connector-type" onchange="toggleHostRangeFields()">
+                        <option value="ssh">SSH</option>
+                        <option value="local">Local</option>
+                        <option value="winrm">WinRM</option>
+                    </select>
+                </div>
+                <div class="form-group" id="range-prefix-group">
                     <label for="range-prefix">Host Prefix:</label>
                     <input type="text" id="range-prefix" required placeholder="e.g., web-server-">
                     <small style="color: #666;">Hosts will be named prefix + number, e.g., web-server-01</small>
                 </div>
-                <div style="display: flex; gap: 1rem;">
+                <div style="display: flex; gap: 1rem;" id="range-boundaries-group">
                     <div class="form-group" style="flex: 1;">
                         <label for="range-start">Start:</label>
                         <input type="number" id="range-start" value="1" min="0" required>
@@ -902,23 +917,23 @@
                         <input type="number" id="range-end" value="10" min="0" required>
                     </div>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="range-port-group">
                     <label for="range-port">Port:</label>
                     <input type="number" id="range-port" value="22">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="range-user-group">
                     <label for="range-user">User:</label>
                     <input type="text" id="range-user">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="range-password-group">
                     <label for="range-password">SSH Password (optional):</label>
                     <input type="password" id="range-password">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="range-sudo-password-group">
                     <label for="range-sudo-password">Sudo Password (optional):</label>
                     <input type="password" id="range-sudo-password">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="range-key-file-group">
                     <label for="range-key-file">Key File:</label>
                     <div style="display: flex; gap: 0.5rem;">
                         <select id="range-key-file-select"
@@ -931,7 +946,7 @@
                     <input type="text" id="range-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="range-auth-method-group">
                     <label for="range-auth-method">Auth Method:</label>
                     <select id="range-auth-method">
                         <option value="password">Password</option>
@@ -942,10 +957,9 @@
                     <label for="range-groups">Groups:</label>
                     <input type="text" id="range-groups">
                 </div>
-                <div class="form-group">
-                    <label for="range-connector-type">Connector Type:</label>
-                    <select id="range-connector-type">
-                        <option value="">Default (SSH)</option>
+                <div class="form-group" style="display: none;">
+                    <label for="range-connector-type-old">Connector Type:</label>
+                    <select id="range-connector-type-old">
                         <option value="ssh">SSH</option>
                         <option value="winrm">WinRM</option>
                         <option value="local">Local</option>
@@ -1277,8 +1291,13 @@ steps:
         function showAddHostModal() {
             editingHostId = null;
             document.getElementById('host-modal-title').textContent = 'Add Host';
-            document.getElementById('host-form').reset();
-            document.getElementById('host-id').readOnly = false;
+            const form = document.getElementById('host-form');
+            form.reset();
+            const hostIdSelect = document.getElementById('host-id');
+            const hostAddressSelect = document.getElementById('host-address');
+            hostIdSelect.readOnly = false;
+            hostAddressSelect.readOnly = false;
+            toggleHostFields();
             document.getElementById('host-modal').style.display = 'block';
             updateLineNumbers('host-metadata', 'host-metadata-gutter');
             updateLineNumbers('host-tags', 'host-tags-gutter');
@@ -1307,6 +1326,91 @@ steps:
             }
         }
 
+        function toggleHostFields() {
+            const connectorType = document.getElementById('host-connector-type').value;
+            const addressGroup = document.getElementById('host-address-group');
+            const portGroup = document.getElementById('host-port-group');
+            const userGroup = document.getElementById('host-user-group');
+            const passwordGroup = document.getElementById('host-password-group');
+            const sudoPasswordGroup = document.getElementById('host-sudo-password-group');
+            const keyFileGroup = document.getElementById('host-key-file-group');
+            const authMethodGroup = document.getElementById('host-auth-method-group');
+            const idGroup = document.getElementById('host-id-group');
+            
+            if (connectorType === 'local') {
+                addressGroup.style.display = 'none';
+                portGroup.style.display = 'none';
+                userGroup.style.display = 'none';
+                passwordGroup.style.display = 'none';
+                sudoPasswordGroup.style.display = 'none';
+                keyFileGroup.style.display = 'none';
+                authMethodGroup.style.display = 'none';
+                idGroup.style.display = 'none';
+                
+                // Set default values for hidden fields so validation doesn't fail
+                document.getElementById('host-address').value = '127.0.0.1';
+                if (!document.getElementById('host-id').value) {
+                    document.getElementById('host-id').value = 'localhost';
+                }
+            } else {
+                addressGroup.style.display = 'block';
+                portGroup.style.display = 'block';
+                userGroup.style.display = 'block';
+                passwordGroup.style.display = 'block';
+                sudoPasswordGroup.style.display = 'block';
+                keyFileGroup.style.display = 'block';
+                authMethodGroup.style.display = 'block';
+                idGroup.style.display = 'block';
+                
+                // Clear defaults if they were set by switching to local
+                if (document.getElementById('host-address').value === '127.0.0.1') {
+                    document.getElementById('host-address').value = '';
+                }
+            }
+        }
+
+        function toggleHostRangeFields() {
+            const connectorType = document.getElementById('range-connector-type').value;
+            const prefixGroup = document.getElementById('range-prefix-group');
+            const boundariesGroup = document.getElementById('range-boundaries-group');
+            const portGroup = document.getElementById('range-port-group');
+            const userGroup = document.getElementById('range-user-group');
+            const passwordGroup = document.getElementById('range-password-group');
+            const sudoPasswordGroup = document.getElementById('range-sudo-password-group');
+            const keyFileGroup = document.getElementById('range-key-file-group');
+            const authMethodGroup = document.getElementById('range-auth-method-group');
+            
+            if (connectorType === 'local') {
+                prefixGroup.style.display = 'none';
+                boundariesGroup.style.display = 'none';
+                portGroup.style.display = 'none';
+                userGroup.style.display = 'none';
+                passwordGroup.style.display = 'none';
+                sudoPasswordGroup.style.display = 'none';
+                keyFileGroup.style.display = 'none';
+                authMethodGroup.style.display = 'none';
+                
+                // Set default values for hidden fields so validation doesn't fail
+                document.getElementById('range-prefix').value = 'localhost-';
+                document.getElementById('range-start').value = '1';
+                document.getElementById('range-end').value = '1';
+            } else {
+                prefixGroup.style.display = 'block';
+                boundariesGroup.style.display = 'flex';
+                portGroup.style.display = 'block';
+                userGroup.style.display = 'block';
+                passwordGroup.style.display = 'block';
+                sudoPasswordGroup.style.display = 'block';
+                keyFileGroup.style.display = 'block';
+                authMethodGroup.style.display = 'block';
+                
+                // Clear defaults if they were set by switching to local
+                if (document.getElementById('range-prefix').value === 'localhost-') {
+                    document.getElementById('range-prefix').value = '';
+                }
+            }
+        }
+
         function showAddHostRangeModal() {
             document.getElementById('host-range-modal-title').textContent = 'Add Host Range';
             document.getElementById('host-range-form').reset();
@@ -1314,6 +1418,7 @@ steps:
             document.getElementById('range-prefix').readOnly = false;
             document.getElementById('range-start').readOnly = false;
             document.getElementById('range-end').readOnly = false;
+            toggleHostRangeFields();
             document.getElementById('host-range-modal').style.display = 'block';
             updateLineNumbers('range-metadata', 'range-metadata-gutter');
             updateLineNumbers('range-tags', 'range-tags-gutter');
@@ -1353,6 +1458,8 @@ steps:
                 document.getElementById('range-connector-type').value = range.connector_type || '';
                 document.getElementById('range-metadata').value = range.metadata || '';
                 document.getElementById('range-tags').value = range.tags || '';
+                
+                toggleHostRangeFields();
                 document.getElementById('host-range-modal').style.display = 'block';
                 updateLineNumbers('range-metadata', 'range-metadata-gutter');
                 updateLineNumbers('range-tags', 'range-tags-gutter');
@@ -1468,6 +1575,8 @@ steps:
                     document.getElementById('host-connector-type').value = host.connector_type || "";
                     document.getElementById('host-metadata').value = host.metadata || "";
                     document.getElementById('host-tags').value = host.tags || "";
+                    
+                    toggleHostFields();
                     document.getElementById('host-modal').style.display = 'block';
                     updateLineNumbers('host-metadata', 'host-metadata-gutter');
                     updateLineNumbers('host-tags', 'host-tags-gutter');

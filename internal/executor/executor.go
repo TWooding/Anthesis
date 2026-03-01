@@ -489,39 +489,44 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	e.resolvedAddrMutex.RUnlock()
 
 	if !hasCached {
-		targetHost = host.Address
-		if host.Address == "" {
-			targetHost = host.ID
+		// If it's a local connector, no need to resolve addresses or test connectivity
+		if connType == connector.ConnectionTypeLocal {
+			targetHost = "localhost"
 		} else {
-			// Try hostname first if different from address
-			if host.ID != host.Address {
-				// Quick check if hostname works
-				testConfig := connector.ConnectionConfig{
-					Host:          host.ID,
-					Port:          host.Port,
-					User:          host.User,
-					Timeout:       5 * time.Second, // Short timeout
-					ConnectorType: connType,
-				}
-				if connType == connector.ConnectionTypeSSH {
-					if host.KeyFile != "" {
-						expanded := host.KeyFile
-						if strings.HasPrefix(host.KeyFile, "~") {
-							if exp, err := expandTilde(host.KeyFile); err == nil {
-								expanded = exp
-							}
-						}
-						testConfig.PrivateKeyPath = expanded
+			targetHost = host.Address
+			if host.Address == "" {
+				targetHost = host.ID
+			} else {
+				// Try hostname first if different from address
+				if host.ID != host.Address {
+					// Quick check if hostname works
+					testConfig := connector.ConnectionConfig{
+						Host:          host.ID,
+						Port:          host.Port,
+						User:          host.User,
+						Timeout:       5 * time.Second, // Short timeout
+						ConnectorType: connType,
 					}
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if _, err := connManager.Connect(ctx, testConfig); err == nil {
-					// We successfully connected to hostname. Keep connection in pool (do not close).
-					cancel()
-					targetHost = host.ID
-				} else {
-					cancel()
-					targetHost = host.Address
+					if connType == connector.ConnectionTypeSSH {
+						if host.KeyFile != "" {
+							expanded := host.KeyFile
+							if strings.HasPrefix(host.KeyFile, "~") {
+								if exp, err := expandTilde(host.KeyFile); err == nil {
+									expanded = exp
+								}
+							}
+							testConfig.PrivateKeyPath = expanded
+						}
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					if _, err := connManager.Connect(ctx, testConfig); err == nil {
+						// We successfully connected to hostname. Keep connection in pool (do not close).
+						cancel()
+						targetHost = host.ID
+					} else {
+						cancel()
+						targetHost = host.Address
+					}
 				}
 			}
 		}
@@ -574,6 +579,12 @@ func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) 
 	defer cancel()
 
 	_, err = manager.Connect(connectCtx, config)
+	
+	// If it's a local connection, it's always reachable, except on an actual error forming connection
+	if host.ConnectorType == string(connector.ConnectionTypeLocal) || host.ID == "localhost" {
+		return nil
+	}
+	
 	return err
 }
 
