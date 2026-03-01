@@ -99,7 +99,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	)
 
 	// Local Manager
-	if cfg.EnableLocalConnector {
+	if cfg.LocalConnector {
 		connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(c.logger)
 	}
 

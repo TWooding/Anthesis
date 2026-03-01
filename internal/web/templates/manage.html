@@ -695,6 +695,8 @@
             </div>
             {{else if .IsSettings}}
             <form id="settings-form">
+                <!-- Logging Settings -->
+                <h3>Logging & Debugging</h3>
                 <div class="form-group">
                     <label>Log Level:</label>
                     <select id="setting-log-level">
@@ -709,10 +711,16 @@
                     <input type="checkbox" id="setting-verbose" {{if .Config.Verbose}}checked{{end}}
                         style="width: auto;">
                 </div>
+
+                <!-- Execution Settings -->
+                <h3>Execution & Performance</h3>
                 <div class="form-group">
                     <label for="setting-max-parallel">Max Parallel Executions:</label>
                     <input type="number" id="setting-max-parallel" value="{{.Config.MaxParallel}}" min="1">
                 </div>
+
+                <!-- SSH Settings -->
+                <h3>SSH Connection</h3>
                 <div class="form-group">
                     <label for="setting-ssh-timeout">SSH Timeout (seconds):</label>
                     <input type="number" id="setting-ssh-timeout" value="{{.Config.SSHTimeout}}" min="1">
@@ -726,11 +734,21 @@
                     <label for="setting-keepalive-duration">Keep-Alive Duration (seconds):</label>
                     <input type="number" id="setting-keepalive-duration" value="{{.Config.KeepAliveDuration}}" min="0">
                 </div>
+
+                <!-- System & Security -->
+                <h3>System & Security</h3>
                 <div class="form-group">
                     <label for="setting-health-check-interval">Health Check Interval (seconds):</label>
                     <input type="number" id="setting-health-check-interval" value="{{.Config.HealthCheckInterval}}"
                         min="10">
                     <small style="color: #666;">How often to check host reachability (minimum 10 seconds).</small>
+                </div>
+                <div class="form-group">
+                    <label for="setting-enable-local">Enable Local Connector:</label>
+                    <input type="checkbox" id="setting-enable-local" {{if .Config.LocalConnector}}checked{{end}}
+                        style="width: auto;">
+                    <small style="color: #dc3545; display: block;">⚠️ WARNING: Enabling this allows playbooks to run
+                        commands directly on the server running Anthesis.</small>
                 </div>
                 <!-- Store inventories path but read-only for now via web to prevent fs abuse -->
                 <div class="form-group">
@@ -2289,7 +2307,8 @@ steps:
                     SSHTimeout: parseInt(document.getElementById('setting-ssh-timeout').value),
                     SSHKeepAlive: document.getElementById('setting-ssh-keepalive').checked,
                     KeepAliveDuration: parseInt(document.getElementById('setting-keepalive-duration').value),
-                    HealthCheckInterval: parseInt(document.getElementById('setting-health-check-interval').value)
+                    HealthCheckInterval: parseInt(document.getElementById('setting-health-check-interval').value),
+                    LocalConnector: document.getElementById('setting-enable-local').checked
                 };
 
                 fetch('/api/v1/settings', {
