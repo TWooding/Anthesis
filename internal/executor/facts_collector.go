@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -57,25 +58,35 @@ func (fc *FactsCollector) CollectFacts(ctx context.Context, host *inventory.Host
 		User:              host.User,
 	}
 
-	// For local connections, use Go runtime information
+	// For local connections, use Go runtime information first
 	if host.ConnectorType == "local" || host.ID == "localhost" {
-		return fc.collectLocalFacts(facts), nil
+		fc.collectLocalFacts(facts)
+
+		// On Windows, we can gather more detailed facts even locally using commands
+		if runtime.GOOS == "windows" {
+			return fc.collectWindowsFacts(ctx, facts, conn)
+		}
+		return facts, nil
 	}
 
 	// For remote connections, gather facts via commands
 	return fc.collectRemoteFacts(ctx, facts, conn)
 }
 
-// collectLocalFacts gathers facts for localhost
-func (fc *FactsCollector) collectLocalFacts(facts *SystemFacts) *SystemFacts {
-	facts.Hostname = "localhost"
+// collectLocalFacts gathers facts for localhost using Go runtime information
+func (fc *FactsCollector) collectLocalFacts(facts *SystemFacts) {
 	facts.OS = runtime.GOOS
 	facts.Architecture = runtime.GOARCH
 	facts.OSFamily = fc.getOSFamily(runtime.GOOS)
 	facts.CPUCount = runtime.NumCPU()
 
-	fc.logger.Debug("Collected local system facts", "os", facts.OS, "arch", facts.Architecture)
-	return facts
+	// Only set generic hostname if not already set or it's remote.
+	// For local we still want facts.Hostname to be accurate.
+	if facts.Hostname == "" {
+		facts.Hostname = "localhost"
+	}
+
+	fc.logger.Debug("Collected local system facts via runtime", "os", facts.OS, "arch", facts.Architecture)
 }
 
 // collectRemoteFacts gathers facts from remote hosts via SSH/WinRM
@@ -186,24 +197,45 @@ func (fc *FactsCollector) collectWindowsFacts(ctx context.Context, facts *System
 		facts.Hostname = strings.TrimSpace(result.Stdout)
 	}
 
-	// Get Windows version
-	if result, err := conn.ExecuteCommand(ctx, "ver"); err == nil {
+	// Get Windows version (try to get something more detailed than just ver)
+	if result, err := conn.ExecuteCommand(ctx, "(Get-WmiObject -Class Win32_OperatingSystem).Caption"); err == nil && result.ExitCode == 0 {
+		facts.OSVersion = strings.TrimSpace(result.Stdout)
+	} else if result, err := conn.ExecuteCommand(ctx, "ver"); err == nil {
 		facts.OSVersion = strings.TrimSpace(result.Stdout)
 	}
 
 	// Get architecture
-	if result, err := conn.ExecuteCommand(ctx, "echo %PROCESSOR_ARCHITECTURE%"); err == nil {
+	if result, err := conn.ExecuteCommand(ctx, "$env:PROCESSOR_ARCHITECTURE"); err == nil {
+		facts.Architecture = strings.TrimSpace(result.Stdout)
+	} else if result, err := conn.ExecuteCommand(ctx, "echo %PROCESSOR_ARCHITECTURE%"); err == nil {
 		facts.Architecture = strings.TrimSpace(result.Stdout)
 	}
 
 	// Get CPU count
-	if result, err := conn.ExecuteCommand(ctx, "echo %NUMBER_OF_PROCESSORS%"); err == nil {
+	if result, err := conn.ExecuteCommand(ctx, "$env:NUMBER_OF_PROCESSORS"); err == nil {
+		if cpuCount := fc.parseInt(strings.TrimSpace(result.Stdout)); cpuCount > 0 {
+			facts.CPUCount = cpuCount
+		}
+	} else if result, err := conn.ExecuteCommand(ctx, "echo %NUMBER_OF_PROCESSORS%"); err == nil {
 		if cpuCount := fc.parseInt(strings.TrimSpace(result.Stdout)); cpuCount > 0 {
 			facts.CPUCount = cpuCount
 		}
 	}
 
-	fc.logger.Debug("Collected Windows system facts", "hostname", facts.Hostname)
+	// Get memory info using PowerShell
+	if result, err := conn.ExecuteCommand(ctx, "([Math]::Round((Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2).ToString() + ' GB')"); err == nil && result.ExitCode == 0 {
+		facts.MemoryTotal = strings.TrimSpace(result.Stdout)
+	}
+
+	// Get disk info using PowerShell
+	if result, err := conn.ExecuteCommand(ctx, "([Math]::Round((Get-PSDrive C).Used / 1GB, 2).ToString() + ' / ' + [Math]::Round((Get-PSDrive C).Used + (Get-PSDrive C).Free / 1GB, 2).ToString() + ' GB')"); err == nil && result.ExitCode == 0 {
+		// Just want the total for now to match MemoryTotal's style
+		if result, err := conn.ExecuteCommand(ctx, "([Math]::Round(((Get-PSDrive C).Used + (Get-PSDrive C).Free) / 1GB, 2).ToString() + ' GB')"); err == nil {
+			facts.DiskTotal = strings.TrimSpace(result.Stdout)
+		}
+	}
+
+	fc.logger.Debug("Collected Windows system facts", "hostname", facts.Hostname, "os_version", facts.OSVersion)
 	return facts, nil
 }
 
@@ -275,18 +307,9 @@ func (fc *FactsCollector) getOSFamily(goos string) string {
 
 // parseInt safely parses a string to int
 func (fc *FactsCollector) parseInt(s string) int {
-	// Simple implementation - in real code you'd use strconv.Atoi
-	switch s {
-	case "1":
-		return 1
-	case "2":
-		return 2
-	case "4":
-		return 4
-	case "8":
-		return 8
-	case "16":
-		return 16
+	val, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0
 	}
-	return 0
+	return val
 }
