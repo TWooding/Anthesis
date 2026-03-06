@@ -49,6 +49,15 @@ EOF
 ./anthesis apply playbook.yaml --inventories inventory.yaml
 ```
 
+### Run as a Linux Service (systemd)
+
+```bash
+chmod +x scripts/install-systemd.sh
+sudo ./scripts/install-systemd.sh
+```
+
+For full details and manual installation steps, see the [Usage Guide](docs/usage/usage.md#run-as-a-systemd-service-linux).
+
 **Next steps**: Read the [Syntax Guide](docs/usage/syntax-guide.md) to learn all features.
 
 ## Features
