@@ -1,0 +1,37 @@
+[Unit]
+Description=Anthesis Web Service
+Documentation=https://github.com/TWooding/Anthesis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=anthesis
+Group=anthesis
+StateDirectory=anthesis
+WorkingDirectory=/var/lib/anthesis
+
+# Default values. Override in /etc/default/anthesis or /etc/sysconfig/anthesis.
+# The default config path is writable by the service user and can be auto-created.
+Environment="ANTHESIS_CONFIG=/var/lib/anthesis/.anthesis.yaml"
+Environment="ANTHESIS_PORT=8080"
+Environment="ANTHESIS_DB=/var/lib/anthesis/anthesis.db"
+EnvironmentFile=-/etc/default/anthesis
+EnvironmentFile=-/etc/sysconfig/anthesis
+
+ExecStart=/usr/local/bin/anthesis web --config ${ANTHESIS_CONFIG} --port ${ANTHESIS_PORT} --db ${ANTHESIS_DB}
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+UMask=0077
+LimitNOFILE=65535
+
+# Service hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/anthesis
+
+[Install]
+WantedBy=multi-user.target

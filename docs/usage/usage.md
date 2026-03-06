@@ -18,6 +18,50 @@ anthesis --version
 # Output: Anthesis v1.0.0 -- next-generation infrastructure automation
 ```
 
+### Run as a Systemd Service (Linux)
+
+Install Anthesis as a managed service with one command:
+
+```bash
+chmod +x scripts/install-systemd.sh
+sudo ./scripts/install-systemd.sh
+```
+
+What this script does:
+
+- Installs the Anthesis binary to `/usr/local/bin/anthesis`
+- Installs the systemd unit from `deploy/systemd/anthesis.service`
+- Creates a dedicated `anthesis` system user/group
+- Creates and secures `/var/lib/anthesis`
+- Enables and starts the `anthesis` service
+
+Optional: use a prebuilt binary instead of building from source.
+
+```bash
+sudo ./scripts/install-systemd.sh --binary /path/to/anthesis
+```
+
+Service management:
+
+```bash
+sudo systemctl status anthesis --no-pager
+sudo systemctl restart anthesis
+sudo journalctl -u anthesis -f
+```
+
+Configuration overrides:
+
+- Edit `/etc/default/anthesis` on Debian/Ubuntu-based systems
+- Or edit `/etc/sysconfig/anthesis` on RHEL/Fedora-based systems
+
+The default service runs web mode using:
+
+- `ANTHESIS_CONFIG=/var/lib/anthesis/.anthesis.yaml`
+- `ANTHESIS_PORT=8080`
+- `ANTHESIS_DB=/var/lib/anthesis/anthesis.db`
+
+Manual install paths are available in `deploy/systemd/anthesis.service` if you need to customize the unit.
+
 ## Quick Start
 
 See the [Syntax Guide](syntax-guide.md) for detailed instructions on creating playbooks and inventories. The examples below assume you have created a playbook file named `playbook.yaml` and an inventory file named `inventory.yaml`.
