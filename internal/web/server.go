@@ -24,6 +24,7 @@ import (
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
 	_ "github.com/glebarez/sqlite"
+	"github.com/goccy/go-yaml"
 	"github.com/spf13/viper"
 	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -31,7 +32,6 @@ import (
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
-	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/web/database"
 	"github.com/twooding/anthesis/internal/web/handlers"
 	"github.com/twooding/anthesis/internal/web/middleware"
@@ -127,9 +127,9 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 
 	// SQLite optimizations: WAL mode for better concurrent read performance,
 	// and connection pool limits appropriate for an embedded database.
-	db.SetMaxOpenConns(1)            // SQLite only supports one writer at a time
+	db.SetMaxOpenConns(1) // SQLite only supports one writer at a time
 	db.SetMaxIdleConns(1)
-	db.SetConnMaxLifetime(0)         // Connections are reused indefinitely
+	db.SetConnMaxLifetime(0) // Connections are reused indefinitely
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		logger.Warn("Failed to enable WAL mode", "error", err)
 	}
@@ -1389,7 +1389,7 @@ func (s *Server) detectAddressPattern(hosts []*inventory.Host) string {
 	// This is a simple heuristic - look for the last number in the address
 	addrParts := make([]string, len(hosts))
 	numbers := make([]int, len(hosts))
-	
+
 	for i, h := range hosts {
 		addrParts[i] = h.Address
 		// Extract last number from address
@@ -1467,26 +1467,35 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	padLen := len(fmt.Sprintf("%d", req.End))
 	rangeDef := fmt.Sprintf("%s[%0*d..%0*d]", req.Prefix, padLen, req.Start, padLen, req.End)
 
-	// Inject _range_def into metadata JSON
+	// Inject _range_def into metadata JSON (validate user JSON)
 	metaMap := make(map[string]string)
 	if req.Metadata != "" {
-		_ = json.Unmarshal([]byte(req.Metadata), &metaMap)
+		if err := json.Unmarshal([]byte(req.Metadata), &metaMap); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid metadata JSON: " + err.Error()})
+			return
+		}
 	}
 	metaMap["_range_def"] = rangeDef
 	metaMap["_source"] = "database"
 	metaBytes, _ := json.Marshal(metaMap)
 	metadataJSON := string(metaBytes)
 
-	tagsJSON := req.Tags
-	if tagsJSON == "" {
-		tagsJSON = "{}"
+	// Normalize tags JSON into an object string, rejecting invalid input
+	tagMap := make(map[string]string)
+	if req.Tags != "" {
+		if err := json.Unmarshal([]byte(req.Tags), &tagMap); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON: " + err.Error()})
+			return
+		}
 	}
+	tagsBytes, _ := json.Marshal(tagMap)
+	tagsJSON := string(tagsBytes)
 
 	created := 0
 	skipped := 0
 	for i := req.Start; i <= req.End; i++ {
 		hostID := fmt.Sprintf("%s%0*d", req.Prefix, padLen, i)
-		
+
 		// Host ranges don't have addresses - use empty string (will be treated as localhost)
 		hostAddress := ""
 
@@ -1553,20 +1562,29 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		return
 	}
 
-	// Build metadata with _range_def preserved
+	// Build metadata with _range_def preserved, validating JSON
 	metaMap := make(map[string]string)
 	if req.Metadata != "" {
-		_ = json.Unmarshal([]byte(req.Metadata), &metaMap)
+		if err := json.Unmarshal([]byte(req.Metadata), &metaMap); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid metadata JSON: " + err.Error()})
+			return
+		}
 	}
 	metaMap["_range_def"] = rangeID
 	metaMap["_source"] = "database"
 	metaBytes, _ := json.Marshal(metaMap)
 	metadataJSON := string(metaBytes)
 
-	tagsJSON := req.Tags
-	if tagsJSON == "" {
-		tagsJSON = "{}"
+	// Normalize tags JSON
+	tagMap := make(map[string]string)
+	if req.Tags != "" {
+		if err := json.Unmarshal([]byte(req.Tags), &tagMap); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON: " + err.Error()})
+			return
+		}
 	}
+	tagsBytes, _ := json.Marshal(tagMap)
+	tagsJSON := string(tagsBytes)
 
 	padLen := len(fmt.Sprintf("%d", end))
 	updated := 0
@@ -2229,7 +2247,7 @@ func (s *Server) ResetDatabase(c *gin.Context) {
 	if err != nil {
 		s.logger.Error("Failed to reset database", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset database: " + err.Error()})
-		
+
 		// Try to restart components even if reset failed
 		s.restartComponentsAfterReset()
 		return

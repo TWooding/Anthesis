@@ -514,6 +514,8 @@ Add a range of hosts using CIDR notation or sequential IDs.
 
 **Optional Fields:**
 - `port`, `user`, `password`, `key_file`, `auth_method`, `groups`, `connector_type`
+- `metadata` (JSON object as string) – arbitrary key/value metadata for each host in the range
+- `tags` (JSON object as string) – free‑form tags that can be used for filtering/search
 
 **Response:**
 ```json

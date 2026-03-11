@@ -1885,6 +1885,14 @@ steps:
                 details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Type:</span> ${host.connector_type}</span>`);
             }
 
+            // show metadata/tags if present (non-empty JSON)
+            if (host.metadata && host.metadata !== '{}' && host.metadata !== 'null') {
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Meta:</span> ${escapeHtml(host.metadata)}</span>`);
+            }
+            if (host.tags && host.tags !== '{}' && host.tags !== 'null') {
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Tags:</span> ${escapeHtml(host.tags)}</span>`);
+            }
+
             // Build actions
             let actions = '';
             if (!isYaml && canWriteInventory) {

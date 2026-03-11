@@ -1,0 +1,185 @@
+package web
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	_ "github.com/glebarez/sqlite"
+	"github.com/twooding/anthesis/internal/config"
+	"github.com/twooding/anthesis/internal/executor"
+	"github.com/twooding/anthesis/internal/inventory"
+	"github.com/twooding/anthesis/internal/logger"
+)
+
+// helper to create a Server backed by an in-memory sqlite database
+func makeTestServer(t *testing.T) *Server {
+	// simple noop logger
+	log := logger.NewTestLogger(t)
+	cfg := config.NewDefault()
+
+	invMgr := inventory.NewInventory(log)
+	exec := executor.New(log)
+
+	s := NewServer(log, "0", ":memory:", invMgr, exec, cfg)
+	return s
+}
+
+func TestAddHostRange_SavesMetadataAndTags(t *testing.T) {
+	s := makeTestServer(t)
+
+	// prepare request payload
+	payload := map[string]interface{}{
+		"prefix":         "host-",
+		"start":          1,
+		"end":            3,
+		"port":           22,
+		"user":           "root",
+		"groups":         "grp",
+		"connector_type": "ssh",
+		"metadata":       `{"foo":"bar"}`,
+		"tags":           `{"env":"prod"}`,
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// verify that all hosts in the range were created with metadata/tags preserved
+	rows, err := s.db.Query("SELECT id, metadata, tags FROM hosts ORDER BY id")
+	if err != nil {
+		t.Fatalf("db query failed: %v", err)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var id string
+		var metadataStr, tagsStr sql.NullString
+		if err := rows.Scan(&id, &metadataStr, &tagsStr); err != nil {
+			t.Fatalf("scan failed: %v", err)
+		}
+		count++
+		if !metadataStr.Valid {
+			t.Errorf("host %s metadata missing", id)
+			continue
+		}
+		// metadata should include user key and the internal keys
+		var meta map[string]string
+		if err := json.Unmarshal([]byte(metadataStr.String), &meta); err != nil {
+			t.Errorf("metadata is not json: %v", err)
+			continue
+		}
+		if meta["foo"] != "bar" {
+			t.Errorf("metadata foo not preserved for host %s: %v", id, meta)
+		}
+		if _, ok := meta["_range_def"]; !ok {
+			t.Errorf("metadata _range_def missing for host %s", id)
+		}
+		if tagsStr.Valid {
+			var tags map[string]string
+			if err := json.Unmarshal([]byte(tagsStr.String), &tags); err != nil {
+				t.Errorf("tags not valid json: %v", err)
+			} else if tags["env"] != "prod" {
+				t.Errorf("tag env not preserved for host %s: %v", id, tags)
+			}
+		} else {
+			t.Errorf("tags missing for host %s", id)
+		}
+	}
+	if count != 3 {
+		t.Errorf("expected 3 hosts created, got %d", count)
+	}
+}
+
+func TestAddHostRange_InvalidJSON(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix": "h-",
+		"start":  1,
+		"end":    1,
+		// malformed metadata
+		"metadata": "not-a-json",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 400 {
+		t.Fatalf("expected 400 for invalid metadata, got %d", w.Code)
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte("Invalid metadata JSON")) {
+		t.Errorf("unexpected body: %s", w.Body.String())
+	}
+}
+
+func TestUpdateHostRange_PreservesMetadataAndTags(t *testing.T) {
+	s := makeTestServer(t)
+	// first add a range
+	payload := map[string]interface{}{
+		"prefix":   "x-",
+		"start":    10,
+		"end":      12,
+		"metadata": `{"a":"b"}`,
+		"tags":     `{"t":"v"}`,
+	}
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("initial add failed: %d %s", w.Code, w.Body.String())
+	}
+
+	// now update the same range id
+	upd := map[string]interface{}{
+		"port":     2222,
+		"metadata": `{"a":"b","new":"yes"}`,
+		"tags":     `{"t":"v","extra":"1"}`,
+	}
+	body2, _ := json.Marshal(upd)
+	w2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(w2)
+	// range ID is x-[10..12] (padLen=2 for end)
+	c2.Params = gin.Params{{Key: "id", Value: "x-[10..12]"}}
+	c2.Request = httptest.NewRequest("PUT", "/api/v1/inventory/range/x-[10..12]", bytes.NewReader(body2))
+	c2.Request.Header.Set("Content-Type", "application/json")
+	s.UpdateHostRange(c2)
+	if w2.Code != 200 {
+		t.Fatalf("update failed: %d %s", w2.Code, w2.Body.String())
+	}
+
+	// verify one of the hosts has updated metadata and tags
+	var metadataStr, tagsStr sql.NullString
+	err := s.db.QueryRow("SELECT metadata,tags FROM hosts WHERE id = ?", "x-10").Scan(&metadataStr, &tagsStr)
+	if err != nil {
+		t.Fatalf("query failed: %v", err)
+	}
+	var meta map[string]string
+	json.Unmarshal([]byte(metadataStr.String), &meta)
+	if meta["new"] != "yes" {
+		t.Errorf("update did not apply metadata change: %v", meta)
+	}
+	var tags map[string]string
+	json.Unmarshal([]byte(tagsStr.String), &tags)
+	if tags["extra"] != "1" {
+		t.Errorf("update did not apply tag change: %v", tags)
+	}
+}
