@@ -8,6 +8,13 @@ metadata:
 targets:
   - test
 
+vars:
+  nginx_service: nginx
+  nginx_config_path: /etc/nginx/sites-available/default
+  web_root: /var/www/html
+  index_file: /var/www/html/index.html
+  file_mode: "644"
+
 steps:
   - name: debug-start
     module: debug
@@ -18,7 +25,7 @@ steps:
     module: package
     config:
       packages:
-        - name: nginx
+        - name: "{{ nginx_service }}"
           state: present
         - name: curl
           state: present
@@ -30,15 +37,15 @@ steps:
     module: file
     depends_on: [install-packages]
     config:
-      path: /etc/nginx/sites-available/default
+      path: "{{ nginx_config_path }}"
       state: file
-      mode: "644"
+      mode: "{{ file_mode }}"
       backup: true
       content: |
         server {
             listen 80;
             server_name localhost;
-            root /var/www/html;
+            root {{ web_root }};
             index index.html index.htm;
 
             location / {
@@ -50,16 +57,16 @@ steps:
     module: service
     depends_on: [create-nginx-config]
     config:
-      name: nginx
+      name: "{{ nginx_service }}"
       state: started
       enabled: true
 
   - name: create-web-content
     module: file
     config:
-      path: /var/www/html/index.html
+      path: "{{ index_file }}"
       state: file
-      mode: "644"
+      mode: "{{ file_mode }}"
       content: |
         <!DOCTYPE html>
         <html>

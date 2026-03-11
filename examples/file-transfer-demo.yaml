@@ -8,26 +8,31 @@ metadata:
 targets:
   - localhost
 
+vars:
+  transfer_source: test-file.txt
+  transfer_mode: "0644"
+  transfer_dest_dir: /tmp
+
 steps:
   - name: create-test-file
     module: file
     config:
-      path: test-file.txt
+      path: "{{ transfer_source }}"
       state: file
       content: "This is a test file to transfer\n"
 
   - name: transfer-file
     module: transfer
     config:
-      src: test-file.txt
-      dest: /tmp/transferred-file.txt
-      mode: "0644"
+      src: "{{ transfer_source }}"
+      dest: "{{ transfer_dest_dir }}/transferred-file.txt"
+      mode: "{{ transfer_mode }}"
 
   - name: transfer-file-with-ownership
     module: transfer
     config:
-      src: test-file.txt
-      dest: /tmp/owned-file.txt
-      mode: "0644"
+      src: "{{ transfer_source }}"
+      dest: "{{ transfer_dest_dir }}/owned-file.txt"
+      mode: "{{ transfer_mode }}"
       owner: "user"
       group: "group"

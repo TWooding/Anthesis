@@ -8,12 +8,18 @@ metadata:
 targets:
   - test
 
+vars:
+  nginx_service: nginx
+  apache_service: apache2
+  postgres_service: postgresql
+  systemd_handler: systemd
+
 steps:
   # Example 1: Auto-detect service manager (defaults to systemd on Linux)
   - name: ensure-nginx-running-auto
     module: service
     config:
-      name: nginx
+      name: "{{ nginx_service }}"
       state: started
       enabled: true
 
@@ -21,16 +27,16 @@ steps:
   - name: ensure-nginx-running-systemd
     module: service
     config:
-      name: nginx
+      name: "{{ nginx_service }}"
       state: started
       enabled: true
-      handler: systemd
+      handler: "{{ systemd_handler }}"
 
   # Example 3: Explicitly use SysV init
   - name: ensure-apache-running-sysv
     module: service
     config:
-      name: apache2
+      name: "{{ apache_service }}"
       state: started
       enabled: true
       handler: sysv
@@ -39,7 +45,7 @@ steps:
   - name: ensure-postgresql-running-openrc
     module: service
     config:
-      name: postgresql
+      name: "{{ postgres_service }}"
       state: started
       enabled: true
       handler: openrc
@@ -48,17 +54,17 @@ steps:
   - name: restart-nginx
     module: service
     config:
-      name: nginx
+      name: "{{ nginx_service }}"
       state: restarted
-      handler: systemd
+      handler: "{{ systemd_handler }}"
 
   # Example 6: Service reload
   - name: reload-nginx
     module: service
     config:
-      name: nginx
+      name: "{{ nginx_service }}"
       state: reloaded
-      handler: systemd
+      handler: "{{ systemd_handler }}"
 
   # Example 7: Disable a service
   - name: disable-service
@@ -67,4 +73,4 @@ steps:
       name: httpd
       state: stopped
       enabled: false
-      handler: systemd
+      handler: "{{ systemd_handler }}"
