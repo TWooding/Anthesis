@@ -50,6 +50,55 @@ func NewPackageModule(connManager connector.Manager, logger logger.Logger) *Pack
 	}
 }
 
+// pkgCmds holds command templates for various package operations.
+// Each template should include a single "%s" placeholder for the package name.
+type pkgCmds struct {
+	check   string
+	install string
+	remove  string
+	upgrade string
+}
+
+// command templates indexed by package manager name.
+var packageCommandTemplates = map[string]pkgCmds{
+	"apt":        {check: "dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", install: "apt-get install -y %s", remove: "apt-get remove -y %s", upgrade: "apt-get upgrade -y %s"},
+	"yum":        {check: "rpm -q %s", install: "yum install -y %s", remove: "yum remove -y %s", upgrade: "yum update -y %s"},
+	"dnf":        {check: "rpm -q %s", install: "dnf install -y %s", remove: "dnf remove -y %s", upgrade: "dnf update -y %s"},
+	"pacman":     {check: "pacman -Q %s", install: "pacman -S --noconfirm %s", remove: "pacman -R --noconfirm %s", upgrade: "pacman -S --noconfirm %s"},
+	"zypper":     {check: "zypper search --installed-only %s", install: "zypper install -y %s", remove: "zypper remove -y %s", upgrade: "zypper update -y %s"},
+	"brew":       {check: "brew list %s", install: "brew install %s", remove: "brew uninstall %s", upgrade: "brew upgrade %s"},
+	"chocolatey": {check: "choco list --local-only %s", install: "choco install %s -y --no-progress", remove: "choco uninstall %s -y --no-progress", upgrade: "choco upgrade %s -y"},
+	"winget":     {check: "winget list %s", install: "winget install %s --silent --accept-package-agreements --accept-source-agreements", remove: "winget uninstall %s --silent", upgrade: "winget upgrade %s"},
+}
+
+// getPackageCommand returns a formatted command for the given package manager and action.
+// Supported actions are "check", "install", "remove", and "upgrade".
+func getPackageCommand(packageManager, action, packageName string) (string, error) {
+	tmpl, ok := packageCommandTemplates[packageManager]
+	if !ok {
+		return "", fmt.Errorf("unsupported package manager: %s", packageManager)
+	}
+
+	var raw string
+	switch action {
+	case "check":
+		raw = tmpl.check
+	case "install":
+		raw = tmpl.install
+	case "remove":
+		raw = tmpl.remove
+	case "upgrade":
+		raw = tmpl.upgrade
+	default:
+		return "", fmt.Errorf("unsupported action: %s", action)
+	}
+
+	if raw == "" {
+		return "", fmt.Errorf("no command defined for %s %s", packageManager, action)
+	}
+	return fmt.Sprintf(raw, packageName), nil
+}
+
 func (p *PackageModule) Name() string {
 	return "package"
 }
@@ -470,25 +519,9 @@ func (p *PackageModule) handlePackage(ctx context.Context, conn connector.Connec
 }
 
 func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.Connection, packageManager, packageName string) (bool, error) {
-	var cmd string
-
-	switch packageManager {
-	case "apt":
-		cmd = fmt.Sprintf("dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", packageName)
-	case "yum", "dnf":
-		cmd = fmt.Sprintf("rpm -q %s", packageName)
-	case "pacman":
-		cmd = fmt.Sprintf("pacman -Q %s", packageName)
-	case "zypper":
-		cmd = fmt.Sprintf("zypper search --installed-only %s", packageName)
-	case "brew":
-		cmd = fmt.Sprintf("brew list %s", packageName)
-	case "chocolatey":
-		cmd = fmt.Sprintf("choco list --local-only %s", packageName)
-	case "winget":
-		cmd = fmt.Sprintf("winget list %s", packageName)
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	cmd, err := getPackageCommand(packageManager, "check", packageName)
+	if err != nil {
+		return false, err
 	}
 
 	res, err := conn.ExecuteCommand(ctx, cmd)
@@ -500,27 +533,9 @@ func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.C
 }
 
 func (p *PackageModule) installPackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
-	var cmd string
-
-	switch packageManager {
-	case "apt":
-		cmd = fmt.Sprintf("apt-get install -y %s", packageName)
-	case "yum":
-		cmd = fmt.Sprintf("yum install -y %s", packageName)
-	case "dnf":
-		cmd = fmt.Sprintf("dnf install -y %s", packageName)
-	case "pacman":
-		cmd = fmt.Sprintf("pacman -S --noconfirm %s", packageName)
-	case "zypper":
-		cmd = fmt.Sprintf("zypper install -y %s", packageName)
-	case "brew":
-		cmd = fmt.Sprintf("brew install %s", packageName)
-	case "chocolatey":
-		cmd = fmt.Sprintf("choco install %s -y --no-progress", packageName)
-	case "winget":
-		cmd = fmt.Sprintf("winget install %s --silent --accept-package-agreements --accept-source-agreements", packageName)
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	cmd, err := getPackageCommand(packageManager, "install", packageName)
+	if err != nil {
+		return false, err
 	}
 
 	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
@@ -536,27 +551,9 @@ func (p *PackageModule) installPackage(ctx context.Context, conn connector.Conne
 }
 
 func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
-	var cmd string
-
-	switch packageManager {
-	case "apt":
-		cmd = fmt.Sprintf("apt-get remove -y %s", packageName)
-	case "yum":
-		cmd = fmt.Sprintf("yum remove -y %s", packageName)
-	case "dnf":
-		cmd = fmt.Sprintf("dnf remove -y %s", packageName)
-	case "pacman":
-		cmd = fmt.Sprintf("pacman -R --noconfirm %s", packageName)
-	case "zypper":
-		cmd = fmt.Sprintf("zypper remove -y %s", packageName)
-	case "brew":
-		cmd = fmt.Sprintf("brew uninstall %s", packageName)
-	case "chocolatey":
-		cmd = fmt.Sprintf("choco uninstall %s -y --no-progress", packageName)
-	case "winget":
-		cmd = fmt.Sprintf("winget uninstall %s --silent", packageName)
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	cmd, err := getPackageCommand(packageManager, "remove", packageName)
+	if err != nil {
+		return false, err
 	}
 
 	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
@@ -572,27 +569,9 @@ func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connec
 }
 
 func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
-	var cmd string
-
-	switch packageManager {
-	case "apt":
-		cmd = fmt.Sprintf("apt-get upgrade -y %s", packageName)
-	case "yum":
-		cmd = fmt.Sprintf("yum update -y %s", packageName)
-	case "dnf":
-		cmd = fmt.Sprintf("dnf update -y %s", packageName)
-	case "pacman":
-		cmd = fmt.Sprintf("pacman -S --noconfirm %s", packageName)
-	case "zypper":
-		cmd = fmt.Sprintf("zypper update -y %s", packageName)
-	case "brew":
-		cmd = fmt.Sprintf("brew upgrade %s", packageName)
-	case "chocolatey":
-		cmd = fmt.Sprintf("choco upgrade %s -y", packageName)
-	case "winget":
-		cmd = fmt.Sprintf("winget upgrade %s", packageName)
-	default:
-		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	cmd, err := getPackageCommand(packageManager, "upgrade", packageName)
+	if err != nil {
+		return false, err
 	}
 
 	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)

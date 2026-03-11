@@ -161,7 +161,7 @@ error[E500]: variable 'result' not found
 
 **Connection Errors** -- Test connectivity with `ping` or `telnet`, verify SSH keys with `ssh -i keyfile user@host`, check firewall rules, and confirm port numbers.
 
-**Execution Errors** -- Check file paths and permissions, verify the user has necessary privileges, and review module-specific requirements.
+**Execution Errors** -- Check file paths and permissions, verify the user has necessary privileges, and review module-specific requirements. Use `--verbose` for more detailed error output.
 
 ## Environment Variables
 

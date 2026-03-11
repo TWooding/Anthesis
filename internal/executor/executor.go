@@ -934,6 +934,8 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	var anySuccess bool
 	var failedHosts []string
 	var failedHost *inventory.Host
+	// keep track of individual host errors for richer diagnostics
+	hostErrors := make(map[string]error)
 	hostResults := make(map[string]interface{})
 
 	var wg sync.WaitGroup
@@ -1037,6 +1039,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			if err != nil {
 				e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
 				failedHosts = append(failedHosts, h.ID)
+				hostErrors[h.ID] = err
 				failedHost = h
 			} else {
 				anySuccess = true
@@ -1047,21 +1050,42 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	}
 	wg.Wait()
 	if !anySuccess {
-		errorMsg := "All hosts failed"
-		if len(failedHosts) > 0 {
-			errorMsg = fmt.Sprintf("Failed hosts: %s", strings.Join(failedHosts, ", "))
+		// pick a primary error from the collected host errors (if any)
+		var primaryErr error
+		if len(hostErrors) > 0 {
+			for _, herr := range hostErrors {
+				primaryErr = herr
+				break
+			}
 		}
-		// Create a diagnostic for the execution failure
+
+		errorMsg := "All hosts failed"
+		if primaryErr != nil {
+			errorMsg = primaryErr.Error()
+		}
+		if len(failedHosts) > 0 {
+			errorMsg = fmt.Sprintf("%s (failed hosts: %s)", errorMsg, strings.Join(failedHosts, ", "))
+		}
+
+		// Determine representative host ID for diagnostic
 		hostID := "unknown"
 		if failedHost != nil {
 			hostID = failedHost.ID
+		} else if len(failedHosts) > 0 {
+			hostID = failedHosts[0]
 		}
-		diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hostID, fmt.Errorf("%s", errorMsg))
+
+		diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hostID, primaryErr)
+		// add extra notes for all host-specific errors
+		for hid, herr := range hostErrors {
+			diag.WithNote(fmt.Sprintf("Host %s error: %v", hid, herr))
+		}
+
 		return ModuleResult{
 			StepName:     stepName,
 			ModuleName:   moduleConfig.Module,
 			Success:      false,
-			Error:        fmt.Errorf("%s", errorMsg),
+			Error:        primaryErr,
 			ErrorMessage: errorMsg,
 			Diagnostic:   diag.ToStructuredData(),
 			Duration:     time.Since(startTime),

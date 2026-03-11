@@ -623,7 +623,7 @@ The module handles various error conditions:
 
 ## Error Handling
 
-All modules return detailed error messages on failure. Use `--verbose` for extended diagnostics:
+All modules return detailed error messages on failure. Use `--verbose` for extended diagnostics.  
 
 ```bash
 anthesis apply playbook.yaml --verbose
