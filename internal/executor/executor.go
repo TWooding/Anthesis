@@ -120,6 +120,20 @@ func New(
 	return exec
 }
 
+// registerPlaybookVars registers playbook-level vars for both substitution and condition evaluation.
+func (e *Executor) registerPlaybookVars(pb *playbook.Playbook) {
+	if pb == nil || len(pb.Vars) == 0 {
+		return
+	}
+
+	for name, value := range pb.Vars {
+		e.variableSubstitutor.RegisterVariable(name, value)
+		e.conditionEvaluator.RegisterVariable(name, value)
+	}
+
+	e.logger.Debug("Registered playbook vars", "count", len(pb.Vars))
+}
+
 // ResolveTargets resolves a target string to a list of hosts using the inventory manager.
 // Deprecated: Use TargetResolver.Resolve instead
 func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
@@ -134,6 +148,8 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	plan := &Plan{
 		Modules: make([]PlannedModule, 0, len(pb.Steps)),
 	}
+
+	e.registerPlaybookVars(pb)
 
 	// Resolve targets to show which hosts will be affected
 	hosts, err := e.targetResolver.Resolve(pb)
@@ -222,6 +238,8 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	result := &ExecutionResult{
 		Results: make([]ModuleResult, 0, len(pb.Steps)),
 	}
+
+	e.registerPlaybookVars(pb)
 
 	// Resolve targets from the playbook
 	hosts, err := e.targetResolver.Resolve(pb)
@@ -579,12 +597,12 @@ func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) 
 	defer cancel()
 
 	_, err = manager.Connect(connectCtx, config)
-	
+
 	// If it's a local connection, it's always reachable, except on an actual error forming connection
 	if host.ConnectorType == string(connector.ConnectionTypeLocal) || host.ID == "localhost" {
 		return nil
 	}
-	
+
 	return err
 }
 
