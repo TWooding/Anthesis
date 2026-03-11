@@ -165,3 +165,49 @@ metadata:
 		assert.Equal(t, 0, len(mgr.configs))
 	})
 }
+
+func TestMultiInventoryManagerIndexedLookups(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+
+	yamlData := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv-a
+hosts:
+  - hostname: localhost
+    groups: [local]
+  - hostname: web-01
+    groups: [web]
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv-b
+hosts:
+  - hostname: db-01
+    groups: [db]
+  - hostname: web-02
+    groups: [web]
+`
+
+	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "indexed-test")
+	require.NoError(t, err)
+
+	host, err := mgr.GetHost("web-02")
+	require.NoError(t, err)
+	assert.Equal(t, "web-02", host.ID)
+
+	webHosts, ok := mgr.GetHostsByGroup("web")
+	require.True(t, ok)
+	if assert.Len(t, webHosts, 2) {
+		assert.ElementsMatch(t, []string{"web-01", "web-02"}, []string{webHosts[0].ID, webHosts[1].ID})
+	}
+
+	groups := mgr.ListGroups()
+	assert.ElementsMatch(t, []string{"local", "web", "db"}, groups)
+
+	hostIDs := mgr.ListHostIDs()
+	assert.ElementsMatch(t, []string{"localhost", "web-01", "db-01", "web-02"}, hostIDs)
+}

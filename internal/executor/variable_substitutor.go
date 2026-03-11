@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/twooding/anthesis/internal/logger"
 )
@@ -13,60 +14,65 @@ type VariableSubstitutor struct {
 	variables map[string]interface{}
 	mutex     sync.RWMutex
 	logger    logger.Logger
+	snapshot  atomic.Value // map[string]interface{}
 }
 
 // NewVariableSubstitutor creates a new variable substitutor
 func NewVariableSubstitutor(logger logger.Logger) *VariableSubstitutor {
-	return &VariableSubstitutor{
+	vs := &VariableSubstitutor{
 		variables: make(map[string]interface{}),
 		logger:    logger,
 	}
+	vs.snapshot.Store(make(map[string]interface{}))
+	return vs
 }
 
 // RegisterVariable registers a variable for substitution
 func (vs *VariableSubstitutor) RegisterVariable(name string, value interface{}) {
 	vs.mutex.Lock()
-	defer vs.mutex.Unlock()
 	vs.variables[name] = value
+
+	// Copy-on-write snapshot to keep reads lock-free and deterministic.
+	next := make(map[string]interface{}, len(vs.variables))
+	for k, v := range vs.variables {
+		next[k] = v
+	}
+	vs.snapshot.Store(next)
+	vs.mutex.Unlock()
+
 	vs.logger.Debug("Registered substitution variable", "name", name)
 }
 
 // GetVariable retrieves a registered variable
 func (vs *VariableSubstitutor) GetVariable(name string) (interface{}, bool) {
-	vs.mutex.RLock()
-	defer vs.mutex.RUnlock()
-	val, ok := vs.variables[name]
+	variables := vs.getSnapshot()
+	val, ok := variables[name]
 	return val, ok
 }
 
 // Substitute substitutes variables in a configuration map
 func (vs *VariableSubstitutor) Substitute(config map[string]interface{}) (map[string]interface{}, error) {
-	vs.mutex.RLock()
-	defer vs.mutex.RUnlock()
-	return vs.substituteWithMap(config, vs.variables)
+	return vs.substituteWithMaps(config, vs.getSnapshot(), nil)
 }
 
 // SubstituteWithScope substitutes variables using global variables merged with scope
 func (vs *VariableSubstitutor) SubstituteWithScope(config map[string]interface{}, scope map[string]interface{}) (map[string]interface{}, error) {
-	vs.mutex.RLock()
-	merged := make(map[string]interface{})
-	for k, v := range vs.variables {
-		merged[k] = v
-	}
-	vs.mutex.RUnlock()
-
-	for k, v := range scope {
-		merged[k] = v
-	}
-
-	return vs.substituteWithMap(config, merged)
+	return vs.substituteWithMaps(config, vs.getSnapshot(), scope)
 }
 
-// substituteWithMap substitutes variables using a provided map
-func (vs *VariableSubstitutor) substituteWithMap(config map[string]interface{}, variables map[string]interface{}) (map[string]interface{}, error) {
-	result := make(map[string]interface{})
+func (vs *VariableSubstitutor) getSnapshot() map[string]interface{} {
+	v, _ := vs.snapshot.Load().(map[string]interface{})
+	if v == nil {
+		return map[string]interface{}{}
+	}
+	return v
+}
+
+// substituteWithMaps substitutes variables using global variables and optional scoped overrides.
+func (vs *VariableSubstitutor) substituteWithMaps(config map[string]interface{}, globals map[string]interface{}, scope map[string]interface{}) (map[string]interface{}, error) {
+	result := make(map[string]interface{}, len(config))
 	for k, v := range config {
-		substituted, err := vs.substituteValue(v, variables)
+		substituted, err := vs.substituteValue(v, globals, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -76,18 +82,18 @@ func (vs *VariableSubstitutor) substituteWithMap(config map[string]interface{}, 
 }
 
 // substituteValue substitutes variables in a value
-func (vs *VariableSubstitutor) substituteValue(value interface{}, variables map[string]interface{}) (interface{}, error) {
+func (vs *VariableSubstitutor) substituteValue(value interface{}, globals map[string]interface{}, scope map[string]interface{}) (interface{}, error) {
 	switch v := value.(type) {
 	case string:
-		return vs.substituteString(v, variables)
+		return vs.substituteString(v, globals, scope)
 	case map[string]interface{}:
-		substituted, err := vs.substituteWithMap(v, variables)
+		substituted, err := vs.substituteWithMaps(v, globals, scope)
 		if err != nil {
 			return nil, err
 		}
 		return substituted, nil
 	case []interface{}:
-		substituted, err := vs.substituteSlice(v, variables)
+		substituted, err := vs.substituteSlice(v, globals, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -98,10 +104,10 @@ func (vs *VariableSubstitutor) substituteValue(value interface{}, variables map[
 }
 
 // substituteSlice substitutes variables in a slice
-func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, variables map[string]interface{}) ([]interface{}, error) {
+func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, globals map[string]interface{}, scope map[string]interface{}) ([]interface{}, error) {
 	result := make([]interface{}, len(slice))
 	for i, v := range slice {
-		substituted, err := vs.substituteValue(v, variables)
+		substituted, err := vs.substituteValue(v, globals, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -110,57 +116,65 @@ func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, variables ma
 	return result, nil
 }
 
-// substituteString substitutes {{var.field}} patterns in a string
-func (vs *VariableSubstitutor) substituteString(s string, variables map[string]interface{}) (string, error) {
-	result := s
+// substituteString substitutes {{var.field}} patterns in a string.
+func (vs *VariableSubstitutor) substituteString(s string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
+	start := strings.Index(s, "{{")
+	if start == -1 {
+		return s, nil
+	}
 
-	// Find and replace all {{var.field}} patterns
+	var b strings.Builder
+	b.Grow(len(s))
+
+	from := 0
 	for {
-		start := strings.Index(result, "{{")
-		if start == -1 {
+		openRel := strings.Index(s[from:], "{{")
+		if openRel == -1 {
+			b.WriteString(s[from:])
 			break
 		}
+		open := from + openRel
 
-		end := strings.Index(result[start:], "}}")
-		if end == -1 {
+		b.WriteString(s[from:open])
+
+		closeRel := strings.Index(s[open+2:], "}}")
+		if closeRel == -1 {
+			// Keep behavior: if expression is not closed, leave remainder unchanged.
+			b.WriteString(s[open:])
 			break
 		}
-		end += start + 2
+		close := open + 2 + closeRel
 
-		// Extract variable reference
-		varRef := strings.TrimSpace(result[start+2 : end-2])
-		replacement, err := vs.resolveVariable(varRef, variables)
+		varRef := strings.TrimSpace(s[open+2 : close])
+		replacement, err := vs.resolveVariable(varRef, globals, scope)
 		if err != nil {
 			return "", err
 		}
 
-		// Replace in string
-		result = result[:start] + replacement + result[end:]
+		b.WriteString(replacement)
+		from = close + 2
 	}
 
-	return result, nil
+	return b.String(), nil
 }
 
 // resolveVariable resolves a variable reference like "var.field"
-func (vs *VariableSubstitutor) resolveVariable(varRef string, variables map[string]interface{}) (string, error) {
-	parts := strings.Split(varRef, ".")
+func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
+	varName, field, hasField := strings.Cut(varRef, ".")
 
-	if len(parts) == 1 {
-		val, exists := variables[varRef]
+	if !hasField {
+		val, exists := vs.lookupValue(varRef, globals, scope)
 		if !exists {
 			return "", fmt.Errorf("variable not found: %s", varRef)
 		}
 		return fmt.Sprintf("%v", val), nil
 	}
 
-	if len(parts) != 2 {
+	if strings.Contains(field, ".") {
 		return "", fmt.Errorf("invalid variable reference format: expected 'var.field', got '%s'", varRef)
 	}
 
-	varName := parts[0]
-	field := parts[1]
-
-	varData, exists := variables[varName]
+	varData, exists := vs.lookupValue(varName, globals, scope)
 	if !exists {
 		return "", fmt.Errorf("variable not found: %s", varName)
 	}
@@ -176,4 +190,15 @@ func (vs *VariableSubstitutor) resolveVariable(varRef string, variables map[stri
 	}
 
 	return fmt.Sprintf("%v", value), nil
+}
+
+func (vs *VariableSubstitutor) lookupValue(name string, globals map[string]interface{}, scope map[string]interface{}) (interface{}, bool) {
+	if scope != nil {
+		if val, exists := scope[name]; exists {
+			return val, true
+		}
+	}
+
+	val, exists := globals[name]
+	return val, exists
 }

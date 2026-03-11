@@ -254,7 +254,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 				}
 				msg := fmt.Sprintf("Set ownership for %s to %s", effectiveDest, ownerDetail)
 				if cfg.Recursive && info.IsDir() {
-					msg = fmt.Sprintf("Set ownership for %s to %s recursively", effectiveDest, cfg.Recursive)
+					msg = fmt.Sprintf("Set ownership for %s to %s recursively", effectiveDest, ownerDetail)
 				}
 				changes = append(changes, msg)
 				if !willChange {

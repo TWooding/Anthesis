@@ -35,6 +35,7 @@ type Metadata struct {
 type Step struct {
 	Name      string                 `yaml:"name,omitempty"`
 	Module    string                 `yaml:"module" validate:"required"`
+	Target    string                 `yaml:"target,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
 	Register  string                 `yaml:"register,omitempty"`
@@ -65,50 +66,80 @@ func LoadFromFile(filename string) (*Playbook, error) {
 
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
-	var pb Playbook
-	pb.source = data
-
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	source := string(data)
+	invalidKind := ""
 
 	// Loop through documents to find the Playbook
 	for {
 		var doc interface{}
 		if err := decoder.Decode(&doc); err != nil {
 			if err == io.EOF {
-				return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, fmt.Errorf("no Playbook document found in YAML"), string(data))
-			}
-			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
-		}
-
-		if docMap, ok := doc.(map[string]interface{}); ok {
-			if kind, ok := docMap["kind"].(string); ok && kind == "Playbook" {
-				// Found the Playbook, marshal back to bytes and decode properly
-				docBytes, err := yaml.Marshal(doc)
-				if err != nil {
-					return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
-				}
-				decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
-				if err := decoder2.Decode(&pb); err != nil {
-					return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, string(data))
-				}
 				break
 			}
+			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, source)
 		}
-	}
 
-	if pb.Kind == "" {
-		return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, fmt.Errorf("no Playbook document found in YAML"), string(data))
-	}
-
-	if err := pb.Validate(); err != nil {
-		// If it's already a diagnostic, return as-is
-		if diag, ok := err.(*diagnostic.Diagnostic); ok {
-			return nil, diag
+		docMap, ok := doc.(map[string]interface{})
+		if !ok {
+			continue
 		}
-		return nil, err
+
+		kind, hasKind := docMap["kind"].(string)
+		if hasKind {
+			switch kind {
+			case "Playbook":
+				// Continue below and parse this document.
+			case "Inventory":
+				// Skip inventory documents in mixed YAML files.
+				continue
+			default:
+				if invalidKind == "" {
+					invalidKind = kind
+				}
+				continue
+			}
+		} else {
+			if _, ok := docMap["metadata"]; !ok {
+				continue
+			}
+			if _, ok := docMap["targets"]; !ok {
+				continue
+			}
+			if _, ok := docMap["steps"]; !ok {
+				continue
+			}
+		}
+
+		// Found a playbook candidate, decode with strict field checking.
+		docBytes, err := yaml.Marshal(docMap)
+		if err != nil {
+			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, source)
+		}
+
+		var pb Playbook
+		pb.source = data
+
+		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
+		if err := decoder2.Decode(&pb); err != nil {
+			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, source)
+		}
+
+		if err := pb.Validate(); err != nil {
+			if diag, ok := err.(*diagnostic.Diagnostic); ok {
+				return nil, diag
+			}
+			return nil, err
+		}
+
+		return &pb, nil
 	}
 
-	return &pb, nil
+	if invalidKind != "" {
+		return nil, diagnostic.PlaybookInvalidKindError("playbook.yaml", invalidKind, 1, source)
+	}
+
+	return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, fmt.Errorf("no Playbook document found in YAML"), source)
 }
 
 // Validate validates the playbook structure

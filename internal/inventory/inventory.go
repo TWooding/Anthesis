@@ -608,6 +608,8 @@ func (p *StaticProvider) Watch(ctx context.Context, config map[string]interface{
 type MultiInventoryManager struct {
 	inventories map[string]*Inventory
 	configs     map[string]*InventoryConfig
+	hostIndex   map[string]*Host
+	groupIndex  map[string][]*Host
 	logger      logger.Logger
 	mutex       sync.RWMutex
 }
@@ -617,7 +619,57 @@ func NewMultiInventoryManager(logger logger.Logger) *MultiInventoryManager {
 	return &MultiInventoryManager{
 		inventories: make(map[string]*Inventory),
 		configs:     make(map[string]*InventoryConfig),
+		hostIndex:   make(map[string]*Host),
+		groupIndex:  make(map[string][]*Host),
 		logger:      logger,
+	}
+}
+
+// rebuildIndexesLocked rebuilds host/group indexes.
+// Caller must hold m.mutex write lock.
+func (m *MultiInventoryManager) rebuildIndexesLocked() {
+	m.hostIndex = make(map[string]*Host)
+	m.groupIndex = make(map[string][]*Host)
+
+	inventoryNames := make([]string, 0, len(m.inventories))
+	for name := range m.inventories {
+		inventoryNames = append(inventoryNames, name)
+	}
+	slices.Sort(inventoryNames)
+
+	groupSeenHost := make(map[string]map[string]bool)
+
+	for _, name := range inventoryNames {
+		inv := m.inventories[name]
+
+		inv.mutex.RLock()
+
+		for hostID, host := range inv.hosts {
+			if _, exists := m.hostIndex[hostID]; !exists {
+				m.hostIndex[hostID] = host
+			}
+		}
+
+		for groupName, group := range inv.groups {
+			if _, exists := groupSeenHost[groupName]; !exists {
+				groupSeenHost[groupName] = make(map[string]bool)
+			}
+
+			for _, hostID := range group.Hosts {
+				host, exists := inv.hosts[hostID]
+				if !exists {
+					continue
+				}
+				if groupSeenHost[groupName][hostID] {
+					continue
+				}
+
+				m.groupIndex[groupName] = append(m.groupIndex[groupName], host)
+				groupSeenHost[groupName][hostID] = true
+			}
+		}
+
+		inv.mutex.RUnlock()
 	}
 }
 
@@ -722,6 +774,7 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 	}
 
 	m.inventories[name] = inventory
+	m.rebuildIndexesLocked()
 	m.logger.Debug("Inventory configuration added successfully", "name", name)
 	return nil
 }
@@ -852,13 +905,51 @@ func (m *MultiInventoryManager) GetHost(hostID string) (*Host, error) {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 
-	for _, inv := range m.inventories {
-		host, found := inv.GetHost(hostID)
-		if found {
-			return host, nil
-		}
+	host, found := m.hostIndex[hostID]
+	if found {
+		return host, nil
 	}
+
 	return nil, fmt.Errorf("host %s not found in any inventory", hostID)
+}
+
+// GetHostsByGroup retrieves hosts in the given group across all inventories.
+func (m *MultiInventoryManager) GetHostsByGroup(groupName string) ([]*Host, bool) {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	hosts, exists := m.groupIndex[groupName]
+	if !exists {
+		return nil, false
+	}
+
+	result := make([]*Host, len(hosts))
+	copy(result, hosts)
+	return result, true
+}
+
+// ListGroups returns all known group names across inventories.
+func (m *MultiInventoryManager) ListGroups() []string {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	groups := make([]string, 0, len(m.groupIndex))
+	for groupName := range m.groupIndex {
+		groups = append(groups, groupName)
+	}
+	return groups
+}
+
+// ListHostIDs returns all known host IDs across inventories.
+func (m *MultiInventoryManager) ListHostIDs() []string {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	hostIDs := make([]string, 0, len(m.hostIndex))
+	for hostID := range m.hostIndex {
+		hostIDs = append(hostIDs, hostID)
+	}
+	return hostIDs
 }
 
 // ReplaceInventory replaces an existing inventory or adds a new one
@@ -867,5 +958,6 @@ func (m *MultiInventoryManager) ReplaceInventory(name string, inv *Inventory) {
 	defer m.mutex.Unlock()
 
 	m.inventories[name] = inv
+	m.rebuildIndexesLocked()
 	m.logger.Debug("Replaced inventory", "name", name)
 }

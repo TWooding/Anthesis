@@ -46,15 +46,15 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 			// Try to get the filename from the playbook if available
 			filename = "playbook.yaml"
 		}
-		
+
 		// Collect available targets for suggestions
 		availableInventories := tr.invMgr.ListInventories()
 		availableGroups := tr.collectAllGroups()
 		availableHosts := tr.collectAllHostIDs()
-		
+
 		// Get playbook source if available for better error display
 		source := ""
-		
+
 		return nil, diagnostic.PlaybookInvalidTargetsError(
 			filename,
 			invalidTargets,
@@ -80,13 +80,10 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error) {
 	// Special case: localhost - first check if it exists in inventory
 	if target == "localhost" {
-		// Try to find localhost in any inventory first
-		for _, invName := range tr.invMgr.ListInventories() {
-			inv, _ := tr.invMgr.GetInventory(invName)
-			if host, ok := inv.GetHost("localhost"); ok {
-				tr.logger.Debug("Resolved localhost from inventory", "inventory", invName)
-				return []*inventory.Host{host}, nil
-			}
+		// Try to find localhost in inventories first
+		if host, err := tr.invMgr.GetHost("localhost"); err == nil {
+			tr.logger.Debug("Resolved localhost from inventory")
+			return []*inventory.Host{host}, nil
 		}
 		// If not found in inventory, create a default localhost host
 		tr.logger.Debug("Creating default localhost host (not found in inventory)")
@@ -105,25 +102,16 @@ func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error
 		return hosts, nil
 	}
 
-	// Priority 2: Try as group in any inventory
-	for _, invName := range tr.invMgr.ListInventories() {
-		inv, _ := tr.invMgr.GetInventory(invName)
-		if group, ok := inv.GetGroup(target); ok {
-			hosts, err := inv.GetHostsByGroup(group.Name)
-			if err == nil && len(hosts) > 0 {
-				tr.logger.Debug("Resolved target as group", "target", target, "inventory", invName, "hosts", len(hosts))
-				return hosts, nil
-			}
-		}
+	// Priority 2: Try as group across inventories (indexed)
+	if hosts, ok := tr.invMgr.GetHostsByGroup(target); ok && len(hosts) > 0 {
+		tr.logger.Debug("Resolved target as group", "target", target, "hosts", len(hosts))
+		return hosts, nil
 	}
 
-	// Priority 3: Try as specific host ID in any inventory
-	for _, invName := range tr.invMgr.ListInventories() {
-		inv, _ := tr.invMgr.GetInventory(invName)
-		if host, ok := inv.GetHost(target); ok {
-			tr.logger.Debug("Resolved target as host", "target", target, "inventory", invName)
-			return []*inventory.Host{host}, nil
-		}
+	// Priority 3: Try as specific host ID across inventories (indexed)
+	if host, err := tr.invMgr.GetHost(target); err == nil {
+		tr.logger.Debug("Resolved target as host", "target", target)
+		return []*inventory.Host{host}, nil
 	}
 
 	return nil, fmt.Errorf("target not found: %s", target)
@@ -146,48 +134,10 @@ func (tr *TargetResolver) deduplicateHosts(hosts []*inventory.Host) []*inventory
 
 // collectAllGroups collects all group names from all inventories
 func (tr *TargetResolver) collectAllGroups() []string {
-	groupSet := make(map[string]bool)
-	var groups []string
-
-	for _, invName := range tr.invMgr.ListInventories() {
-		inv, ok := tr.invMgr.GetInventory(invName)
-		if !ok {
-			continue
-		}
-
-		// Get all groups from this inventory
-		allGroups := inv.GetAllGroups()
-		for _, group := range allGroups {
-			if !groupSet[group.Name] {
-				groupSet[group.Name] = true
-				groups = append(groups, group.Name)
-			}
-		}
-	}
-
-	return groups
+	return tr.invMgr.ListGroups()
 }
 
 // collectAllHostIDs collects all host IDs from all inventories
 func (tr *TargetResolver) collectAllHostIDs() []string {
-	hostSet := make(map[string]bool)
-	var hosts []string
-
-	for _, invName := range tr.invMgr.ListInventories() {
-		inv, ok := tr.invMgr.GetInventory(invName)
-		if !ok {
-			continue
-		}
-
-		// Get all hosts from this inventory
-		allHosts := inv.GetAllHosts()
-		for _, host := range allHosts {
-			if !hostSet[host.ID] {
-				hostSet[host.ID] = true
-				hosts = append(hosts, host.ID)
-			}
-		}
-	}
-
-	return hosts
+	return tr.invMgr.ListHostIDs()
 }
