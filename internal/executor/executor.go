@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/twooding/anthesis/internal/condition"
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/inventory"
@@ -39,7 +40,7 @@ type Executor struct {
 	invMgr              *inventory.MultiInventoryManager
 	connManagers        map[connector.ConnectionType]connector.Manager
 	targetResolver      *TargetResolver
-	conditionEvaluator  *ConditionEvaluator
+	conditionEvaluator  *condition.ConditionEvaluator
 	variableSubstitutor *VariableSubstitutor
 	factsCollector      *FactsCollector
 	resolvedAddresses   map[string]string
@@ -109,7 +110,7 @@ func New(
 		invMgr:              invMgr,
 		connManagers:        connManagers,
 		targetResolver:      NewTargetResolver(invMgr, logger),
-		conditionEvaluator:  NewConditionEvaluator(logger),
+		conditionEvaluator:  condition.NewConditionEvaluator(logger),
 		variableSubstitutor: NewVariableSubstitutor(logger),
 		factsCollector:      NewFactsCollector(logger),
 		resolvedAddresses:   make(map[string]string),

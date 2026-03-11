@@ -1,4 +1,4 @@
-package executor
+package condition
 
 import (
 	"fmt"
@@ -11,14 +11,14 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 )
 
-// ConditionEvaluator handles evaluation of conditional expressions
+// ConditionEvaluator handles evaluation of conditional expressions.
 type ConditionEvaluator struct {
 	variables map[string]interface{}
 	mutex     sync.RWMutex
 	logger    logger.Logger
 }
 
-// NewConditionEvaluator creates a new condition evaluator
+// NewConditionEvaluator creates a new condition evaluator.
 func NewConditionEvaluator(logger logger.Logger) *ConditionEvaluator {
 	return &ConditionEvaluator{
 		variables: make(map[string]interface{}),
@@ -26,15 +26,17 @@ func NewConditionEvaluator(logger logger.Logger) *ConditionEvaluator {
 	}
 }
 
-// RegisterVariable registers a variable for use in conditions
+// RegisterVariable registers a variable for use in conditions.
 func (ce *ConditionEvaluator) RegisterVariable(name string, value interface{}) {
 	ce.mutex.Lock()
 	defer ce.mutex.Unlock()
 	ce.variables[name] = value
-	ce.logger.Debug("Registered condition variable", "name", name)
+	if ce.logger != nil {
+		ce.logger.Debug("Registered condition variable", "name", name)
+	}
 }
 
-// GetVariable retrieves a variable value
+// GetVariable retrieves a variable value.
 func (ce *ConditionEvaluator) GetVariable(name string) (interface{}, bool) {
 	ce.mutex.RLock()
 	defer ce.mutex.RUnlock()
@@ -42,15 +44,16 @@ func (ce *ConditionEvaluator) GetVariable(name string) (interface{}, bool) {
 	return val, exists
 }
 
-// Evaluate evaluates a condition expression
+// Evaluate evaluates a condition expression using registered variables.
 func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 	ce.mutex.RLock()
 	defer ce.mutex.RUnlock()
+
 	if strings.TrimSpace(condition) == "" {
 		return true, nil
 	}
 
-	tokens, err := ce.tokenize(condition)
+	tokens, err := tokenize(condition)
 	if err != nil {
 		return false, err
 	}
@@ -59,7 +62,40 @@ func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 	return p.parseOr(true)
 }
 
-// resolveVariable resolves a dot-notation path to a value
+// Validate validates expression syntax without evaluating variables.
+func Validate(condition string) error {
+	if strings.TrimSpace(condition) == "" {
+		return nil
+	}
+
+	tokens, err := tokenize(condition)
+	if err != nil {
+		return err
+	}
+
+	p := &parser{tokens: tokens, pos: 0}
+	_, err = p.parseOr(false)
+	if err != nil {
+		return err
+	}
+
+	if p.current().typ != tokEOF {
+		return fmt.Errorf("unexpected token: %v", p.current().val)
+	}
+
+	return nil
+}
+
+// EvaluateWithVariables evaluates an expression against an explicit variable map.
+func EvaluateWithVariables(condition string, variables map[string]interface{}) (bool, error) {
+	ce := &ConditionEvaluator{variables: variables}
+	if ce.variables == nil {
+		ce.variables = make(map[string]interface{})
+	}
+	return ce.Evaluate(condition)
+}
+
+// resolveVariable resolves a dot-notation path to a value.
 func (ce *ConditionEvaluator) resolveVariable(path string) (interface{}, error) {
 	parts := strings.Split(path, ".")
 	var current interface{} = ce.variables
@@ -67,7 +103,6 @@ func (ce *ConditionEvaluator) resolveVariable(path string) (interface{}, error) 
 	for i, part := range parts {
 		currentMap, ok := current.(map[string]interface{})
 		if !ok {
-			// If we can't traverse deeper but have keys left
 			return nil, fmt.Errorf("cannot traverse into non-map field '%s' (at '%s')", parts[i-1], part)
 		}
 
@@ -79,8 +114,6 @@ func (ce *ConditionEvaluator) resolveVariable(path string) (interface{}, error) 
 	}
 	return current, nil
 }
-
-// --- Parser Implementation ---
 
 type parser struct {
 	tokens []token
@@ -96,7 +129,6 @@ func (p *parser) parseOr(evaluate bool) (bool, error) {
 
 	for p.current().typ == tokOr {
 		p.advance()
-		// Short-circuit: if left is true, we don't need to evaluate right
 		shouldEvaluateRight := evaluate && !left
 		right, err := p.parseAnd(shouldEvaluateRight)
 		if err != nil {
@@ -117,7 +149,6 @@ func (p *parser) parseAnd(evaluate bool) (bool, error) {
 
 	for p.current().typ == tokAnd {
 		p.advance()
-		// Short-circuit: if left is false, we don't need to evaluate right
 		shouldEvaluateRight := evaluate && left
 		right, err := p.parseComparison(shouldEvaluateRight)
 		if err != nil {
@@ -131,7 +162,6 @@ func (p *parser) parseAnd(evaluate bool) (bool, error) {
 }
 
 func (p *parser) parseComparison(evaluate bool) (bool, error) {
-	// Handle parenthesized expressions first
 	if p.current().typ == tokLparen {
 		p.advance()
 		val, err := p.parseOr(evaluate)
@@ -145,16 +175,13 @@ func (p *parser) parseComparison(evaluate bool) (bool, error) {
 		return val, nil
 	}
 
-	// Read left operand (value or variable)
 	leftVal, err := p.parseValue(evaluate)
 	if err != nil {
 		return false, err
 	}
 
-	// Check if there's an operator
 	op := p.current()
 	if !isOperator(op.typ) {
-		// Single boolean value (e.g. "result.changed")
 		if !evaluate {
 			return false, nil
 		}
@@ -183,20 +210,15 @@ func (p *parser) parseValue(evaluate bool) (interface{}, error) {
 		if !evaluate {
 			return nil, nil
 		}
-		// Try to resolve as variable
+
 		if val, err := p.ce.resolveVariable(tok.val); err == nil {
 			return val, nil
 		}
-		// If not found, look at next token or just return string literal behavior for backwards compatibility
-		// or "lazy string".
-		// For now, if it looks like a var (dots) but fails, it's an error.
-		// If simple string, maybe it's a value (like "Linux").
+
 		if strings.Contains(tok.val, ".") {
-			// It was definitely meant to be a variable
 			return nil, diagnostic.VariableNotFoundError(tok.val, "condition evaluation")
 		}
 		return tok.val, nil
-
 	case tokString:
 		return tok.val, nil
 	case tokNumber:
@@ -245,8 +267,6 @@ func (p *parser) advance() {
 	p.pos++
 }
 
-// --- Tokenizer ---
-
 type token struct {
 	typ tokenType
 	val string
@@ -273,10 +293,15 @@ const (
 )
 
 func isOperator(t tokenType) bool {
-	return t >= tokEq && t <= tokContains
+	switch t {
+	case tokEq, tokNeq, tokGt, tokLt, tokGte, tokLte, tokContains:
+		return true
+	default:
+		return false
+	}
 }
 
-func (ce *ConditionEvaluator) tokenize(input string) ([]token, error) {
+func tokenize(input string) ([]token, error) {
 	var tokens []token
 
 	cursor := 0
@@ -290,7 +315,6 @@ func (ce *ConditionEvaluator) tokenize(input string) ([]token, error) {
 			continue
 		}
 
-		// Operators
 		if cursor+1 < length {
 			twoChars := input[cursor : cursor+2]
 			switch twoChars {
@@ -339,7 +363,6 @@ func (ce *ConditionEvaluator) tokenize(input string) ([]token, error) {
 			cursor++
 			continue
 		case '\'', '"':
-			// Parse string
 			endQuote := ch
 			cursor++
 			start := cursor
@@ -350,12 +373,10 @@ func (ce *ConditionEvaluator) tokenize(input string) ([]token, error) {
 				return nil, fmt.Errorf("unterminated string literal")
 			}
 			tokens = append(tokens, token{typ: tokString, val: input[start:cursor]})
-			cursor++ // Skip end quote
+			cursor++
 			continue
 		}
 
-		// Identifiers (keywords, variables, unquoted strings)
-		// Include dots and alphanumeric
 		if isIdentChar(ch) {
 			start := cursor
 			for cursor < length && (isIdentChar(input[cursor]) || input[cursor] == '.') {
@@ -363,11 +384,9 @@ func (ce *ConditionEvaluator) tokenize(input string) ([]token, error) {
 			}
 			val := input[start:cursor]
 
-			// Check keywords
 			if val == "contains" {
 				tokens = append(tokens, token{typ: tokContains, val: "contains"})
 			} else {
-				// Check if number
 				if _, err := strconv.ParseFloat(val, 64); err == nil && !strings.Contains(val, ".") {
 					tokens = append(tokens, token{typ: tokNumber, val: val})
 				} else {
@@ -388,9 +407,6 @@ func isIdentChar(ch byte) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
 }
 
-// Helpers
-
-// valueToString converts various types to string
 func valueToString(value interface{}) string {
 	switch v := value.(type) {
 	case string:

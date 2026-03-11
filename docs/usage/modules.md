@@ -385,11 +385,10 @@ The Shell module executes shell commands on remote hosts.
     command: "echo 'Hello World'"        # Required: Command to execute
     shell: "/bin/bash"                   # Optional: Shell to use for execution
     chdir: "/tmp"                        # Optional: Working directory
-    creates: "/tmp/hello.txt"            # Optional: Skip if file exists
-    removes: "/tmp/old.txt"              # Optional: Skip if file doesn't exist
     environment:                         # Optional: Environment variables
       PATH: "/usr/local/bin:$PATH"
     run_as: "www-data"                   # Optional: Run as different user (Unix only)
+    changed_when: "stdout contains 'updated'" # Optional: Change reporting rule (always/never/expression)
 ```
 
 #### Examples
@@ -423,12 +422,19 @@ The Shell module executes shell commands on remote hosts.
     command: "whoami"
     run_as: "www-data"
 
-# Conditional execution based on file presence
-- name: create-file-if-missing
+# Run command but report no change
+- name: read-only-command
   module: shell
   config:
-    command: "touch /tmp/marker"
-    creates: "/tmp/marker"
+    command: "systemctl is-active nginx"
+    changed_when: "never"
+
+# Report changed based on command output
+- name: run-migration
+  module: shell
+  config:
+    command: "./migrate-db.sh"
+    changed_when: "stdout contains 'applied migration'"
 ```
 
 ## Cross-Platform Notes

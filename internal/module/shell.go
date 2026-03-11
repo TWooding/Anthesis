@@ -3,10 +3,12 @@ package module
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/condition"
 	"github.com/twooding/anthesis/internal/connector"
-	_ "github.com/twooding/anthesis/internal/diagnostic"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -21,8 +23,7 @@ type ShellConfig struct {
 	Command      string            `yaml:"command" json:"command"`
 	Shell        string            `yaml:"shell,omitempty" json:"shell,omitempty"`
 	Chdir        string            `yaml:"chdir,omitempty" json:"chdir,omitempty"`
-	Creates      string            `yaml:"creates,omitempty" json:"creates,omitempty"`
-	Removes      string            `yaml:"removes,omitempty" json:"removes,omitempty"`
+	ChangedWhen  string            `yaml:"changed_when,omitempty" json:"changed_when,omitempty"`
 	Environment  map[string]string `yaml:"environment,omitempty" json:"environment,omitempty"`
 	RunAs        string            `yaml:"run_as,omitempty" json:"run_as,omitempty"`
 	SudoPassword string            `yaml:"-" json:"-"`
@@ -47,12 +48,56 @@ func (s *ShellModule) Version() string {
 func (s *ShellModule) Validate(config any) error {
 	cfg, ok := config.(map[string]interface{})
 	if !ok {
-		return fmt.Errorf("configuration must be a map")
+		return diagnostic.ModuleValidationError("shell", "configuration must be a map")
+	}
+
+	allowedFields := map[string]struct{}{
+		"command":         {},
+		"shell":           {},
+		"chdir":           {},
+		"changed_when":    {},
+		"environment":     {},
+		"run_as":          {},
+		"_host":           {},
+		"_host_address":   {},
+		"_host_key":       {},
+		"_host_os_family": {},
+		"_host_password":  {},
+	}
+
+	unsupportedFields := make([]string, 0)
+	for key := range cfg {
+		if _, allowed := allowedFields[key]; !allowed {
+			unsupportedFields = append(unsupportedFields, key)
+		}
+	}
+
+	if len(unsupportedFields) > 0 {
+		sort.Strings(unsupportedFields)
+		return diagnostic.ModuleUnsupportedFieldsError(
+			"shell",
+			unsupportedFields,
+			[]string{"command", "shell", "chdir", "changed_when", "environment", "run_as"},
+		)
 	}
 
 	command, ok := cfg["command"].(string)
 	if !ok || command == "" {
-		return fmt.Errorf("command is required")
+		return diagnostic.ModuleMissingFieldError("shell", "command", "shell command")
+	}
+
+	if changedWhen, exists := cfg["changed_when"]; exists {
+		expr, ok := changedWhen.(string)
+		if !ok {
+			return diagnostic.ModuleValidationError("shell", "changed_when must be a string")
+		}
+
+		expr = strings.TrimSpace(expr)
+		if expr != "" && !strings.EqualFold(expr, "always") && !strings.EqualFold(expr, "never") {
+			if err := condition.Validate(expr); err != nil {
+				return diagnostic.ModuleValidationError("shell", fmt.Sprintf("invalid changed_when expression: %v", err))
+			}
+		}
 	}
 
 	return nil
@@ -76,6 +121,9 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 	if cfg.RunAs != "" {
 		changes = append(changes, fmt.Sprintf("Run as user: %s", cfg.RunAs))
 	}
+	if cfg.ChangedWhen != "" {
+		changes = append(changes, fmt.Sprintf("Report changed when: %s", cfg.ChangedWhen))
+	}
 	if len(cfg.Environment) > 0 {
 		envStrs := make([]string, 0, len(cfg.Environment))
 		for k, v := range cfg.Environment {
@@ -88,10 +136,11 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 		WillChange: true,
 		Changes:    changes,
 		Details: map[string]interface{}{
-			"shell":   cfg.Shell,
-			"command": cfg.Command,
-			"chdir":   cfg.Chdir,
-			"run_as":  cfg.RunAs,
+			"shell":        cfg.Shell,
+			"command":      cfg.Command,
+			"chdir":        cfg.Chdir,
+			"run_as":       cfg.RunAs,
+			"changed_when": cfg.ChangedWhen,
 		},
 	}, nil
 }
@@ -118,45 +167,6 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	if err != nil {
 		s.logger.Error("Failed to get connection", "host", hostID, "error", err)
 		return nil, fmt.Errorf("failed to get connection: %w", err)
-	}
-
-	// Check creates/removes conditions
-	if cfg.Creates != "" {
-		checkCmd := fmt.Sprintf("test -f %s", cfg.Creates)
-		result, err := conn.ExecuteCommand(ctx, checkCmd)
-		if err == nil && result.ExitCode == 0 {
-			s.logger.Debug("Command skipped, creates file exists", "path", cfg.Creates)
-			return &ApplyResult{
-				Changed: false,
-				Message: fmt.Sprintf("Command skipped because %s exists", cfg.Creates),
-				Details: map[string]interface{}{
-					"command": cfg.Command,
-					"skipped": true,
-					"reason":  "creates file exists",
-					"run_as":  cfg.RunAs,
-				},
-			}, nil
-		}
-	}
-
-	if cfg.Removes != "" {
-		checkCmd := fmt.Sprintf("test -f %s", cfg.Removes)
-		result, err := conn.ExecuteCommand(ctx, checkCmd)
-		if err == nil && result.ExitCode == 0 {
-			// File exists, so we should run the command to remove it
-		} else {
-			s.logger.Debug("Command skipped, removes file does not exist", "path", cfg.Removes)
-			return &ApplyResult{
-				Changed: false,
-				Message: fmt.Sprintf("Command skipped because %s does not exist", cfg.Removes),
-				Details: map[string]interface{}{
-					"command": cfg.Command,
-					"skipped": true,
-					"reason":  "removes file does not exist",
-					"run_as":  cfg.RunAs,
-				},
-			}, nil
-		}
 	}
 
 	// Build the command with environment variables and chdir
@@ -229,7 +239,16 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	}
 
 	message := fmt.Sprintf("Command executed: %s", cfg.Command)
-	changed := true
+	changed, err := s.evaluateChangedWhen(cfg.ChangedWhen, result)
+	if err != nil {
+		return nil, fmt.Errorf("failed to evaluate changed_when: %w", err)
+	}
+
+	changes := []string{fmt.Sprintf("Executed: %s", cfg.Command)}
+	if !changed {
+		message = fmt.Sprintf("Command executed with no reported changes: %s", cfg.Command)
+		changes = []string{fmt.Sprintf("Executed without reported change: %s", cfg.Command)}
+	}
 
 	if result.ExitCode != 0 {
 		s.logger.Error("Command failed", "exitCode", result.ExitCode, "stderr", result.Stderr)
@@ -240,16 +259,46 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	return &ApplyResult{
 		Changed: changed,
 		Message: message,
-		Changes: []string{fmt.Sprintf("Executed: %s", cfg.Command)},
+		Changes: changes,
 		Details: map[string]interface{}{
-			"command":   cfg.Command,
-			"exit_code": result.ExitCode,
-			"stdout":    result.Stdout,
-			"stderr":    result.Stderr,
-			"duration":  result.Duration.String(),
-			"run_as":    cfg.RunAs,
+			"command":         cfg.Command,
+			"exit_code":       result.ExitCode,
+			"stdout":          result.Stdout,
+			"stderr":          result.Stderr,
+			"duration":        result.Duration.String(),
+			"run_as":          cfg.RunAs,
+			"changed_when":    cfg.ChangedWhen,
+			"reported_change": changed,
 		},
 	}, nil
+}
+
+func (s *ShellModule) evaluateChangedWhen(changedWhen string, result *connector.CommandResult) (bool, error) {
+	trimmed := strings.TrimSpace(changedWhen)
+	if trimmed == "" || strings.EqualFold(trimmed, "always") {
+		return true, nil
+	}
+
+	if strings.EqualFold(trimmed, "never") {
+		return false, nil
+	}
+
+	resultVars := map[string]interface{}{
+		"exit_code":   result.ExitCode,
+		"stdout":      result.Stdout,
+		"stderr":      result.Stderr,
+		"duration_ms": result.Duration.Milliseconds(),
+	}
+
+	variables := map[string]interface{}{
+		"exit_code":   result.ExitCode,
+		"stdout":      result.Stdout,
+		"stderr":      result.Stderr,
+		"duration_ms": result.Duration.Milliseconds(),
+		"result":      resultVars,
+	}
+
+	return condition.EvaluateWithVariables(trimmed, variables)
 }
 
 func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
@@ -269,12 +318,8 @@ func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
 		cfg.Chdir = chdir
 	}
 
-	if creates, ok := configMap["creates"].(string); ok {
-		cfg.Creates = creates
-	}
-
-	if removes, ok := configMap["removes"].(string); ok {
-		cfg.Removes = removes
+	if changedWhen, ok := configMap["changed_when"].(string); ok {
+		cfg.ChangedWhen = changedWhen
 	}
 
 	if runAs, ok := configMap["run_as"].(string); ok {

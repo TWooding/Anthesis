@@ -2,6 +2,7 @@ package diagnostic
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -139,7 +140,7 @@ func PlaybookInvalidTargetsError(filename string, invalidTargets []string, avail
 	diag := NewError(ErrCodePlaybookInvalidTargets, message).
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source)
-	
+
 	// Only add note for multiple targets (avoid redundancy)
 	if len(invalidTargets) > 1 {
 		diag.WithNote(fmt.Sprintf("Invalid targets: %s", strings.Join(invalidTargets, ", ")))
@@ -225,6 +226,29 @@ func ModuleValidationError(moduleName, reason string) *Diagnostic {
 		WithHelp("Review the module documentation for required fields and valid values").
 		WithSimilarIssue("Common causes: typos in field names, incorrect data types, missing required fields").
 		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
+}
+
+func ModuleUnsupportedFieldsError(moduleName string, unsupportedFields, supportedFields []string) *Diagnostic {
+	unsupported := append([]string(nil), unsupportedFields...)
+	supported := append([]string(nil), supportedFields...)
+
+	sort.Strings(unsupported)
+	sort.Strings(supported)
+
+	diag := NewError(ErrCodeModuleConfig,
+		fmt.Sprintf("module '%s' contains unsupported configuration field(s): %s", moduleName, strings.Join(unsupported, ", "))).
+		WithHelp(fmt.Sprintf("Remove unsupported fields. Supported fields for module '%s': %s", moduleName, strings.Join(supported, ", "))).
+		WithRelatedError(ErrCodeModuleValidation).
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
+
+	for _, field := range unsupported {
+		matches := findClosestMatches(field, supported, 1)
+		if len(matches) > 0 {
+			diag.WithSuggestedFix(fmt.Sprintf("Replace '%s' with '%s'", field, matches[0]))
+		}
+	}
+
+	return diag
 }
 
 func ModuleMissingFieldError(moduleName, fieldName, stepName string) *Diagnostic {

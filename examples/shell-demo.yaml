@@ -33,17 +33,17 @@ steps:
       environment:
         MY_VAR: "custom_value"
 
-  - name: create-file-if-missing
+  - name: create-file-with-change-detection
     module: shell
     config:
-      command: "touch /tmp/created_by_anthesis"
-      creates: "/tmp/created_by_anthesis"
+      command: "if [ ! -f /tmp/created_by_anthesis ]; then touch /tmp/created_by_anthesis; echo 'created'; else echo 'already-exists'; fi"
+      changed_when: "stdout contains 'created'"
 
-  - name: remove-file-if-exists
+  - name: remove-file-with-change-detection
     module: shell
     config:
-      command: "rm /tmp/created_by_anthesis"
-      removes: "/tmp/created_by_anthesis"
+      command: "if [ -f /tmp/created_by_anthesis ]; then rm /tmp/created_by_anthesis; echo 'removed'; else echo 'already-missing'; fi"
+      changed_when: "stdout contains 'removed'"
 
   - name: command-as-another-user
     module: shell

@@ -57,6 +57,22 @@ func TestModuleErrors(t *testing.T) {
 	}
 }
 
+func TestModuleUnsupportedFieldsError(t *testing.T) {
+	diag := ModuleUnsupportedFieldsError("shell", []string{"creates", "commnd"}, []string{"command", "shell", "chdir"})
+
+	if diag.Code != ErrCodeModuleConfig {
+		t.Errorf("Expected code %s, got %s", ErrCodeModuleConfig, diag.Code)
+	}
+
+	if diag.Help == "" {
+		t.Error("Expected help text")
+	}
+
+	if len(diag.SuggestedFixes) == 0 {
+		t.Error("Expected suggested fix for close match")
+	}
+}
+
 func TestConnectionErrors(t *testing.T) {
 	diag := ConnectionAuthError("test-host", "ssh_key")
 
