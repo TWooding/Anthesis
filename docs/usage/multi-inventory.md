@@ -26,8 +26,14 @@ hosts:
 
 groups:
   webservers:
+    # Selector syntax works exactly the same as in a standalone inventory.  It
+    # accepts an array of strings where each entry is `key=value` or
+    # `key!=value`. Hosts matching any of the selectors are added to the group.
+    # Keys may be core host fields (id, address, user, auth_method), the literal
+    # word `group` to test membership in another group, or any custom metadata or
+    # tags attached to the host.
     selector:
-      - "role=web"
+      - "role=web"      # bring in hosts tagged with role:web
     scaling:
       min: 2
       max: 10

@@ -303,14 +303,27 @@ type InventoryEvent struct {
 	Host *Host  `json:"host"`
 }
 
-// Selector represents a parsed selector expression
+// Selector represents a parsed selector expression used to filter hosts.
+//
+// Selectors support two operators today: "=" and "!=".  The left-hand side may
+// reference any standard host field (`id`, `address`, `user`, `auth_method`),
+// the literal key `group` (to test membership in another group), or any custom
+// entry found in the host's tags or metadata maps.  The right-hand side is treated
+// as a plain string.  Multiple selector strings are ORed together when groups are
+// evaluated.
+//
+// The struct's Operator comment still lists "in"/"notin" even though they are
+// not implemented; those are placeholders for potential future extensions.
+
 type Selector struct {
 	Key      string
-	Operator string // "=", "!=", "in", "notin"
+	Operator string // "=", "!=" (future versions may add "in"/"notin")
 	Value    string
 }
 
-// ParseSelector parses a selector string like "id=dietpi" or "role=web"
+// ParseSelector parses a selector string like "id=dietpi" or "role=web".
+// It trims whitespace, validates syntax, and converts the input into a Selector
+// instance.  Empty or malformed strings produce an error.
 func ParseSelector(selectorStr string) (*Selector, error) {
 	selectorStr = strings.TrimSpace(selectorStr)
 	if selectorStr == "" {

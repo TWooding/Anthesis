@@ -163,6 +163,43 @@ groups:
       ssl_enabled: true
 ```
 
+### Selector Syntax
+
+Selectors allow inventory authors to dynamically include hosts in a group based on
+arbitrary host attributes rather than hard‑coding a list of hostnames. The value of
+`selector` is always an **array of strings**; a host that matches *any* selector is
+added to the group (selectors are ORed).
+
+Each selector string has the form `key=value` or `key!=value` and is trimmed of
+whitespace before parsing. Supported keys include:
+
+- `id`, `address`, `user`, `auth_method` – direct comparisons against the corres‑
+  ponding `Host` field.
+- `group` – tests membership in another group (`group=production` matches hosts
+  already assigned to the `production` group).
+- Any entry present in the host's `tags` or `metadata` maps. This makes it easy
+  to drive grouping from custom fields such as `role`, `datacenter`, `env`, etc.
+
+Examples:
+```yaml
+groups:
+  webservers:
+    selector:
+      - "role=web"          # match hosts tagged role:web
+      - "env!=dev"          # exclude development hosts
+      - "group=production"  # also include any hosts manually placed in pro‑
+                              # duction
+```
+
+> 
+> **Note:** only two operators are currently supported (`=` and `!=`). Future
+> releases may add `in`, `notin`, or boolean logic, but existing selectors will
+> continue to work unchanged.
+
+Selectors are processed during inventory loading (see
+`internal/inventory/inventory.go`), so they automatically expand once hosts are
+added or when inventories are merged together.
+
 ### Host Connection Types
 
 **SSH Connection (Linux/macOS):**

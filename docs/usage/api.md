@@ -341,7 +341,12 @@ Retrieve the current inventory of hosts.
 **Authentication:** Required
 
 **Query Parameters:**
-- `selector` (string, optional) - Filter hosts by selector (e.g., `role=web`)
+- `selector` (string, optional) - Filter hosts using a selector expression. Format is
+  `key=value` or `key!=value`; supported keys include `id`, `address`, `user`,
+  `auth_method`, `group`, or any host metadata/tag. Whitespace is ignored and
+  comparisons are literal. Example: `role=web` or `env!=staging`. Only one
+  operator may appear per selector string. This matches the syntax used in the
+  inventory `groups.selector` field.
 
 **Response:**
 ```json
