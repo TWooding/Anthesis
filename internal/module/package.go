@@ -474,7 +474,7 @@ func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.C
 
 	switch packageManager {
 	case "apt":
-		cmd = fmt.Sprintf("dpkg -s %s >/dev/null 2>&1", packageName)
+		cmd = fmt.Sprintf("dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", packageName)
 	case "yum", "dnf":
 		cmd = fmt.Sprintf("rpm -q %s", packageName)
 	case "pacman":
