@@ -196,7 +196,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	}
 
 	// Initialize scheduler
-	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation)
+	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation, cfg.Get().SessionSecret)
 	if err != nil {
 		logger.Error("Failed to create scheduler", "error", err)
 		panic(err) // In production, handle this better
@@ -635,13 +635,24 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				address = host.ID
 			}
 
-			// Check if host already exists in database
-			var existingID string
-			err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", host.ID).Scan(&existingID)
-			if err == nil {
+			storedCreds, err := s.getStoredHostCredentials(host.ID)
+			if err != nil {
+				s.logger.Error("Failed to load existing host credentials during inventory import", "host_id", host.ID, "error", err)
+				skipped++
+				continue
+			}
+
+			creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, host.Password, host.SudoPassword, storedCreds)
+			if err != nil {
+				s.logger.Error("Failed to process host credentials during inventory import", "host_id", host.ID, "error", err)
+				skipped++
+				continue
+			}
+
+			if storedCreds != nil {
 				// Host exists — update it
-				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-					address, port, host.User, host.Password, host.SudoPassword, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, host.ID)
+				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+					address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, host.ID)
 				if err != nil {
 					s.logger.Error("Failed to update host during inventory import", "host_id", host.ID, "error", err)
 					skipped++
@@ -650,9 +661,9 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				updated++
 			} else {
 				// Insert new host
-				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-					host.ID, address, port, host.User, host.Password, host.SudoPassword, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType)
+				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					host.ID, address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType)
 				if err != nil {
 					s.logger.Error("Failed to insert host during inventory import", "host_id", host.ID, "error", err)
 					skipped++
@@ -1183,6 +1194,29 @@ func (s *Server) buildGroupSummary() []gin.H {
 	return groups
 }
 
+func (s *Server) getStoredHostCredentials(hostID string) (*credentialRecord, error) {
+	var creds credentialRecord
+	err := s.db.QueryRow(
+		"SELECT COALESCE(ssh_password_enc, ''), sudo_password_enc, ssh_password_hash, sudo_password_hash FROM hosts WHERE id = ?",
+		hostID,
+	).Scan(&creds.Password, &creds.SudoPassword, &creds.PasswordHash, &creds.SudoPasswordHash)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &creds, nil
+}
+
+func (s *Server) resolveHostCredentialWriteValues(hostID, incomingPassword, incomingSudo string) (credentialWriteValues, error) {
+	existing, err := s.getStoredHostCredentials(hostID)
+	if err != nil {
+		return credentialWriteValues{}, err
+	}
+	return resolveCredentialWriteValues(s.config.Get().SessionSecret, incomingPassword, incomingSudo, existing)
+}
+
 // addHost adds a new host to the inventory
 func (s *Server) AddHost(c *gin.Context) {
 	var req struct {
@@ -1220,13 +1254,24 @@ func (s *Server) AddHost(c *gin.Context) {
 		}
 	}
 
-	// Check if host already exists in database
-	var existingID string
-	err := s.db.QueryRow("SELECT id FROM hosts WHERE id = ?", req.ID).Scan(&existingID)
-	if err == nil {
+	storedCreds, err := s.getStoredHostCredentials(req.ID)
+	if err != nil {
+		s.logger.Error("Failed to check existing host credentials", "id", req.ID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to check existing host"})
+		return
+	}
+
+	if storedCreds != nil {
+		creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, req.Password, req.SudoPassword, storedCreds)
+		if err != nil {
+			s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
+			return
+		}
+
 		// Host exists, update it (UPSERT pattern for idempotency)
-		_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.ID)
+		_, err = s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.ID)
 		if err != nil {
 			s.logger.Error("Failed to update host", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -1243,10 +1288,17 @@ func (s *Server) AddHost(c *gin.Context) {
 		return
 	}
 
+	creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
+	if err != nil {
+		s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
+		return
+	}
+
 	// Host doesn't exist, create new one
-	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.ID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType)
+	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.ID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType)
 	if err != nil {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
@@ -1297,8 +1349,15 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		updateID = req.ID
 	}
 
-	_, err := s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		updateID, req.Address, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.Status, id)
+	creds, err := s.resolveHostCredentialWriteValues(id, req.Password, req.SudoPassword)
+	if err != nil {
+		s.logger.Error("Failed to resolve host credentials", "host_id", id, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
+		return
+	}
+
+	_, err = s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		updateID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -1491,6 +1550,13 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)
 
+	creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
+	if err != nil {
+		s.logger.Error("Failed to process host range credentials", "range_prefix", req.Prefix, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host range credentials"})
+		return
+	}
+
 	created := 0
 	skipped := 0
 	for i := req.Start; i <= req.End; i++ {
@@ -1507,9 +1573,9 @@ func (s *Server) AddHostRange(c *gin.Context) {
 			continue
 		}
 
-		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			hostID, hostAddress, req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			hostID, hostAddress, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
 		if err != nil {
 			s.logger.Error("Failed to create host in range", "host_id", hostID, "error", err)
 			continue
@@ -1590,8 +1656,15 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	updated := 0
 	for i := start; i <= end; i++ {
 		hostID := fmt.Sprintf("%s%0*d", prefix, padLen, i)
-		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, password = ?, sudo_password = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Port, req.User, req.Password, req.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, hostID)
+
+		creds, credErr := s.resolveHostCredentialWriteValues(hostID, req.Password, req.SudoPassword)
+		if credErr != nil {
+			s.logger.Error("Failed to resolve credentials for host in range", "host_id", hostID, "error", credErr)
+			continue
+		}
+
+		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, hostID)
 		if err != nil {
 			s.logger.Error("Failed to update host in range", "host_id", hostID, "error", err)
 			continue
@@ -2295,7 +2368,7 @@ func (s *Server) restartComponentsAfterReset() {
 
 	// Restart the scheduler with new database
 	if s.scheduler != nil {
-		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation)
+		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation, s.config.Get().SessionSecret)
 		if err != nil {
 			s.logger.Error("Failed to restart scheduler after database reset", "error", err)
 		} else {
@@ -2508,7 +2581,7 @@ func (s *Server) Start() error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Server) loadDatabaseHostsIntoInventory() error {
-	rows, err := s.db.Query("SELECT id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata, tags, connector_type FROM hosts")
+	rows, err := s.db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type FROM hosts")
 	if err != nil {
 		return fmt.Errorf("failed to query hosts from database: %w", err)
 	}
@@ -2598,6 +2671,26 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			sudoPass = sudoPassword.String
 		}
 
+		decryptedPassword, err := decryptCredential(s.config.Get().SessionSecret, password)
+		if err != nil {
+			s.logger.Error("Failed to decrypt host SSH password", "host_id", id, "error", err)
+			decryptedPassword = ""
+		}
+
+		if sudoPass != "" {
+			decryptedSudo, decErr := decryptCredential(s.config.Get().SessionSecret, sudoPass)
+			if decErr != nil {
+				s.logger.Error("Failed to decrypt host sudo password", "host_id", id, "error", decErr)
+				sudoPass = ""
+			} else {
+				sudoPass = decryptedSudo
+			}
+		}
+
+		if sudoPass == "" {
+			sudoPass = decryptedPassword
+		}
+
 		// Extract connector type if valid
 		cType := ""
 		if connectorType.Valid {
@@ -2609,7 +2702,7 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			Address:       address,
 			Port:          port,
 			User:          user,
-			Password:      password,
+			Password:      decryptedPassword,
 			SudoPassword:  sudoPass,
 			KeyFile:       keyFile,
 			AuthMethod:    authMethod,

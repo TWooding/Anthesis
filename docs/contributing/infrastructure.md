@@ -41,6 +41,27 @@ This document describes the architecture and internal design of Anthesis.
 
 **Web/Scheduler** (`internal/web/`) -- Dashboard UI, REST API, cron-based job scheduling, and SQLite-backed persistence.
 
+## Host Credential Storage (Unsafe Password Mode)
+
+When users choose password authentication for hosts (`auth_method: password`) in the web inventory flow, Anthesis stores credentials to allow scheduled and manual runs after service restarts.
+
+- Database columns (`hosts` table):
+    - `ssh_password_enc`
+    - `ssh_password_hash`
+    - `sudo_password_enc`
+    - `sudo_password_hash`
+- Encryption:
+    - `*_enc` fields are encrypted with AES-256-GCM.
+    - Key material is derived from `web.session_secret`.
+- Hashing:
+    - `*_hash` fields use bcrypt.
+    - Hashes are non-reversible and retained for verification/audit-oriented use.
+- Execution-time behavior:
+    - Web server and scheduler decrypt credentials only in memory when loading hosts.
+    - If sudo password is not provided, Anthesis falls back to SSH password for sudo operations.
+
+This is intentionally a compatibility path for the unsafe password option. Preferred production posture remains SSH keys/agent auth and external secret management.
+
 ## Execution Strategy
 
 Anthesis uses a linear barrier execution model:

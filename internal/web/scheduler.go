@@ -64,10 +64,11 @@ type Scheduler struct {
 	inventoryManager *inventory.MultiInventoryManager
 	jobs             map[int]uuid.UUID                // job ID to gocron job UUID mapping
 	submitDBOp       func(string, func() error) error // Function to submit DB operations to queue
+	credentialSecret string
 }
 
 // NewScheduler creates a new scheduler instance
-func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager, submitDBOp func(string, func() error) error) (*Scheduler, error) {
+func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager, submitDBOp func(string, func() error) error, credentialSecret string) (*Scheduler, error) {
 	s, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create scheduler: %w", err)
@@ -81,6 +82,7 @@ func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor,
 		inventoryManager: inventoryManager,
 		jobs:             make(map[int]uuid.UUID),
 		submitDBOp:       submitDBOp,
+		credentialSecret: credentialSecret,
 	}
 
 	// Start the scheduler
@@ -524,7 +526,7 @@ func (s *Scheduler) DeleteScheduledJob(id int) error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
-	rows, err := s.db.Query("SELECT id, address, port, user, password, sudo_password, key_file, auth_method, groups, metadata FROM hosts")
+	rows, err := s.db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata FROM hosts")
 	if err != nil {
 		return fmt.Errorf("failed to query hosts from database: %w", err)
 	}
@@ -573,12 +575,32 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 			sudoPass = sudoPassword.String
 		}
 
+		decryptedPassword, err := decryptCredential(s.credentialSecret, password)
+		if err != nil {
+			s.logger.Error("Failed to decrypt host SSH password", "host_id", id, "error", err)
+			decryptedPassword = ""
+		}
+
+		if sudoPass != "" {
+			decryptedSudo, decErr := decryptCredential(s.credentialSecret, sudoPass)
+			if decErr != nil {
+				s.logger.Error("Failed to decrypt host sudo password", "host_id", id, "error", decErr)
+				sudoPass = ""
+			} else {
+				sudoPass = decryptedSudo
+			}
+		}
+
+		if sudoPass == "" {
+			sudoPass = decryptedPassword
+		}
+
 		host := &inventory.Host{
 			ID:           id,
 			Address:      address,
 			Port:         port,
 			User:         user,
-			Password:     password,
+			Password:     decryptedPassword,
 			SudoPassword: sudoPass,
 			KeyFile:      keyFile,
 			AuthMethod:   authMethod,
