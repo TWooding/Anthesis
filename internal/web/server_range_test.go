@@ -10,19 +10,31 @@ import (
 	"github.com/gin-gonic/gin"
 	_ "github.com/glebarez/sqlite"
 	"github.com/twooding/anthesis/internal/config"
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/module"
 )
 
 // helper to create a Server backed by an in-memory sqlite database
 func makeTestServer(t *testing.T) *Server {
-	// simple noop logger
-	log := logger.NewTestLogger(t)
-	cfg := config.NewDefault()
+	// use a development logger for tests
+	log := logger.NewDevelopment()
 
-	invMgr := inventory.NewInventory(log)
-	exec := executor.New(log)
+	// configuration service with a default session secret
+	cfg := config.NewService()
+	cfg.Get().SessionSecret = "testsesh"
+
+	// inventory manager must be the multi-inventory variant
+	invMgr := inventory.NewMultiInventoryManager(log)
+
+	// build a minimal executor - modules are not used by range handlers
+	connManagers := make(map[connector.ConnectionType]connector.Manager)
+	// include local manager so executor initialization succeeds
+	connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(log)
+	registry := module.NewRegistry()
+	exec := executor.New(log, invMgr, registry, connManagers, cfg.Get().MaxParallel)
 
 	s := NewServer(log, "0", ":memory:", invMgr, exec, cfg)
 	return s
