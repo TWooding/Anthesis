@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -237,7 +238,16 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 
 	session, err := c.client.NewSession()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create session: %w", err)
+		if shouldRetrySessionCreation(err) {
+			c.logger.Debug("Session creation failed, retrying after reconnect", "host", c.host, "error", err)
+			if reconnectErr := c.reconnectLocked(); reconnectErr == nil {
+				session, err = c.client.NewSession()
+			}
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("failed to create session: %w", err)
+		}
 	}
 
 	// Use a channel to handle command completion
@@ -345,6 +355,44 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 	}
 }
 
+func shouldRetrySessionCreation(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "eof") || strings.Contains(lower, "closed network connection")
+}
+
+// reconnectLocked re-establishes the SSH client. Caller must hold c.mutex.
+func (c *Connection) reconnectLocked() error {
+	if c.config == nil {
+		return fmt.Errorf("ssh config is missing")
+	}
+
+	if c.client != nil {
+		_ = c.client.Close()
+		c.client = nil
+	}
+
+	address := fmt.Sprintf("%s:%d", c.host, c.port)
+	client, err := ssh.Dial("tcp", address, c.config)
+	if err != nil {
+		return fmt.Errorf("failed to reconnect SSH: %w", err)
+	}
+
+	c.client = client
+	c.lastUsed = time.Now()
+	c.sudoChecked = false
+	c.sudoNoPasswd = false
+
+	return nil
+}
+
 // ExecuteEscalatedCommand executes a command on the remote host with privilege escalation
 func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
 	if config.Method == "" {
@@ -368,7 +416,24 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 	c.mutex.Unlock()
 
 	if noPasswd {
-		return c.ExecuteCommand(ctx, fmt.Sprintf("sudo %s", command))
+		res, err := c.ExecuteCommand(ctx, fmt.Sprintf("sudo -n %s", command))
+		if err != nil {
+			return nil, err
+		}
+
+		// If cached state is stale or policy changed, retry with password when available.
+		if res.ExitCode != 0 && requiresSudoPassword(res) {
+			c.mutex.Lock()
+			c.sudoNoPasswd = false
+			c.mutex.Unlock()
+			if config.Password != "" {
+				escapedPassword := strings.ReplaceAll(config.Password, "'", "'\\''")
+				escalatedCmd := fmt.Sprintf("echo '%s' | sudo -S -p '' %s", escapedPassword, command)
+				return c.ExecuteCommand(ctx, escalatedCmd)
+			}
+		}
+
+		return res, nil
 	}
 
 	if !checked {
@@ -379,10 +444,10 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 
 		c.mutex.Lock()
 		c.sudoChecked = true
-		if err == nil && strings.Contains(res.Stdout, "capable") {
+		if err == nil && strings.TrimSpace(res.Stdout) == "capable" {
 			c.sudoNoPasswd = true
 			c.mutex.Unlock()
-			return c.ExecuteCommand(ctx, fmt.Sprintf("sudo %s", command))
+			return c.ExecuteCommand(ctx, fmt.Sprintf("sudo -n %s", command))
 		}
 		c.mutex.Unlock()
 	}
@@ -397,10 +462,22 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 	// Use explicit bash to handle the pipe if shell is weird, but standard execute usually runs in shell
 	// ExecuteCommand implementation uses session.Start(command), which usually invokes shell
 
-	escalatedCmd := fmt.Sprintf("echo '%s' | sudo -S %s", escapedPassword, command)
+	escalatedCmd := fmt.Sprintf("echo '%s' | sudo -S -p '' %s", escapedPassword, command)
 
 	// Execute
 	return c.ExecuteCommand(ctx, escalatedCmd)
+}
+
+func requiresSudoPassword(res *connector.CommandResult) bool {
+	if res == nil {
+		return false
+	}
+
+	combined := strings.ToLower(strings.TrimSpace(res.Stderr + "\n" + res.Stdout))
+	return strings.Contains(combined, "a password is required") ||
+		strings.Contains(combined, "no tty present") ||
+		strings.Contains(combined, "no askpass program specified") ||
+		strings.Contains(combined, "sorry, try again")
 }
 
 // Host returns the host identifier

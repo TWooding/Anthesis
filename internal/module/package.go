@@ -35,7 +35,7 @@ type PackagesConfig struct {
 	PackageManager string          `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
 }
 
-var validPackageManagers = []string{"auto", "apt", "yum", "dnf", "pacman", "brew", "chocolatey", "winget"}
+var validPackageManagers = []string{"auto", "apt", "yum", "dnf", "pacman", "zypper", "brew", "chocolatey", "winget"}
 
 func isValidPackageManager(pm string) bool {
 	return slices.Contains(validPackageManagers, pm)
@@ -306,22 +306,16 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 
 	changed := false
 	var results []string
-	var packageManager string
 
-	// Check for specified package manager
+	// Check for specified package manager (defaults to auto-detection)
 	specifiedPM, hasPM := configMap["package_manager"].(string)
 	if !hasPM || specifiedPM == "" {
 		specifiedPM = "auto"
 	}
 
-	if specifiedPM == "auto" {
-		// Detect package manager using connection
-		packageManager, err = p.detectPackageManager(ctx, conn, targetOS)
-		if err != nil {
-			return nil, fmt.Errorf("failed to detect package manager: %w", err)
-		}
-	} else {
-		packageManager = specifiedPM
+	packageManager, err := p.resolvePackageManager(ctx, conn, targetOS, specifiedPM)
+	if err != nil {
+		return nil, err
 	}
 
 	// Handle packages
@@ -374,24 +368,53 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 	}, nil
 }
 
+func (p *PackageModule) resolvePackageManager(ctx context.Context, conn connector.Connection, targetOS, specifiedPM string) (string, error) {
+	if specifiedPM != "" && specifiedPM != "auto" {
+		if !isValidPackageManager(specifiedPM) {
+			return "", fmt.Errorf("unsupported package manager: %s", specifiedPM)
+		}
+		return specifiedPM, nil
+	}
+
+	pm, err := p.detectPackageManager(ctx, conn, targetOS)
+	if err != nil {
+		return "", fmt.Errorf("failed to detect package manager: %w", err)
+	}
+
+	if pm == "" || pm == "unknown" {
+		return "", fmt.Errorf("failed to auto-detect package manager; set package_manager explicitly")
+	}
+
+	return pm, nil
+}
+
 // detectPackageManager detects package manager on the target
 func (p *PackageModule) detectPackageManager(ctx context.Context, conn connector.Connection, targetOS string) (string, error) {
 	// If targetOS is Windows, only check Windows PMs
 	if strings.EqualFold(targetOS, "windows") {
-		winCmd := "Get-Command choco -ErrorAction SilentlyContinue; Get-Command winget -ErrorAction SilentlyContinue"
+		winCmd := "if (Get-Command winget -ErrorAction SilentlyContinue) { 'winget' } elseif (Get-Command choco -ErrorAction SilentlyContinue) { 'chocolatey' } else { 'unknown' }"
 		res, err := conn.ExecuteCommand(ctx, winCmd)
 		if err == nil && res.ExitCode == 0 {
+			pm := strings.TrimSpace(res.Stdout)
+			if isValidPackageManager(pm) {
+				return pm, nil
+			}
 			return detectPackageManagerFromOutput(res.Stdout), nil
 		}
 		return "unknown", nil
 	}
 
 	// For Linux/Unix
-	unixCmd := "which apt-get || which yum || which dnf || which pacman || which zypper || which brew"
+	unixCmd := "if command -v apt-get >/dev/null 2>&1; then echo apt; elif command -v dnf >/dev/null 2>&1; then echo dnf; elif command -v yum >/dev/null 2>&1; then echo yum; elif command -v pacman >/dev/null 2>&1; then echo pacman; elif command -v zypper >/dev/null 2>&1; then echo zypper; elif command -v brew >/dev/null 2>&1; then echo brew; else echo unknown; fi"
 	res, err := conn.ExecuteCommand(ctx, unixCmd)
 	if err == nil && res.ExitCode == 0 {
-		pm := detectPackageManagerFromOutput(res.Stdout)
-		if pm != "" {
+		pm := strings.TrimSpace(res.Stdout)
+		if isValidPackageManager(pm) {
+			return pm, nil
+		}
+
+		pm = detectPackageManagerFromOutput(res.Stdout)
+		if pm != "" && pm != "auto" {
 			return pm, nil
 		}
 	}
@@ -451,7 +474,7 @@ func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.C
 
 	switch packageManager {
 	case "apt":
-		cmd = fmt.Sprintf("dpkg-query -W -f='${Status}' %s 2>/dev/null | grep -c 'ok installed'", packageName)
+		cmd = fmt.Sprintf("dpkg -s %s >/dev/null 2>&1", packageName)
 	case "yum", "dnf":
 		cmd = fmt.Sprintf("rpm -q %s", packageName)
 	case "pacman":
@@ -471,10 +494,6 @@ func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.C
 	res, err := conn.ExecuteCommand(ctx, cmd)
 	if err != nil {
 		return false, err
-	}
-
-	if packageManager == "apt" {
-		return strings.TrimSpace(res.Stdout) == "1", nil
 	}
 
 	return res.ExitCode == 0, nil
