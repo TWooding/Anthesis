@@ -768,10 +768,64 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 func (s *Server) DeletePlaybook(c *gin.Context) {
 	id := c.Param("id")
 
-	_, err := s.db.Exec("DELETE FROM playbooks WHERE id = ?", id)
+	playbookID, convErr := strconv.Atoi(id)
+	if convErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
+		return
+	}
+
+	// Remove scheduled jobs through the scheduler so in-memory jobs are unscheduled too.
+	jobRows, err := s.db.Query("SELECT id FROM scheduled_jobs WHERE playbook_id = ?", playbookID)
 	if err != nil {
-		s.logger.Error("Failed to delete playbook", "error", err)
+		s.logger.Error("Failed to query scheduled jobs for playbook deletion", "playbook_id", playbookID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+		return
+	}
+
+	var jobIDs []int
+	for jobRows.Next() {
+		var jobID int
+		if scanErr := jobRows.Scan(&jobID); scanErr != nil {
+			jobRows.Close()
+			s.logger.Error("Failed to scan scheduled job for playbook deletion", "playbook_id", playbookID, "error", scanErr)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+			return
+		}
+		jobIDs = append(jobIDs, jobID)
+	}
+	if rowErr := jobRows.Err(); rowErr != nil {
+		jobRows.Close()
+		s.logger.Error("Failed to iterate scheduled jobs for playbook deletion", "playbook_id", playbookID, "error", rowErr)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+		return
+	}
+	jobRows.Close()
+
+	for _, jobID := range jobIDs {
+		if err := s.scheduler.DeleteScheduledJob(jobID); err != nil {
+			s.logger.Error("Failed to delete scheduled job while deleting playbook", "playbook_id", playbookID, "job_id", jobID, "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+			return
+		}
+	}
+
+	// Remove execution history that references the playbook.
+	_, err = s.db.Exec("DELETE FROM executions WHERE playbook_id = ?", playbookID)
+	if err != nil {
+		s.logger.Error("Failed to delete playbook executions", "playbook_id", playbookID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+		return
+	}
+
+	result, err := s.db.Exec("DELETE FROM playbooks WHERE id = ?", playbookID)
+	if err != nil {
+		s.logger.Error("Failed to delete playbook", "playbook_id", playbookID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+		return
+	}
+
+	if rows, _ := result.RowsAffected(); rows == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
 		return
 	}
 
