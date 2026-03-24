@@ -38,6 +38,16 @@ type Config struct {
 	LocalConnector bool // allow local connector type
 	SecureCookies        bool // set Secure flag on session cookies (requires HTTPS)
 
+	// Single Sign-On (OAuth2) configuration
+	SSOEnabled      bool
+	SSOClientID     string
+	SSOClientSecret string
+	SSOAuthURL      string
+	SSOTokenURL     string
+	SSOUserInfoURL  string
+	SSORedirectURL  string
+	SSOScopes       string // comma-separated
+
 	// Version
 	Version string
 }
@@ -57,6 +67,14 @@ func DefaultConfig() *Config {
 		InactivityTimeout:    30,  // 30 minutes default
 		LocalConnector:       false,
 		SecureCookies:        false,
+		SSOEnabled:           false,
+		SSOClientID:          "",
+		SSOClientSecret:      "",
+		SSOAuthURL:           "",
+		SSOTokenURL:          "",
+		SSOUserInfoURL:       "",
+		SSORedirectURL:       "",
+		SSOScopes:            "",
 		Version:              "1.0.0",
 	}
 }
@@ -133,6 +151,15 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	viper.Set("web.health_check.interval", 120)
 	viper.Set("security.local_connector", false)
 	viper.Set("security.secure_cookies", false)
+	// SSO defaults (disabled)
+	viper.Set("web.sso.enabled", false)
+	viper.Set("web.sso.client_id", "")
+	viper.Set("web.sso.client_secret", "")
+	viper.Set("web.sso.auth_url", "")
+	viper.Set("web.sso.token_url", "")
+	viper.Set("web.sso.userinfo_url", "")
+	viper.Set("web.sso.redirect_url", "")
+	viper.Set("web.sso.scopes", "")
 
 	// Determine config file path
 	var configPath string
@@ -203,6 +230,31 @@ func (s *Service) updateFromViper() {
 	}
 	if viper.IsSet("security.secure_cookies") {
 		s.config.SecureCookies = viper.GetBool("security.secure_cookies")
+	}
+	// SSO
+	if viper.IsSet("web.sso.enabled") {
+		s.config.SSOEnabled = viper.GetBool("web.sso.enabled")
+	}
+	if viper.IsSet("web.sso.client_id") {
+		s.config.SSOClientID = viper.GetString("web.sso.client_id")
+	}
+	if viper.IsSet("web.sso.client_secret") {
+		s.config.SSOClientSecret = viper.GetString("web.sso.client_secret")
+	}
+	if viper.IsSet("web.sso.auth_url") {
+		s.config.SSOAuthURL = viper.GetString("web.sso.auth_url")
+	}
+	if viper.IsSet("web.sso.token_url") {
+		s.config.SSOTokenURL = viper.GetString("web.sso.token_url")
+	}
+	if viper.IsSet("web.sso.userinfo_url") {
+		s.config.SSOUserInfoURL = viper.GetString("web.sso.userinfo_url")
+	}
+	if viper.IsSet("web.sso.redirect_url") {
+		s.config.SSORedirectURL = viper.GetString("web.sso.redirect_url")
+	}
+	if viper.IsSet("web.sso.scopes") {
+		s.config.SSOScopes = viper.GetString("web.sso.scopes")
 	}
 }
 
@@ -315,6 +367,15 @@ func (s *Service) Save() error {
 	viper.Set("web.inactivity_timeout", s.config.InactivityTimeout)
 	viper.Set("security.local_connector", s.config.LocalConnector)
 	viper.Set("security.secure_cookies", s.config.SecureCookies)
+	// SSO
+	viper.Set("web.sso.enabled", s.config.SSOEnabled)
+	viper.Set("web.sso.client_id", s.config.SSOClientID)
+	viper.Set("web.sso.client_secret", s.config.SSOClientSecret)
+	viper.Set("web.sso.auth_url", s.config.SSOAuthURL)
+	viper.Set("web.sso.token_url", s.config.SSOTokenURL)
+	viper.Set("web.sso.userinfo_url", s.config.SSOUserInfoURL)
+	viper.Set("web.sso.redirect_url", s.config.SSORedirectURL)
+	viper.Set("web.sso.scopes", s.config.SSOScopes)
 
 	// If no config file is used/found, simplify to ".anthesis.yaml" in current dir
 	if viper.ConfigFileUsed() == "" {
@@ -363,4 +424,24 @@ func (s *Service) Update(newConfig *Config) {
 
 	s.config.SecureCookies = newConfig.SecureCookies
 	s.config.LocalConnector = newConfig.LocalConnector
+	// SSO
+	s.config.SSOEnabled = newConfig.SSOEnabled
+	if newConfig.SSOClientID != "" {
+		s.config.SSOClientID = newConfig.SSOClientID
+	}
+	if newConfig.SSOAuthURL != "" {
+		s.config.SSOAuthURL = newConfig.SSOAuthURL
+	}
+	if newConfig.SSOTokenURL != "" {
+		s.config.SSOTokenURL = newConfig.SSOTokenURL
+	}
+	if newConfig.SSOUserInfoURL != "" {
+		s.config.SSOUserInfoURL = newConfig.SSOUserInfoURL
+	}
+	if newConfig.SSORedirectURL != "" {
+		s.config.SSORedirectURL = newConfig.SSORedirectURL
+	}
+	if newConfig.SSOScopes != "" {
+		s.config.SSOScopes = newConfig.SSOScopes
+	}
 }

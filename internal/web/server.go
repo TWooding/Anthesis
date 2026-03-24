@@ -3,6 +3,8 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -19,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/oauth2"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
@@ -259,11 +263,260 @@ func (s *Server) pageContext(c *gin.Context, pairs ...any) gin.H {
 // Implement ServerInterface methods by delegating to handlers
 
 func (s *Server) LoginPage(c *gin.Context) {
-	s.handlers.Auth.LoginPage(c)
+	session := sessions.Default(c)
+	errorMsg := session.Get("error")
+	timeoutParam := c.Query("timeout")
+
+	var displayError interface{}
+	if timeoutParam == "1" {
+		displayError = "Your session has expired due to inactivity. Please log in again."
+	} else if errorMsg != nil {
+		displayError = errorMsg
+		session.Delete("error")
+		_ = session.Save()
+	}
+
+	cfg := s.config.Get()
+	ctx := gin.H{"CSRFToken": c.GetString("csrf"), "SSOEnabled": cfg.SSOEnabled}
+	if displayError != nil {
+		ctx["Error"] = displayError
+	}
+	c.HTML(http.StatusOK, "login.html", ctx)
 }
 
 func (s *Server) Login(c *gin.Context) {
 	s.handlers.Auth.Login(c)
+}
+
+// SSOLogin starts the OAuth2 SSO flow
+func (s *Server) SSOLogin(c *gin.Context) {
+	cfg := s.config.Get()
+	if !cfg.SSOEnabled || cfg.SSOClientID == "" || cfg.SSOClientSecret == "" || cfg.SSOAuthURL == "" || cfg.SSOTokenURL == "" || cfg.SSORedirectURL == "" {
+		c.String(http.StatusNotImplemented, "SSO is not configured on this server")
+		return
+	}
+
+	oauthCfg := &oauth2.Config{
+		ClientID:     cfg.SSOClientID,
+		ClientSecret: cfg.SSOClientSecret,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  cfg.SSOAuthURL,
+			TokenURL: cfg.SSOTokenURL,
+		},
+		RedirectURL: cfg.SSORedirectURL,
+		Scopes:      []string{},
+	}
+	if cfg.SSOScopes != "" {
+		for _, scc := range strings.Split(cfg.SSOScopes, ",") {
+			oauthCfg.Scopes = append(oauthCfg.Scopes, strings.TrimSpace(scc))
+		}
+	}
+
+	// generate state
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		s.logger.Error("Failed to generate oauth state", "error", err)
+		c.String(http.StatusInternalServerError, "Internal error")
+		return
+	}
+	state := hex.EncodeToString(b)
+
+	session := sessions.Default(c)
+	session.Set("oauth_state", state)
+	_ = session.Save()
+
+	url := oauthCfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
+	c.Redirect(http.StatusFound, url)
+}
+
+func (s *Server) SSOCallback(c *gin.Context) {
+	cfg := s.config.Get()
+	if !cfg.SSOEnabled {
+		c.String(http.StatusNotImplemented, "SSO is not configured on this server")
+		return
+	}
+
+	oauthCfg := &oauth2.Config{
+		ClientID:     cfg.SSOClientID,
+		ClientSecret: cfg.SSOClientSecret,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  cfg.SSOAuthURL,
+			TokenURL: cfg.SSOTokenURL,
+		},
+		RedirectURL: cfg.SSORedirectURL,
+		Scopes:      []string{},
+	}
+	if cfg.SSOScopes != "" {
+		for _, scc := range strings.Split(cfg.SSOScopes, ",") {
+			oauthCfg.Scopes = append(oauthCfg.Scopes, strings.TrimSpace(scc))
+		}
+	}
+
+	session := sessions.Default(c)
+	expected := session.Get("oauth_state")
+	session.Delete("oauth_state")
+	_ = session.Save()
+
+	state := c.Query("state")
+	if expected == nil || state == "" || expected != state {
+		s.logger.Warn("OAuth2 state mismatch")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	code := c.Query("code")
+	if code == "" {
+		s.logger.Warn("OAuth2 callback missing code")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	token, err := oauthCfg.Exchange(context.Background(), code)
+	if err != nil {
+		s.logger.Error("Failed to exchange token", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	if cfg.SSOUserInfoURL == "" {
+		s.logger.Error("SSO userinfo URL not configured")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	req, _ := http.NewRequestWithContext(context.Background(), "GET", cfg.SSOUserInfoURL, nil)
+	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		s.logger.Error("Failed to fetch userinfo", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	var info map[string]interface{}
+	if err := json.Unmarshal(body, &info); err != nil {
+		s.logger.Error("Failed to parse userinfo", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	var username string
+	if v, ok := info["email"].(string); ok && v != "" {
+		username = v
+	} else if v, ok := info["preferred_username"].(string); ok && v != "" {
+		username = v
+	} else if v, ok := info["sub"].(string); ok && v != "" {
+		username = v
+	}
+
+	if username == "" {
+		s.logger.Error("Userinfo did not contain an identifiable username")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	// Ensure user exists in local DB; if not, create with viewer role and empty password
+	var role string
+	err = s.db.QueryRow("SELECT role FROM users WHERE username = ?", username).Scan(&role)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			_, err := s.db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", username, "", "viewer")
+			if err != nil {
+				s.logger.Error("Failed to create SSO user", "error", err)
+				c.Redirect(http.StatusFound, "/login")
+				return
+			}
+			role = "viewer"
+		} else {
+			s.logger.Error("Database error checking SSO user", "error", err)
+			c.Redirect(http.StatusFound, "/login")
+			return
+		}
+	}
+
+	session.Set("user", username)
+	session.Set("role", role)
+	session.Set("last_activity", time.Now().Unix())
+	_ = session.Save()
+
+	_, _ = s.db.Exec("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE username = ?", username)
+
+	s.logger.Info("User logged in via SSO", "username", username)
+	c.Redirect(http.StatusFound, "/")
+}
+
+// SSODiscover accepts an issuer or discovery URL and returns endpoints usable for config autofill
+func (s *Server) SSODiscover(c *gin.Context) {
+	var req struct {
+		Issuer string `json:"issuer"`
+		URL    string `json:"url"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	src := strings.TrimSpace(req.Issuer)
+	if src == "" {
+		src = strings.TrimSpace(req.URL)
+	}
+	if src == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "issuer or url required"})
+		return
+	}
+
+	// If issuer looks like an issuer base, append standard well-known path
+	discovery := src
+	if !strings.Contains(src, "/.well-known/") {
+		discovery = strings.TrimRight(src, "/") + "/.well-known/openid-configuration"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	reqHttp, _ := http.NewRequestWithContext(ctx, "GET", discovery, nil)
+	resp, err := http.DefaultClient.Do(reqHttp)
+	if err != nil {
+		s.logger.Error("Failed to fetch discovery document", "error", err, "url", discovery)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch discovery document"})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "discovery document returned non-OK status"})
+		return
+	}
+	body, _ := io.ReadAll(resp.Body)
+	var doc map[string]interface{}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		s.logger.Error("Failed to parse discovery document", "error", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid discovery document"})
+		return
+	}
+
+	out := gin.H{}
+	if v, ok := doc["authorization_endpoint"].(string); ok {
+		out["auth_url"] = v
+	}
+	if v, ok := doc["token_endpoint"].(string); ok {
+		out["token_url"] = v
+	}
+	if v, ok := doc["userinfo_endpoint"].(string); ok {
+		out["userinfo_url"] = v
+	}
+	// scopes_supported can be an array
+	if v, ok := doc["scopes_supported"].([]interface{}); ok {
+		var scopes []string
+		for _, s2 := range v {
+			if s3, ok := s2.(string); ok {
+				scopes = append(scopes, s3)
+			}
+		}
+		out["scopes"] = strings.Join(scopes, ",")
+	}
+
+	c.JSON(http.StatusOK, out)
 }
 
 func (s *Server) Logout(c *gin.Context) {

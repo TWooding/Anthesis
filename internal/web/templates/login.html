@@ -76,6 +76,11 @@
             </div>
             <button type="submit">Login</button>
         </form>
+        {{if .SSOEnabled}}
+        <form action="/sso/login" method="GET" style="margin-top:0.75rem;">
+            <button type="submit" style="background-color: #ff8c00;">Login with SSO</button>
+        </form>
+        {{end}}
         {{if .Error}}
         <div class="error">{{.Error}}</div>
         {{end}}

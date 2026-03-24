@@ -1,17 +1,25 @@
 package handlers
 
 import (
+	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/oauth2"
+	"golang.org/x/crypto/bcrypt"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/web/middleware"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // AuthHandlers handles authentication related requests
@@ -142,4 +150,176 @@ func (h *AuthHandlers) Logout(c *gin.Context) {
 	session.Options(sessions.Options{Path: "/", MaxAge: -1})
 	_ = session.Save()
 	c.Redirect(http.StatusFound, "/login")
+}
+
+// SSO (OAuth2) integration
+// Reads OAuth2 configuration from environment variables:
+// OAUTH2_CLIENT_ID, OAUTH2_CLIENT_SECRET, OAUTH2_AUTH_URL, OAUTH2_TOKEN_URL,
+// OAUTH2_USERINFO_URL, OAUTH2_REDIRECT_URL, OAUTH2_SCOPES (comma-separated)
+func (h *AuthHandlers) oauthConfig() *oauth2.Config {
+	clientID := os.Getenv("OAUTH2_CLIENT_ID")
+	clientSecret := os.Getenv("OAUTH2_CLIENT_SECRET")
+	authURL := os.Getenv("OAUTH2_AUTH_URL")
+	tokenURL := os.Getenv("OAUTH2_TOKEN_URL")
+	redirect := os.Getenv("OAUTH2_REDIRECT_URL")
+	scopes := []string{}
+	if s := os.Getenv("OAUTH2_SCOPES"); s != "" {
+		for _, p := range strings.Split(s, ",") {
+			scopes = append(scopes, strings.TrimSpace(p))
+		}
+	}
+
+	if clientID == "" || clientSecret == "" || authURL == "" || tokenURL == "" || redirect == "" {
+		return nil
+	}
+
+	return &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  authURL,
+			TokenURL: tokenURL,
+		},
+		RedirectURL: redirect,
+		Scopes:      scopes,
+	}
+}
+
+func randomState() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// SSOLogin initiates the OAuth2 authorization redirect
+func (h *AuthHandlers) SSOLogin(c *gin.Context) {
+	cfg := h.oauthConfig()
+	if cfg == nil {
+		c.String(http.StatusNotImplemented, "SSO is not configured on this server")
+		return
+	}
+
+	state, err := randomState()
+	if err != nil {
+		h.logger.Error("Failed to generate oauth state", "error", err)
+		c.String(http.StatusInternalServerError, "Internal error")
+		return
+	}
+
+	session := sessions.Default(c)
+	session.Set("oauth_state", state)
+	_ = session.Save()
+
+	url := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
+	c.Redirect(http.StatusFound, url)
+}
+
+// SSOCallback handles the OAuth2 callback, fetches userinfo and creates/logs in the user
+func (h *AuthHandlers) SSOCallback(c *gin.Context) {
+	cfg := h.oauthConfig()
+	if cfg == nil {
+		c.String(http.StatusNotImplemented, "SSO is not configured on this server")
+		return
+	}
+
+	session := sessions.Default(c)
+	expected := session.Get("oauth_state")
+	session.Delete("oauth_state")
+	_ = session.Save()
+
+	state := c.Query("state")
+	if expected == nil || state == "" || expected != state {
+		h.logger.Warn("OAuth2 state mismatch")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	code := c.Query("code")
+	if code == "" {
+		h.logger.Warn("OAuth2 callback missing code")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	token, err := cfg.Exchange(context.Background(), code)
+	if err != nil {
+		h.logger.Error("Failed to exchange token", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	userinfoURL := os.Getenv("OAUTH2_USERINFO_URL")
+	if userinfoURL == "" {
+		h.logger.Error("OAUTH2_USERINFO_URL not set")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	req, _ := http.NewRequestWithContext(context.Background(), "GET", userinfoURL, nil)
+	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.logger.Error("Failed to fetch userinfo", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	var info map[string]interface{}
+	if err := json.Unmarshal(body, &info); err != nil {
+		h.logger.Error("Failed to parse userinfo", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	// Prefer email, then preferred_username, then sub
+	var username string
+	if v, ok := info["email"].(string); ok && v != "" {
+		username = v
+	} else if v, ok := info["preferred_username"].(string); ok && v != "" {
+		username = v
+	} else if v, ok := info["sub"].(string); ok && v != "" {
+		username = v
+	}
+
+	if username == "" {
+		h.logger.Error("Userinfo did not contain an identifiable username")
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+
+	// Ensure user exists in local DB; if not, create with viewer role and empty password
+	var role string
+	err = h.db.QueryRow("SELECT role FROM users WHERE username = ?", username).Scan(&role)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			// Create user
+			_, err := h.db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", username, "", "viewer")
+			if err != nil {
+				h.logger.Error("Failed to create SSO user", "error", err)
+				c.Redirect(http.StatusFound, "/login")
+				return
+			}
+			role = "viewer"
+		} else {
+			h.logger.Error("Database error checking SSO user", "error", err)
+			c.Redirect(http.StatusFound, "/login")
+			return
+		}
+	}
+
+	// Successful SSO login — set session
+	session.Set("user", username)
+	session.Set("role", role)
+	session.Set("last_activity", time.Now().Unix())
+	_ = session.Save()
+
+	// Update last_login timestamp
+	_, _ = h.db.Exec("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE username = ?", username)
+
+	h.logger.Info("User logged in via SSO", "username", username)
+	c.Redirect(http.StatusFound, "/")
 }

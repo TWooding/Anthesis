@@ -36,6 +36,10 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	router.POST("/login", middleware.RateLimit(loginRL), s.(interface{ Login(*gin.Context) }).Login)
 	router.POST("/logout", s.(interface{ Logout(*gin.Context) }).Logout)
 
+	// OAuth2 / SSO endpoints
+	router.GET("/sso/login", s.(interface{ SSOLogin(*gin.Context) }).SSOLogin)
+	router.GET("/sso/callback", s.(interface{ SSOCallback(*gin.Context) }).SSOCallback)
+
 	// Protected routes (require authentication)
 	protected := router.Group("/")
 	protected.Use(middleware.AuthRequired(inactivityTimeout))
@@ -124,6 +128,9 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 
 		// Settings (admin only)
 		protectedAPI.POST("/settings", middleware.RequirePermission(models.PermSettingsManage), s.(interface{ UpdateSettings(*gin.Context) }).UpdateSettings)
+
+		// SSO discovery for auto-filling OAuth2 endpoints (admin only)
+		protectedAPI.POST("/sso/discover", middleware.RequirePermission(models.PermSettingsManage), s.(interface{ SSODiscover(*gin.Context) }).SSODiscover)
 
 		// Database reset (admin only)
 		protectedAPI.POST("/database/reset", middleware.RequirePermission(models.PermDatabaseReset), s.(interface{ ResetDatabase(*gin.Context) }).ResetDatabase)

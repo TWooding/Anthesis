@@ -750,6 +750,53 @@
                     <small style="color: #dc3545; display: block;">⚠️ WARNING: Enabling this allows playbooks to run
                         commands directly on the server running Anthesis.</small>
                 </div>
+                <!-- SSO / OAuth2 Settings -->
+                <h3>Single Sign-On (SSO)</h3>
+                <div class="form-group">
+                    <label for="setting-sso-enabled">Enable SSO (OAuth2):</label>
+                    <input type="checkbox" id="setting-sso-enabled" {{if .Config.SSOEnabled}}checked{{end}} style="width: auto;">
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-client-id">Client ID:</label>
+                    <input type="text" id="setting-sso-client-id" value="{{.Config.SSOClientID}}">
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-issuer">Issuer / Discovery URL:</label>
+                    <div style="display:flex;gap:0.5rem;align-items:center;">
+                        <input type="text" id="setting-sso-issuer" placeholder="https://idp.example.com" style="flex:1;" />
+                        <button type="button" id="sso-discover-btn" class="btn">Auto-discover</button>
+                    </div>
+                    <small style="color:#666; display:block; margin-top:0.5rem;">If your provider supports OpenID Connect, click Auto-discover to fill endpoints automatically.</small>
+                </div>
+                <div class="form-group">
+                    <label>Client Secret:</label>
+                    {{if .Config.SSOClientSecret}}
+                    <input type="password" value="********" disabled>
+                    <small style="color:#666; display:block;">Client secret is set via config file or environment variable and is not editable from the web UI.</small>
+                    {{else}}
+                    <p style="color:#666;">Client secret must be set via the config file or environment variable (not editable via UI).</p>
+                    {{end}}
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-auth-url">Auth URL:</label>
+                    <input type="text" id="setting-sso-auth-url" value="{{.Config.SSOAuthURL}}">
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-token-url">Token URL:</label>
+                    <input type="text" id="setting-sso-token-url" value="{{.Config.SSOTokenURL}}">
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-userinfo-url">Userinfo URL:</label>
+                    <input type="text" id="setting-sso-userinfo-url" value="{{.Config.SSOUserInfoURL}}">
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-redirect-url">Redirect URL:</label>
+                    <input type="text" id="setting-sso-redirect-url" value="{{.Config.SSORedirectURL}}">
+                </div>
+                <div class="form-group">
+                    <label for="setting-sso-scopes">Scopes (comma-separated):</label>
+                    <input type="text" id="setting-sso-scopes" value="{{.Config.SSOScopes}}">
+                </div>
                 <!-- Store inventories path but read-only for now via web to prevent fs abuse -->
                 <div class="form-group">
                     <label>Inventories File Path:</label>
@@ -2318,6 +2365,14 @@ steps:
                     HealthCheckInterval: parseInt(document.getElementById('setting-health-check-interval').value),
                     LocalConnector: document.getElementById('setting-enable-local').checked
                 };
+                // Append SSO fields (client secret is NOT sent from the UI)
+                data.SSOEnabled = document.getElementById('setting-sso-enabled').checked;
+                data.SSOClientID = document.getElementById('setting-sso-client-id').value;
+                data.SSOAuthURL = document.getElementById('setting-sso-auth-url').value;
+                data.SSOTokenURL = document.getElementById('setting-sso-token-url').value;
+                data.SSOUserInfoURL = document.getElementById('setting-sso-userinfo-url').value;
+                data.SSORedirectURL = document.getElementById('setting-sso-redirect-url').value;
+                data.SSOScopes = document.getElementById('setting-sso-scopes').value;
 
                 fetch('/api/v1/settings', {
                     method: 'POST',
@@ -2404,6 +2459,43 @@ steps:
 
             fetch('/api/v1/database/reset', {
                 method: 'POST',
+
+        // SSO Auto-discover
+        const ssoDiscoverBtn = document.getElementById('sso-discover-btn');
+        if (ssoDiscoverBtn) {
+            ssoDiscoverBtn.addEventListener('click', async function () {
+                const issuer = document.getElementById('setting-sso-issuer').value.trim();
+                if (!issuer) {
+                    alert('Please enter an issuer or discovery URL first');
+                    return;
+                }
+                ssoDiscoverBtn.disabled = true;
+                ssoDiscoverBtn.textContent = 'Discovering...';
+                try {
+                    const resp = await fetch('/api/v1/sso/discover', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() },
+                        body: JSON.stringify({ issuer: issuer })
+                    });
+                    const result = await resp.json();
+                    if (!resp.ok) {
+                        alert('Discovery failed: ' + (result.error || resp.statusText));
+                    } else {
+                        if (result.auth_url) document.getElementById('setting-sso-auth-url').value = result.auth_url;
+                        if (result.token_url) document.getElementById('setting-sso-token-url').value = result.token_url;
+                        if (result.userinfo_url) document.getElementById('setting-sso-userinfo-url').value = result.userinfo_url;
+                        if (result.scopes) document.getElementById('setting-sso-scopes').value = result.scopes;
+                        alert('Discovery successful — fields filled. Verify and save settings.');
+                    }
+                } catch (err) {
+                    console.error('Discovery error', err);
+                    alert('Discovery failed: ' + err.message);
+                } finally {
+                    ssoDiscoverBtn.disabled = false;
+                    ssoDiscoverBtn.textContent = 'Auto-discover';
+                }
+            });
+        }
                 headers: { 
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': getCsrfToken()
