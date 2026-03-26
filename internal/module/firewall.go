@@ -113,7 +113,8 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		}
 
 		ruleNeedsChange := false
-		if rule.State == "present" {
+		switch rule.State {
+		case "present":
 			if !exists {
 				ruleNeedsChange = true
 				changes = append(changes, fmt.Sprintf("Create firewall rule: %s", rule.Name))
@@ -121,7 +122,7 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, err
 				ruleNeedsChange = true
 				changes = append(changes, fmt.Sprintf("Update firewall rule: %s", rule.Name))
 			}
-		} else if rule.State == "absent" {
+		case "absent":
 			if exists {
 				ruleNeedsChange = true
 				changes = append(changes, fmt.Sprintf("Remove firewall rule: %s", rule.Name))
@@ -178,7 +179,8 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 			return nil, err
 		}
 
-		if rule.State == "present" {
+		switch rule.State {
+		case "present":
 			if !exists {
 				if err := f.createRule(ctx, &rule, targetOS, isRemote, hostID); err != nil {
 					return nil, err
@@ -195,7 +197,7 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 				changed = true
 				messages = append(messages, fmt.Sprintf("Updated firewall rule: %s", rule.Name))
 			}
-		} else if rule.State == "absent" {
+		case "absent":
 			if exists {
 				if err := f.deleteRule(ctx, rule.Name, targetOS, isRemote, hostID); err != nil {
 					return nil, err
@@ -603,7 +605,7 @@ func (f *FirewallModule) checkMacOSRule(ctx context.Context, name string, isRemo
 	// macOS uses PF (Packet Filter) or socketfilter. Socketfilter is easier for simple App-based rules.
 	// We'll use socketfilter as it handles global ports effectively via 'alf'.
 	// This requires sudo/root.
-	cmd := fmt.Sprintf("/usr/libexec/ApplicationFirewall/socketfilterfw --listapps")
+	cmd := "/usr/libexec/ApplicationFirewall/socketfilterfw --listapps"
 	_, err := f.runCommand(ctx, isRemote, hostID, cmd)
 	if err != nil {
 		return false, "", err

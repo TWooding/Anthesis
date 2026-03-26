@@ -102,7 +102,8 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 	changes := []string{}
 	willChange := false
 
-	if cfg.State == "present" {
+	switch cfg.State {
+	case "present":
 		if !exists {
 			changes = append(changes, fmt.Sprintf("Create group %s", cfg.Name))
 			willChange = true
@@ -123,7 +124,7 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 				}
 			}
 		}
-	} else if cfg.State == "absent" {
+	case "absent":
 		if exists {
 			changes = append(changes, fmt.Sprintf("Remove group %s", cfg.Name))
 			willChange = true
@@ -392,7 +393,8 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 	changed := false
 	messages := []string{}
 
-	if cfg.State == "present" {
+	switch cfg.State {
+	case "present":
 		if !exists {
 			cmd, err := g.buildGroupAddCommand(cfg)
 			if err != nil {
@@ -426,7 +428,7 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 				}
 			}
 		}
-	} else if cfg.State == "absent" {
+	case "absent":
 		if exists {
 			cmd := fmt.Sprintf("groupdel %s", escapeShellArg(cfg.Name))
 			if err := executeLocalCommand(ctx, cmd); err != nil {
@@ -451,7 +453,8 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 
 	isWindows := strings.Contains(strings.ToLower(targetOS), "windows")
 
-	if cfg.State == "present" {
+	switch cfg.State {
+	case "present":
 		if !exists {
 			cmd := g.buildRemoteGroupAddCommand(cfg, targetOS)
 			if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
@@ -480,7 +483,7 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 				}
 			}
 		}
-	} else if cfg.State == "absent" {
+	case "absent":
 		if exists {
 			if isWindows {
 				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" /delete", cfg.Name)
