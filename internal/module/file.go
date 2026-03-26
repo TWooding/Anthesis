@@ -205,8 +205,6 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 				} else if isDir {
 					changes = append(changes, fmt.Sprintf("Convert directory %s to file", cfgCopy.Path))
 					willChange = true
-				} else {
-					changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfgCopy.Path))
 				}
 				if cfgCopy.Content != "" {
 					contentDifferent, cmpErr := handler.isContentDifferent(ctx, conn, cfgCopy.Path, cfgCopy.Content)
@@ -226,15 +224,11 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 				} else if !isDir {
 					changes = append(changes, fmt.Sprintf("Convert file %s to directory", cfgCopy.Path))
 					willChange = true
-				} else {
-					changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfgCopy.Path))
 				}
 			case "absent":
 				if exists {
 					changes = append(changes, fmt.Sprintf("Remove %s", cfgCopy.Path))
 					willChange = true
-				} else {
-					changes = append(changes, fmt.Sprintf("Ensure %s is absent", cfgCopy.Path))
 				}
 			case "link":
 				changes = append(changes, fmt.Sprintf("Ensure symlink %s -> %s", cfgCopy.Path, cfgCopy.Src))
@@ -247,7 +241,13 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 
 		// Check permissions
 		if cfgCopy.Mode != "" {
-			if currentMode != cfgCopy.Mode {
+			desiredMode, desiredErr := normalizeModeForCompare(cfgCopy.Mode)
+			currentNormalized, currentErr := normalizeModeForCompare(currentMode)
+
+			if desiredErr != nil || currentErr != nil {
+				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
+				willChange = true
+			} else if currentNormalized == "" || desiredMode != currentNormalized {
 				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
 				willChange = true
 			}
@@ -476,6 +476,20 @@ func getErrorMsg(res *connector.CommandResult, err error) string {
 	}
 	return "unknown error"
 }
+
+func normalizeModeForCompare(mode string) (string, error) {
+	trimmed := strings.TrimSpace(mode)
+	if trimmed == "" {
+		return "", nil
+	}
+
+	parsed, err := strconv.ParseUint(trimmed, 8, 32)
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("%o", parsed), nil
+}
 func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if file exists
 	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
@@ -518,8 +532,8 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 			}
 		}
 
-		// Use cat << 'EOF' to avoid breaking strings with single quotes safely
-		cmd := fmt.Sprintf("cat << 'EOF_ANT_FILE_WRITE' > '%s'\n%s\nEOF_ANT_FILE_WRITE", cfg.Path, cfg.Content)
+		desiredB64 := base64.StdEncoding.EncodeToString([]byte(cfg.Content))
+		cmd := fmt.Sprintf("(printf '%%s' '%s' | base64 -d > '%s') || (printf '%%s' '%s' | base64 --decode > '%s')", desiredB64, cfg.Path, desiredB64, cfg.Path)
 		res, err := h.execute(ctx, conn, cmd)
 		if err != nil || (res != nil && res.ExitCode != 0) {
 			errMsg := "unknown error"
@@ -862,9 +876,8 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 			}
 		}
 
-		// Writing content using Set-Content
-		// We use -NoNewline if specified or appropriate
-		contentCmd := fmt.Sprintf("Set-Content -Path '%s' -Value '%s' -NoNewline", cfg.Path, cfg.Content)
+		desiredB64 := base64.StdEncoding.EncodeToString([]byte(cfg.Content))
+		contentCmd := fmt.Sprintf("$bytes = [Convert]::FromBase64String('%s'); [System.IO.File]::WriteAllBytes('%s', $bytes)", desiredB64, cfg.Path)
 		if _, err := h.execute(ctx, conn, contentCmd); err != nil {
 			return false, fmt.Errorf("failed to write content on Windows: %w", err)
 		}
@@ -877,7 +890,7 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 func (h *windowsFileHandler) isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error) {
 	desiredB64 := base64.StdEncoding.EncodeToString([]byte(desiredContent))
 	quotedPath := strings.ReplaceAll(path, "'", "''")
-	cmd := fmt.Sprintf("$p = '%s'; if (Test-Path -Path $p -PathType Leaf) { $raw = Get-Content -Raw -Path $p -ErrorAction Stop; [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($raw)) } else { Write-Host '__NOT_FILE__' }", quotedPath)
+	cmd := fmt.Sprintf("$p = '%s'; if (Test-Path -Path $p -PathType Leaf) { $bytes = [System.IO.File]::ReadAllBytes($p); [Convert]::ToBase64String($bytes) } else { Write-Host '__NOT_FILE__' }", quotedPath)
 
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
