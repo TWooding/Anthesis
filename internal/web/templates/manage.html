@@ -2459,6 +2459,31 @@ steps:
 
             fetch('/api/v1/database/reset', {
                 method: 'POST',
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken()
+                },
+                body: JSON.stringify({ confirmation: confirmation })
+            })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error resetting database: ' + formatError(result.error));
+                        resetBtn.disabled = false;
+                        resetBtn.textContent = 'Reset Database';
+                    } else {
+                        alert(result.message || 'Database reset successfully. You will be logged out.');
+                        // Redirect to login page after successful reset
+                        window.location.href = '/login';
+                    }
+                })
+                .catch(error => {
+                    console.error('Error resetting database:', error);
+                    alert('Error resetting database: ' + error.message);
+                    resetBtn.disabled = false;
+                    resetBtn.textContent = 'Reset Database';
+                });
+        }
 
         // SSO Auto-discover
         const ssoDiscoverBtn = document.getElementById('sso-discover-btn');
@@ -2495,31 +2520,6 @@ steps:
                     ssoDiscoverBtn.textContent = 'Auto-discover';
                 }
             });
-        }
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': getCsrfToken()
-                },
-                body: JSON.stringify({ confirmation: confirmation })
-            })
-                .then(response => response.json())
-                .then(result => {
-                    if (result.error) {
-                        alert('Error resetting database: ' + formatError(result.error));
-                        resetBtn.disabled = false;
-                        resetBtn.textContent = 'Reset Database';
-                    } else {
-                        alert(result.message || 'Database reset successfully. You will be logged out.');
-                        // Redirect to login page after successful reset
-                        window.location.href = '/login';
-                    }
-                })
-                .catch(error => {
-                    console.error('Error resetting database:', error);
-                    alert('Error resetting database: ' + error.message);
-                    resetBtn.disabled = false;
-                    resetBtn.textContent = 'Reset Database';
-                });
         }
 
         function clearHistory() {
