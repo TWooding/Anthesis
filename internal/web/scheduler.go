@@ -575,22 +575,8 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 			sudoPass = sudoPassword.String
 		}
 
-		decryptedPassword, err := decryptCredential(s.credentialSecret, password)
-		if err != nil {
-			s.logger.Error("Failed to decrypt host SSH password", "host_id", id, "error", err)
-			decryptedPassword = ""
-		}
-
-		if sudoPass != "" {
-			decryptedSudo, decErr := decryptCredential(s.credentialSecret, sudoPass)
-			if decErr != nil {
-				s.logger.Error("Failed to decrypt host sudo password", "host_id", id, "error", decErr)
-				sudoPass = ""
-			} else {
-				sudoPass = decryptedSudo
-			}
-		}
-
+		decryptedPassword := password
+		
 		if sudoPass == "" {
 			sudoPass = decryptedPassword
 		}
@@ -606,6 +592,7 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 			AuthMethod:   authMethod,
 			Groups:       groups,
 			Metadata:     metadata,
+			CredentialKey: s.credentialSecret,
 		}
 
 		// Mark as database source

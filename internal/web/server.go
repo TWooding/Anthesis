@@ -2978,22 +2978,7 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			sudoPass = sudoPassword.String
 		}
 
-		decryptedPassword, err := decryptCredential(s.config.Get().SessionSecret, password)
-		if err != nil {
-			s.logger.Error("Failed to decrypt host SSH password", "host_id", id, "error", err)
-			decryptedPassword = ""
-		}
-
-		if sudoPass != "" {
-			decryptedSudo, decErr := decryptCredential(s.config.Get().SessionSecret, sudoPass)
-			if decErr != nil {
-				s.logger.Error("Failed to decrypt host sudo password", "host_id", id, "error", decErr)
-				sudoPass = ""
-			} else {
-				sudoPass = decryptedSudo
-			}
-		}
-
+		decryptedPassword := password
 		if sudoPass == "" {
 			sudoPass = decryptedPassword
 		}
@@ -3017,6 +3002,7 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			Metadata:      metadata,
 			Tags:          tags,
 			ConnectorType: cType,
+			CredentialKey: s.config.Get().SessionSecret,
 		}
 
 		// Mark as database source

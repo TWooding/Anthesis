@@ -55,6 +55,8 @@ type Host struct {
 	Groups        []string          `json:"groups" yaml:"groups"`
 	Metadata      map[string]string `json:"metadata" yaml:"metadata"`
 	Tags          map[string]string `json:"tags" yaml:"tags"`
+	// Internal fields
+	CredentialKey string `json:"-" yaml:"-"` // Used for Just-In-Time decryption
 }
 
 // UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields

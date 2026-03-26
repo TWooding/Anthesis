@@ -13,6 +13,7 @@ import (
 
 	"github.com/twooding/anthesis/internal/condition"
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/crypto"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
@@ -502,6 +503,17 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
 	}
 
+	// Perform decryption for the password if one is provided
+	var decryptedPassword string
+	if host.Password != "" {
+		dec, err := crypto.DecryptCredential(host.CredentialKey, host.Password)
+		if err != nil {
+			e.logger.Warn("Failed to decrypt host password", "host", host.ID, "error", err)
+		} else {
+			decryptedPassword = dec
+		}
+	}
+
 	// Determine the host to connect to: try hostname first, then address
 	e.resolvedAddrMutex.RLock()
 	targetHost, hasCached := e.resolvedAddresses[host.ID]
@@ -523,6 +535,7 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 						Host:          host.ID,
 						Port:          host.Port,
 						User:          host.User,
+						Password:      decryptedPassword,
 						Timeout:       5 * time.Second, // Short timeout
 						ConnectorType: connType,
 					}
@@ -559,12 +572,9 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
+		Password:      decryptedPassword,
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
-	}
-
-	if host.Password != "" {
-		config.Password = host.Password
 	}
 
 	if connType == connector.ConnectionTypeSSH {
@@ -620,17 +630,25 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
 	}
 
+	// Perform JIT decryption for the password if one is provided
+	var decryptedPassword string
+	if host.Password != "" {
+		dec, err := crypto.DecryptCredential(host.CredentialKey, host.Password)
+		if err != nil {
+			e.logger.Warn("Failed to decrypt host password", "host", host.ID, "error", err)
+		} else {
+			decryptedPassword = dec
+		}
+	}
+
 	// Create connection config
 	config := connector.ConnectionConfig{
 		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
+		Password:      decryptedPassword,
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
-	}
-
-	if host.Password != "" {
-		config.Password = host.Password
 	}
 
 	if connType == connector.ConnectionTypeSSH {
@@ -1025,6 +1043,17 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			if sudoPass == "" {
 				sudoPass = h.Password
 			}
+			
+			// JIT Decrypt the password for modules
+			if sudoPass != "" {
+				decPass, err := crypto.DecryptCredential(h.CredentialKey, sudoPass)
+				if err != nil {
+					e.logger.Warn("Failed to decrypt host sudo/password in module", "host", h.ID, "error", err)
+				} else {
+					sudoPass = decPass
+				}
+			}
+
 			configMapCopy["_host_password"] = sudoPass
 
 			// Validate module configuration (optional but good practice)

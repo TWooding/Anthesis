@@ -19,12 +19,12 @@ When a host is configured with password-based authentication from the web UI/API
 - Encryption key source:
   - Derived from `web.session_secret` (same key material source used by the web service runtime)
 - Runtime behavior:
-  - Credentials are decrypted in memory when hosts are loaded for execution.
+  - Credentials are decrypted Just-In-Time (JIT) in memory at the exact moment a connection to a host is established, avoiding prolonged in-memory exposure of plain-text secrets.
   - If `sudo_password` is omitted and `password` is set, Anthesis stores sudo as the same value as SSH password.
 - Update behavior:
   - If a host update omits `password` and `sudo_password`, existing stored credentials are preserved.
 
-Security caveat: this mode is still considered unsafe compared to SSH keys or external secret managers, because the service can decrypt credentials at runtime.
+Security caveat: this mode is still considered unsafe compared to SSH keys or external secret managers, because the service decrypts credentials at runtime.
 
 ## User Module Security Considerations
 
