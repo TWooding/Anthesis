@@ -145,10 +145,7 @@ The User module manages user accounts across different operating systems. It can
 
 ## Security Considerations
 
-1. **Password Hashes**: Always use pre-hashed passwords, never plain text
-2. **System Users**: Set shell to `/bin/false` or `/usr/sbin/nologin` for service users
-3. **Permissions**: Be careful with sudo/admin group membership
-4. **Force Delete**: Use caution with `force: true` when deleting users
+Please refer to the [Security Considerations](../security.md#user-module-security-considerations) documentation.
 
 ## Return Values
 

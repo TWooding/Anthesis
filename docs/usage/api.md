@@ -1116,26 +1116,4 @@ curl -b cookies.txt -X POST http://localhost:8080/api/v1/scheduled-jobs \
 
 ## Security Notes
 
-- Use HTTPS in production.
-- Change the default credentials (`anthesis:anthesis`).
-- All sensitive endpoints require authentication.
-- Playbook YAML and cron expressions are validated before storage.
-
-### Unsafe Password Option (Web Inventory)
-
-When a host is configured with password-based authentication from the web UI/API (`auth_method: "password"`), Anthesis persists host credentials so jobs can continue to run after restarts.
-
-- Stored fields in `hosts`:
-  - `ssh_password_enc` (AES-256-GCM encrypted SSH password)
-  - `ssh_password_hash` (bcrypt hash of SSH password)
-  - `sudo_password_enc` (AES-256-GCM encrypted sudo password)
-  - `sudo_password_hash` (bcrypt hash of sudo password)
-- Encryption key source:
-  - Derived from `web.session_secret` (same key material source used by the web service runtime)
-- Runtime behavior:
-  - Credentials are decrypted in memory when hosts are loaded for execution.
-  - If `sudo_password` is omitted and `password` is set, Anthesis stores sudo as the same value as SSH password.
-- Update behavior:
-  - If a host update omits `password` and `sudo_password`, existing stored credentials are preserved.
-
-Security caveat: this mode is still considered unsafe compared to SSH keys or external secret managers, because the service can decrypt credentials at runtime.
+Please refer to the [Security Considerations](security.md) documentation for all security-related information, including API usage and credential handling.
