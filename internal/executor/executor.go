@@ -203,6 +203,15 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			}
 			config["_host"] = host.ID
 
+			// Validate module configuration
+			if err := mod.Validate(config); err != nil {
+				e.logger.Error("Failed to validate module configuration during planning", "module", moduleConfig.Module, "host", host.ID, "error", err)
+				hostPlans[host.ID] = HostPlan{
+					Error: err,
+				}
+				continue
+			}
+
 			// Generate plan for this module on this host
 			modulePlan, err := mod.Plan(ctx, config)
 			if err != nil {

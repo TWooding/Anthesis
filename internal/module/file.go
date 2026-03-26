@@ -106,7 +106,10 @@ func (f *FileModule) Validate(config any) error {
 		return diagnostic.ModuleMissingFieldError("file", "state", "file operation")
 	}
 
+
 	validStates := []string{"absent", "directory", "file", "link", "hard"}
+
+	// Check if state is not in valid states
 	if !slices.Contains(validStates, state) {
 		return diagnostic.ModuleInvalidStateError("file", state, validStates)
 	}
