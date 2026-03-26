@@ -63,12 +63,18 @@ func (f *FileModule) getHandler(config any) fileHandler {
 		return &posixFileHandler{logger: f.logger}
 	}
 
-	osFamily, _ := configMap["_host_os_family"].(string)
-	if strings.ToLower(osFamily) == "windows" {
-		return &windowsFileHandler{logger: f.logger}
+	hostPassword, _ := configMap["_host_password"].(string)
+	escConfig := &connector.EscalationConfig{
+		Method:   "sudo",
+		Password: hostPassword,
 	}
 
-	return &posixFileHandler{logger: f.logger}
+	osFamily, _ := configMap["_host_os_family"].(string)
+	if strings.ToLower(osFamily) == "windows" {
+		return &windowsFileHandler{logger: f.logger, escConfig: escConfig}
+	}
+
+	return &posixFileHandler{logger: f.logger, escConfig: escConfig}
 }
 
 func (f *FileModule) Name() string {
@@ -387,7 +393,18 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 }
 
 type posixFileHandler struct {
-	logger logger.Logger
+	logger    logger.Logger
+	escConfig *connector.EscalationConfig
+}
+
+func (h *posixFileHandler) execute(ctx context.Context, conn connector.Connection, cmd string) (*connector.CommandResult, error) {
+	if h.escConfig != nil {
+		// Wrap command in bash -c to ensure redirections/pipes execute with elevated privileges
+		escaped := strings.ReplaceAll(cmd, "'", "'\\''")
+		wrappedCmd := fmt.Sprintf("bash -c '%s'", escaped)
+		return conn.ExecuteEscalatedCommand(ctx, wrappedCmd, *h.escConfig)
+	}
+	return conn.ExecuteCommand(ctx, cmd)
 }
 
 func (h *posixFileHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
@@ -395,7 +412,7 @@ func (h *posixFileHandler) resolveGlobs(ctx context.Context, conn connector.Conn
 		return []string{pattern}, nil
 	}
 	cmd := fmt.Sprintf("for f in %s; do [ -e \"$f\" ] && echo \"$f\"; done", pattern)
-	res, err := conn.ExecuteCommand(ctx, cmd)
+	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve glob: %w", err)
 	}
@@ -405,11 +422,19 @@ func (h *posixFileHandler) resolveGlobs(ctx context.Context, conn connector.Conn
 	}
 	return strings.Split(output, "\n"), nil
 }
-
+func getErrorMsg(res *connector.CommandResult, err error) string {
+	if res != nil && res.Stderr != "" {
+		return strings.TrimSpace(res.Stderr)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "unknown error"
+}
 func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if file exists
 	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
-	res, _ := conn.ExecuteCommand(ctx, cmd) // Ignore error, check exit code
+	res, _ := h.execute(ctx, conn, cmd) // Ignore error, check exit code
 	fileExists := res != nil && res.ExitCode == 0
 
 	changed := false
@@ -418,25 +443,44 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 		// Create directory structure
 		dir := path.Dir(cfg.Path)
 		cmd := fmt.Sprintf("mkdir -p '%s'", dir)
-		if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-			return false, fmt.Errorf("failed to create directory %s: %w", dir, err)
+		if res, err := h.execute(ctx, conn, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to create directory %s: %v", dir, getErrorMsg(res, err))
 		}
 
 		// Create empty file if no content
 		if cfg.Content == "" {
 			cmd := fmt.Sprintf("touch '%s'", cfg.Path)
-			if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-				return false, fmt.Errorf("failed to execute touch %s: %w", cfg.Path, err)
+			if res, err := h.execute(ctx, conn, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+				return false, fmt.Errorf("failed to execute touch %s: %v", cfg.Path, getErrorMsg(res, err))
 			}
 			changed = true
 		}
+	} else if cfg.Force && cfg.Content != "" {
+		// If file exists and force is true, we will overwrite it with content below
+		// We don't need to do anything here, just proceed to write content
+		changed = true
 	}
 
 	if cfg.Content != "" {
-		// Use echo to write content
-		cmd := fmt.Sprintf("echo -n '%s' > '%s'", cfg.Content, cfg.Path)
-		if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-			return false, fmt.Errorf("failed to write file content to %s: %w", cfg.Path, err)
+		// If it exists but not force, check if content is already there
+		if fileExists && !cfg.Force {
+			// Check if content matches (very simple check for now)
+			// Better would be a hash check, but let's do a basic one
+			// actually, if not force, we just skip it if it exists.
+			return changed, nil
+		}
+
+		// Use cat << 'EOF' to avoid breaking strings with single quotes safely
+		cmd := fmt.Sprintf("cat << 'EOF_ANT_FILE_WRITE' > '%s'\n%s\nEOF_ANT_FILE_WRITE", cfg.Path, cfg.Content)
+		res, err := h.execute(ctx, conn, cmd)
+		if err != nil || (res != nil && res.ExitCode != 0) {
+			errMsg := "unknown error"
+			if res != nil && res.Stderr != "" {
+				errMsg = strings.TrimSpace(res.Stderr)
+			} else if err != nil {
+				errMsg = err.Error()
+			}
+			return false, fmt.Errorf("failed to write file content to %s: %s", cfg.Path, errMsg)
 		}
 		changed = true
 	}
@@ -447,13 +491,13 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 func (h *posixFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if directory exists
 	cmd := fmt.Sprintf("test -d '%s'", cfg.Path)
-	res, _ := conn.ExecuteCommand(ctx, cmd)
+	res, _ := h.execute(ctx, conn, cmd)
 	dirExists := res != nil && res.ExitCode == 0
 
 	if !dirExists {
 		cmd := fmt.Sprintf("mkdir -p '%s'", cfg.Path)
-		if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || res.ExitCode != 0 {
-			return false, fmt.Errorf("failed to create directory %s", cfg.Path)
+		if res, err := h.execute(ctx, conn, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to create directory %s: %s", cfg.Path, getErrorMsg(res, err))
 		}
 		return true, nil
 	}
@@ -467,7 +511,7 @@ func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Conn
 		h.logger.Debug("Failed to check current state for removal", "path", cfg.Path, "error", err)
 		// Fallback to simple check if state check fails
 		cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
-		res, _ := conn.ExecuteCommand(ctx, cmd)
+		res, _ := h.execute(ctx, conn, cmd)
 		exists = res != nil && res.ExitCode == 0
 	}
 
@@ -482,8 +526,8 @@ func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Conn
 	}
 	fullCmd := fmt.Sprintf("%s '%s'", rmCmd, cfg.Path)
 
-	if res, err := conn.ExecuteCommand(ctx, fullCmd); err != nil || res.ExitCode != 0 {
-		return false, fmt.Errorf("failed to remove %s", cfg.Path)
+	if res, err := h.execute(ctx, conn, fullCmd); err != nil || (res != nil && res.ExitCode != 0) {
+		return false, fmt.Errorf("failed to remove %s: %s", cfg.Path, getErrorMsg(res, err))
 	}
 
 	return true, nil
@@ -499,8 +543,8 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 			chmodArgs = "-R "
 		}
 		cmd := fmt.Sprintf("chmod %s%s '%s'", chmodArgs, cfg.Mode, cfg.Path)
-		res, err := conn.ExecuteCommand(ctx, cmd)
-		if err == nil && res.ExitCode == 0 {
+		res, err := h.execute(ctx, conn, cmd)
+		if err == nil && res != nil && res.ExitCode == 0 {
 			changed = true
 		} else {
 			h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
@@ -518,8 +562,8 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 			ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
 		}
 		cmd := fmt.Sprintf("chown %s%s '%s'", chownArgs, ownerDetail, cfg.Path)
-		res, err := conn.ExecuteCommand(ctx, cmd)
-		if err == nil && res.ExitCode == 0 {
+		res, err := h.execute(ctx, conn, cmd)
+		if err == nil && res != nil && res.ExitCode == 0 {
 			changed = true
 		}
 	}
@@ -530,7 +574,7 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
 	// Check if path exists
 	cmd := fmt.Sprintf("test -e '%s'", path)
-	res, _ := conn.ExecuteCommand(ctx, cmd)
+	res, _ := h.execute(ctx, conn, cmd)
 	exists = res != nil && res.ExitCode == 0
 
 	if !exists {
@@ -539,14 +583,14 @@ func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector
 
 	// Check if it's a directory
 	cmd = fmt.Sprintf("test -d '%s'", path)
-	res, _ = conn.ExecuteCommand(ctx, cmd)
+	res, _ = h.execute(ctx, conn, cmd)
 	isDir = res != nil && res.ExitCode == 0
 
 	// Get permissions, owner, group using stat
 	cmd = fmt.Sprintf("stat -c '%%a %%U %%G' '%s' 2>/dev/null || ls -ld '%s' | awk '{print substr($1,2,3), $3, $4}'", path, path)
-	res, err = conn.ExecuteCommand(ctx, cmd)
-	if err != nil || res.ExitCode != 0 {
-		h.logger.Debug("Failed to get file metadata", "path", path, "error", err)
+	res, err = h.execute(ctx, conn, cmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		h.logger.Debug("Failed to get file metadata", "path", path, "error", getErrorMsg(res, err))
 		return exists, isDir, "", "", "", nil // Return what we have
 	}
 
@@ -562,7 +606,15 @@ func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector
 }
 
 type windowsFileHandler struct {
-	logger logger.Logger
+	logger    logger.Logger
+	escConfig *connector.EscalationConfig
+}
+
+func (h *windowsFileHandler) execute(ctx context.Context, conn connector.Connection, cmd string) (*connector.CommandResult, error) {
+	if h.escConfig != nil {
+		return conn.ExecuteEscalatedCommand(ctx, cmd, *h.escConfig)
+	}
+	return conn.ExecuteCommand(ctx, cmd)
 }
 
 func (h *windowsFileHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
@@ -570,7 +622,7 @@ func (h *windowsFileHandler) resolveGlobs(ctx context.Context, conn connector.Co
 		return []string{pattern}, nil
 	}
 	cmd := fmt.Sprintf("Resolve-Path '%s' | Select-Object -ExpandProperty Path -ErrorAction SilentlyContinue", pattern)
-	res, err := conn.ExecuteCommand(ctx, cmd)
+	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve glob on Windows: %w", err)
 	}
@@ -594,7 +646,7 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 	// Use PowerShell for Windows file operations
 	// Check if file exists
 	checkCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Leaf", cfg.Path)
-	res, _ := conn.ExecuteCommand(ctx, checkCmd)
+	res, _ := h.execute(ctx, conn, checkCmd)
 	fileExists := res != nil && strings.TrimSpace(res.Stdout) == "True"
 
 	changed := false
@@ -603,24 +655,30 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 		dir := path.Dir(cfg.Path)
 		if dir != "." && dir != "/" {
 			mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s'", dir)
-			if _, err := conn.ExecuteCommand(ctx, mkdirCmd); err != nil {
+			if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
 				h.logger.Debug("Failed to create directory on Windows", "path", dir, "error", err)
 			}
 		}
 
 		// Create file
 		createCmd := fmt.Sprintf("New-Item -ItemType File -Force -Path '%s'", cfg.Path)
-		if _, err := conn.ExecuteCommand(ctx, createCmd); err != nil {
+		if _, err := h.execute(ctx, conn, createCmd); err != nil {
 			return false, fmt.Errorf("failed to create file on Windows: %w", err)
 		}
+		changed = true
+	} else if cfg.Force && cfg.Content != "" {
 		changed = true
 	}
 
 	if cfg.Content != "" {
+		if fileExists && !cfg.Force {
+			return changed, nil
+		}
+
 		// Writing content using Set-Content
 		// We use -NoNewline if specified or appropriate
 		contentCmd := fmt.Sprintf("Set-Content -Path '%s' -Value '%s' -NoNewline", cfg.Path, cfg.Content)
-		if _, err := conn.ExecuteCommand(ctx, contentCmd); err != nil {
+		if _, err := h.execute(ctx, conn, contentCmd); err != nil {
 			return false, fmt.Errorf("failed to write content on Windows: %w", err)
 		}
 		changed = true
@@ -631,12 +689,12 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 
 func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	checkCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Container", cfg.Path)
-	res, _ := conn.ExecuteCommand(ctx, checkCmd)
+	res, _ := h.execute(ctx, conn, checkCmd)
 	dirExists := res != nil && strings.TrimSpace(res.Stdout) == "True"
 
 	if !dirExists {
 		createCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s'", cfg.Path)
-		if _, err := conn.ExecuteCommand(ctx, createCmd); err != nil {
+		if _, err := h.execute(ctx, conn, createCmd); err != nil {
 			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
 		}
 		return true, nil
@@ -646,7 +704,7 @@ func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn co
 
 func (h *windowsFileHandler) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	checkCmd := fmt.Sprintf("Test-Path -Path '%s'", cfg.Path)
-	res, _ := conn.ExecuteCommand(ctx, checkCmd)
+	res, _ := h.execute(ctx, conn, checkCmd)
 	exists := res != nil && strings.TrimSpace(res.Stdout) == "True"
 
 	if !exists {
@@ -658,7 +716,7 @@ func (h *windowsFileHandler) ensureAbsent(ctx context.Context, conn connector.Co
 		rmCmd += " -Recurse"
 	}
 
-	if _, err := conn.ExecuteCommand(ctx, rmCmd); err != nil {
+	if _, err := h.execute(ctx, conn, rmCmd); err != nil {
 		return false, fmt.Errorf("failed to remove path on Windows: %w", err)
 	}
 	return true, nil
@@ -675,7 +733,7 @@ func (h *windowsFileHandler) setPermissions(ctx context.Context, conn connector.
 	if cfg.Owner != "" {
 		// Very basic ownership change using PowerShell
 		ownerCmd := fmt.Sprintf("$acl = Get-Acl '%s'; $owner = New-Object System.Security.Principal.NTAccount('%s'); $acl.SetOwner($owner); Set-Acl '%s' $acl", cfg.Path, cfg.Owner, cfg.Path)
-		if _, err := conn.ExecuteCommand(ctx, ownerCmd); err == nil {
+		if _, err := h.execute(ctx, conn, ownerCmd); err == nil {
 			changed = true
 		} else {
 			h.logger.Debug("Failed to set owner on Windows", "path", cfg.Path, "owner", cfg.Owner, "error", err)
@@ -698,7 +756,7 @@ if (Test-Path $path) {
 }
 `, path)
 
-	res, err := conn.ExecuteCommand(ctx, script)
+	res, err := h.execute(ctx, conn, script)
 	if err != nil || res == nil {
 		return false, false, "", "", "", err
 	}
