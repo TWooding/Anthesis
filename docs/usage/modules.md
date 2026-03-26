@@ -14,6 +14,7 @@ This document describes the built-in modules available in Anthesis. For general 
 - [`group`](modules/group.md) -- manage user groups
 - [`cron`](modules/cron.md) -- manage scheduled cron jobs
 - [`firewall`](modules/firewall.md) -- manage cross-platform firewall rules
+- [`reboot`](modules/reboot.md) -- manage host reboot and optional wait for return
 
 ## Cross-Platform Notes
 
