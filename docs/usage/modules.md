@@ -82,6 +82,10 @@ The `path` field supports standard glob patterns to manage multiple files remote
 - `[abc]` - Matches any character in the set
 - `[a-z]` - Matches any character in the range
 
+**Limitations with certain states:** 
+- If using `state: absent` or updating `mode` / `owner`, the pattern matches existing resources gracefully. 
+- You cannot define creation tasks (`state: present`, `state: file`, `state: directory`) on target patterns that do not resolve to existing locations (as it lacks an exact name to create). Attempts to "ensure exist" on unmatched glob patterns will just cleanly skip as "didn't match any files".
+
 **Note:** To copy files from the local machine to remote machines, use the `transfer` module instead.
 
 #### Examples
