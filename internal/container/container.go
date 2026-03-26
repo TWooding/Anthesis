@@ -5,6 +5,7 @@ import (
 
 	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
@@ -57,6 +58,9 @@ func (c *Container) Initialize(cfgFile string, verbose bool, inventoriesFile str
 	cfg := c.config.Get()
 	if cfg.InventoriesFile != "" {
 		if err := c.invMgr.LoadInventoriesFromFile(cfg.InventoriesFile); err != nil {
+			if diag, ok := diagnostic.As(err); ok {
+				c.logger.PrintDiagnostic(diag)
+			}
 			c.logger.Warn("Failed to load inventories file", "file", cfg.InventoriesFile, "error", err)
 		} else {
 			inventoryNames := c.invMgr.ListInventories()

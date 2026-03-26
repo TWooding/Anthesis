@@ -25,6 +25,7 @@ type Connection struct {
 	host         string
 	port         int
 	user         string
+	password     string
 	client       *ssh.Client
 	config       *ssh.ClientConfig
 	lastUsed     time.Time
@@ -218,6 +219,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 		host:     config.Host,
 		port:     config.Port,
 		user:     config.User,
+		password: config.Password,
 		client:   client,
 		config:   sshConfig,
 		lastUsed: time.Now(),
@@ -399,6 +401,12 @@ func (c *Connection) reconnectLocked() error {
 func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
 	if config.Method == "" {
 		config.Method = "sudo"
+	}
+
+	// If no explicit sudo password
+	// is passed, fall back to the SSH login password when available.
+	if strings.TrimSpace(config.Password) == "" {
+		config.Password = strings.TrimSpace(c.password)
 	}
 
 	if config.Method != "sudo" {

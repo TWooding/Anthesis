@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
 )
@@ -194,43 +195,43 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	return &ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State}}, nil
 }
-func (c *CronModule) parseConfig(config any) (*CronConfig, error) {
-	configMap, ok := config.(map[string]interface{})
+func (c *CronModule) parseConfig(cfgData any) (*CronConfig, error) {
+	configMap, ok := cfgData.(map[string]interface{})
 	if !ok {
-		return nil, fmt.Errorf("expected config to be a map, got %T", config)
+		return nil, fmt.Errorf("expected config to be a map, got %T", cfgData)
 	}
 
 	cfg := &CronConfig{State: "present"}
 
 	var err error
-	if cfg.Name, err = parseOptionalStringField("cron", configMap, "name"); err != nil {
+	if cfg.Name, err = config.ParseOptionalStringField("cron", configMap, "name"); err != nil {
 		return nil, err
 	}
-	if cfg.State, err = parseOptionalStringField("cron", configMap, "state"); err != nil {
+	if cfg.State, err = config.ParseOptionalStringField("cron", configMap, "state"); err != nil {
 		return nil, err
 	}
-	if cfg.User, err = parseOptionalStringField("cron", configMap, "user"); err != nil {
+	if cfg.User, err = config.ParseOptionalStringField("cron", configMap, "user"); err != nil {
 		return nil, err
 	}
-	if cfg.Schedule, err = parseOptionalStringField("cron", configMap, "schedule"); err != nil {
+	if cfg.Schedule, err = config.ParseOptionalStringField("cron", configMap, "schedule"); err != nil {
 		return nil, err
 	}
-	if cfg.Minute, err = parseOptionalStringField("cron", configMap, "minute"); err != nil {
+	if cfg.Minute, err = config.ParseOptionalStringField("cron", configMap, "minute"); err != nil {
 		return nil, err
 	}
-	if cfg.Hour, err = parseOptionalStringField("cron", configMap, "hour"); err != nil {
+	if cfg.Hour, err = config.ParseOptionalStringField("cron", configMap, "hour"); err != nil {
 		return nil, err
 	}
-	if cfg.Day, err = parseOptionalStringField("cron", configMap, "day"); err != nil {
+	if cfg.Day, err = config.ParseOptionalStringField("cron", configMap, "day"); err != nil {
 		return nil, err
 	}
-	if cfg.Month, err = parseOptionalStringField("cron", configMap, "month"); err != nil {
+	if cfg.Month, err = config.ParseOptionalStringField("cron", configMap, "month"); err != nil {
 		return nil, err
 	}
-	if cfg.Weekday, err = parseOptionalStringField("cron", configMap, "weekday"); err != nil {
+	if cfg.Weekday, err = config.ParseOptionalStringField("cron", configMap, "weekday"); err != nil {
 		return nil, err
 	}
-	if cfg.Job, err = parseOptionalStringField("cron", configMap, "job"); err != nil {
+	if cfg.Job, err = config.ParseOptionalStringField("cron", configMap, "job"); err != nil {
 		return nil, err
 	}
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
@@ -75,6 +76,9 @@ func (a *Agent) runOnce(ctx context.Context) error {
 	// Load playbook
 	pb, err := playbook.LoadFromFile(tmpFile.Name())
 	if err != nil {
+		if diag, ok := diagnostic.As(err); ok {
+			a.logger.ErrorDiagnostic(diag)
+		}
 		return fmt.Errorf("failed to load playbook: %w", err)
 	}
 

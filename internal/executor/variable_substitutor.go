@@ -2,10 +2,12 @@ package executor
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -165,28 +167,33 @@ func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string
 	if !hasField {
 		val, exists := vs.lookupValue(varRef, globals, scope)
 		if !exists {
-			return "", fmt.Errorf("variable not found: %s", varRef)
+			return "", diagnostic.VariableNotFoundError(varRef, "variable substitution")
 		}
 		return fmt.Sprintf("%v", val), nil
 	}
 
 	if strings.Contains(field, ".") {
-		return "", fmt.Errorf("invalid variable reference format: expected 'var.field', got '%s'", varRef)
+		return "", diagnostic.VariableReferenceInvalidError(varRef)
 	}
 
 	varData, exists := vs.lookupValue(varName, globals, scope)
 	if !exists {
-		return "", fmt.Errorf("variable not found: %s", varName)
+		return "", diagnostic.VariableNotFoundError(varName, "variable substitution")
 	}
 
 	details, ok := varData.(map[string]interface{})
 	if !ok {
-		return "", fmt.Errorf("variable is not a map: %s", varName)
+		return "", diagnostic.VariableInvalidTypeError(varName, "map/object", fmt.Sprintf("%T", varData), "variable substitution")
 	}
 
 	value, exists := details[field]
 	if !exists {
-		return "", fmt.Errorf("field not found in variable %s: %s", varName, field)
+		available := make([]string, 0, len(details))
+		for k := range details {
+			available = append(available, k)
+		}
+		sort.Strings(available)
+		return "", diagnostic.VariableFieldNotFoundError(varName, field, "variable substitution", available)
 	}
 
 	return fmt.Sprintf("%v", value), nil

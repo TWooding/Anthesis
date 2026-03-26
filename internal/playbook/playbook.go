@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/goccy/go-yaml"
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -49,13 +50,11 @@ func LoadFromFile(filename string) (*Playbook, error) {
 		return nil, fmt.Errorf("failed to read file %s: %w", filename, err)
 	}
 
-	pb, err := LoadFromBytes(data)
+	// Use a stable, user-facing filename in diagnostics.
+	// For logs and diagnostics, basenames are usually clearer than full paths.
+	sourceName := filepath.Base(filename)
+	pb, err := LoadFromBytesWithSource(data, sourceName)
 	if err != nil {
-		// If it's already a diagnostic error, return it
-		if _, ok := err.(*diagnostic.Diagnostic); ok {
-			return nil, err
-		}
-		// Otherwise wrap with file context
 		return nil, err
 	}
 
@@ -66,6 +65,12 @@ func LoadFromFile(filename string) (*Playbook, error) {
 
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
+	return LoadFromBytesWithSource(data, "playbook.yaml")
+}
+
+// LoadFromBytesWithSource loads a playbook from YAML bytes and uses sourceName for diagnostics.
+// sourceName should be something user-facing (e.g. a filename, "<input>", or a database identifier).
+func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	source := string(data)
 	invalidKind := ""
@@ -77,7 +82,7 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 			if err == io.EOF {
 				break
 			}
-			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, source)
+			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
 		}
 
 		docMap, ok := doc.(map[string]interface{})
@@ -114,19 +119,20 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 		// Found a playbook candidate, decode with strict field checking.
 		docBytes, err := yaml.Marshal(docMap)
 		if err != nil {
-			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, source)
+			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
 		}
 
 		var pb Playbook
 		pb.source = data
+		pb.filename = sourceName
 
 		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
 		if err := decoder2.Decode(&pb); err != nil {
-			return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, err, source)
+			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
 		}
 
 		if err := pb.Validate(); err != nil {
-			if diag, ok := err.(*diagnostic.Diagnostic); ok {
+			if diag, ok := diagnostic.As(err); ok {
 				return nil, diag
 			}
 			return nil, err
@@ -136,10 +142,10 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 	}
 
 	if invalidKind != "" {
-		return nil, diagnostic.PlaybookInvalidKindError("playbook.yaml", invalidKind, 1, source)
+		return nil, diagnostic.PlaybookInvalidKindError(sourceName, invalidKind, 1, source)
 	}
 
-	return nil, diagnostic.PlaybookParseError("playbook.yaml", 1, 1, fmt.Errorf("no Playbook document found in YAML"), source)
+	return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, fmt.Errorf("no Playbook document found in YAML"), source)
 }
 
 // Validate validates the playbook structure

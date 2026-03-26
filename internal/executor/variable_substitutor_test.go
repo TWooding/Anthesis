@@ -1,10 +1,12 @@
 package executor
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -71,5 +73,8 @@ func TestVariableSubstitutor_InvalidReferenceFormat(t *testing.T) {
 
 	_, err := vs.Substitute(config)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid variable reference format")
+	var diag *diagnostic.Diagnostic
+	if assert.True(t, errors.As(err, &diag), "expected diagnostic error, got %T (%v)", err, err) {
+		assert.Equal(t, diagnostic.ErrCodeExecutionVariable, diag.Code)
+	}
 }

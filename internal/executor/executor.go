@@ -246,7 +246,7 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	hosts, err := e.targetResolver.Resolve(pb)
 	if err != nil {
 		// If it's already a diagnostic, use it directly
-		if diag, ok := err.(*diagnostic.Diagnostic); ok {
+		if diag, ok := diagnostic.As(err); ok {
 			e.logger.ErrorDiagnostic(diag)
 			return result, err
 		}
@@ -875,14 +875,21 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		substitutedConfig, err := e.variableSubstitutor.Substitute(moduleConfig.Config)
 		if err != nil {
 			e.logger.Error("Variable substitution failed for localhost", "step", stepName, "error", err)
-			diag := diagnostic.VariableNotFoundError(err.Error(), stepName)
+			diag, ok := diagnostic.As(err)
+			if !ok {
+				diag = diagnostic.NewError(diagnostic.ErrCodeExecutionVariable, "variable substitution failed").
+					WithNote(fmt.Sprintf("Step: %s", stepName)).
+					WithNote(fmt.Sprintf("Error: %v", err)).
+					WithRelatedError(diagnostic.ErrCodeVariableNotFound).
+					WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
+			}
 			return ModuleResult{
 				StepName:     stepName,
 				ModuleName:   moduleConfig.Module,
 				Success:      false,
 				Message:      fmt.Sprintf("Variable substitution failed: %v", err),
-				Error:        err,
-				ErrorMessage: err.Error(),
+				Error:        diag,
+				ErrorMessage: diag.Error(),
 				Diagnostic:   diag.ToStructuredData(),
 				Duration:     time.Since(startTime),
 			}

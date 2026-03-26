@@ -37,7 +37,7 @@ func runApply(ctx context.Context, playbookPath string) error {
 	pb, err := loadPlaybookWithContext(playbookPath)
 	if err != nil {
 		// Check if it's a diagnostic error
-		if diag, ok := err.(*diagnostic.Diagnostic); ok {
+		if diag, ok := diagnostic.As(err); ok {
 			log.ErrorDiagnostic(diag)
 			return err
 		}

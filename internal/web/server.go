@@ -223,7 +223,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 
 // handleDiagnosticError checks if an error is a diagnostic error and returns structured error data
 func (s *Server) handleDiagnosticError(err error) gin.H {
-	if diag, ok := err.(*diagnostic.Diagnostic); ok {
+	if diag, ok := diagnostic.As(err); ok {
 		return gin.H{
 			"error": diag.ToStructuredData(),
 		}

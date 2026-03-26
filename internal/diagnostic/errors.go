@@ -323,10 +323,51 @@ func VariableNotFoundError(varName, context string) *Diagnostic {
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
 }
 
+func VariableReferenceInvalidError(reference string) *Diagnostic {
+	return NewError(ErrCodeExecutionVariable, "invalid variable reference").
+		WithNote(fmt.Sprintf("Reference: %s", reference)).
+		WithHelp("Use '{{ var }}' for a whole value, or '{{ var.field }}' for a single field.").
+		WithSuggestedFix("Example: {{ env }}").
+		WithSuggestedFix("Example: {{ facts.os }}").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
+}
+
+func VariableInvalidTypeError(varName, expectedType, actualType, context string) *Diagnostic {
+	return NewError(ErrCodeVariableInvalidType, fmt.Sprintf("variable '%s' has an invalid type", varName)).
+		WithNote(fmt.Sprintf("Context: %s", context)).
+		WithNote(fmt.Sprintf("Expected: %s", expectedType)).
+		WithNote(fmt.Sprintf("Actual: %s", actualType)).
+		WithHelp("Check how the variable is produced (e.g. registered output vs scalar), and reference the appropriate field.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
+}
+
+func VariableFieldNotFoundError(varName, field, context string, availableFields []string) *Diagnostic {
+	d := NewError(ErrCodeVariableNotFound, fmt.Sprintf("field '%s' not found in variable '%s'", field, varName))
+	if context != "" {
+		d.WithNote(fmt.Sprintf("Context: %s", context))
+	}
+	if len(availableFields) > 0 {
+		d.WithNote(fmt.Sprintf("Available fields: %s", strings.Join(availableFields, ", ")))
+	}
+	return d.
+		WithHelp("Check the field name for typos, or reference an existing field using '{{ " + varName + ".<field> }}'.").
+		WithRelatedError(ErrCodeVariableInvalidType).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
+}
+
 func ConditionEvaluationError(condition string, err error) *Diagnostic {
 	return NewError(ErrCodeConditionEvaluation, fmt.Sprintf("failed to evaluate condition: %s", condition)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Check your condition syntax. Conditions should be simple expressions like:\n  - 'variable == value'\n  - 'facts.os == \"linux\"'\n  - 'result.changed == true'").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#conditional-execution")
+}
+
+func ConditionSyntaxError(condition string, err error) *Diagnostic {
+	return NewError(ErrCodeConditionInvalid, "invalid condition syntax").
+		WithNote(fmt.Sprintf("Condition: %s", condition)).
+		WithNote(fmt.Sprintf("Error: %v", err)).
+		WithHelp("Fix the condition expression. Supported operators include: ==, !=, >, <, >=, <=, contains, &&, || and parentheses ().\nExamples:\n  - facts.os == 'Linux'\n  - facts.cpu_count >= 4 && facts.env == 'prod'\n  - facts.hostname contains 'web'").
+		WithRelatedError(ErrCodeConditionEvaluation).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#conditional-execution")
 }
 

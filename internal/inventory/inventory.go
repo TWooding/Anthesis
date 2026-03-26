@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/goccy/go-yaml"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -701,6 +702,7 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 // LoadInventoriesFromBytes loads multiple inventories from a byte slice
 func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source string) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	sourceText := string(data)
 
 	inventoryCount := 0
 	for {
@@ -709,7 +711,7 @@ func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source str
 			if err == io.EOF {
 				break
 			}
-			return fmt.Errorf("failed to decode inventory from %s: %w", source, err)
+			return diagnostic.InventoryParseError(source, err, sourceText)
 		}
 
 		if config.Kind != "Inventory" {
@@ -717,6 +719,9 @@ func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source str
 		}
 
 		if err := m.AddInventoryConfig(&config); err != nil {
+			if diag, ok := diagnostic.As(err); ok {
+				return diag
+			}
 			return fmt.Errorf("failed to add inventory config %s: %w", config.Metadata.Name, err)
 		}
 		inventoryCount++
@@ -735,7 +740,8 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 
 	name := config.Metadata.Name
 	if name == "" {
-		return fmt.Errorf("inventory metadata name is required")
+		return diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, "inventory metadata.name is required").
+			WithHelp("Add a name under metadata. Example:\nmetadata:\n  name: my-inventory")
 	}
 
 	m.logger.Debug("Adding inventory configuration", "name", name, "description", config.Metadata.Description)

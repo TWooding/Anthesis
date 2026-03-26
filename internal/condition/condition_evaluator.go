@@ -1,6 +1,7 @@
 package condition
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,6 +17,28 @@ type ConditionEvaluator struct {
 	variables map[string]interface{}
 	mutex     sync.RWMutex
 	logger    logger.Logger
+}
+
+type syntaxError struct{ msg string }
+
+func (e *syntaxError) Error() string { return e.msg }
+
+func syntaxErrorf(format string, args ...any) error {
+	return &syntaxError{msg: fmt.Sprintf(format, args...)}
+}
+
+func wrapConditionError(condition string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if diag, ok := diagnostic.As(err); ok {
+		return diag
+	}
+	var se *syntaxError
+	if errors.As(err, &se) {
+		return diagnostic.ConditionSyntaxError(condition, err)
+	}
+	return diagnostic.ConditionEvaluationError(condition, err)
 }
 
 // NewConditionEvaluator creates a new condition evaluator.
@@ -55,11 +78,15 @@ func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 
 	tokens, err := tokenize(condition)
 	if err != nil {
-		return false, err
+		return false, wrapConditionError(condition, err)
 	}
 
 	p := &parser{tokens: tokens, pos: 0, ce: ce}
-	return p.parseOr(true)
+	val, err := p.parseOr(true)
+	if err != nil {
+		return false, wrapConditionError(condition, err)
+	}
+	return val, nil
 }
 
 // Validate validates expression syntax without evaluating variables.
@@ -70,17 +97,20 @@ func Validate(condition string) error {
 
 	tokens, err := tokenize(condition)
 	if err != nil {
-		return err
+		return diagnostic.ConditionSyntaxError(condition, err)
 	}
 
 	p := &parser{tokens: tokens, pos: 0}
 	_, err = p.parseOr(false)
 	if err != nil {
-		return err
+		if diag, ok := diagnostic.As(err); ok {
+			return diag
+		}
+		return diagnostic.ConditionSyntaxError(condition, err)
 	}
 
 	if p.current().typ != tokEOF {
-		return fmt.Errorf("unexpected token: %v", p.current().val)
+		return diagnostic.ConditionSyntaxError(condition, syntaxErrorf("unexpected token: %v", p.current().val))
 	}
 
 	return nil
@@ -169,7 +199,7 @@ func (p *parser) parseComparison(evaluate bool) (bool, error) {
 			return false, err
 		}
 		if p.current().typ != tokRparen {
-			return false, fmt.Errorf("expected closing parenthesis")
+			return false, syntaxErrorf("expected closing parenthesis")
 		}
 		p.advance()
 		return val, nil
@@ -224,7 +254,7 @@ func (p *parser) parseValue(evaluate bool) (interface{}, error) {
 	case tokNumber:
 		return strconv.ParseFloat(tok.val, 64)
 	default:
-		return nil, fmt.Errorf("unexpected token: %v", tok)
+		return nil, syntaxErrorf("unexpected token: %v", tok)
 	}
 }
 
@@ -370,7 +400,7 @@ func tokenize(input string) ([]token, error) {
 				cursor++
 			}
 			if cursor >= length {
-				return nil, fmt.Errorf("unterminated string literal")
+				return nil, syntaxErrorf("unterminated string literal")
 			}
 			tokens = append(tokens, token{typ: tokString, val: input[start:cursor]})
 			cursor++
@@ -396,7 +426,7 @@ func tokenize(input string) ([]token, error) {
 			continue
 		}
 
-		return nil, fmt.Errorf("unexpected character: %c", ch)
+		return nil, syntaxErrorf("unexpected character: %c", ch)
 	}
 
 	tokens = append(tokens, token{typ: tokEOF})

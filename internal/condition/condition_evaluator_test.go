@@ -1,10 +1,11 @@
 package condition
 
 import (
-	"strings"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -215,46 +216,46 @@ func TestConditionEvaluator_EvaluateEdgeCases(t *testing.T) {
 
 func TestConditionEvaluator_EvaluateErrors(t *testing.T) {
 	tests := []struct {
-		name        string
-		condition   string
-		variables   map[string]interface{}
-		errContains string
+		name      string
+		condition string
+		variables map[string]interface{}
+		wantCode  string
 	}{
 		{
-			name:        "Missing dotted variable",
-			condition:   "facts.missing == 'x'",
-			variables:   map[string]interface{}{"facts": map[string]interface{}{}},
-			errContains: "variable",
+			name:      "Missing dotted variable",
+			condition: "facts.missing == 'x'",
+			variables: map[string]interface{}{"facts": map[string]interface{}{}},
+			wantCode:  diagnostic.ErrCodeVariableNotFound,
 		},
 		{
-			name:        "Non-boolean bare value",
-			condition:   "facts",
-			variables:   map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
-			errContains: "cannot convert",
+			name:      "Non-boolean bare value",
+			condition: "facts",
+			variables: map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
+			wantCode:  diagnostic.ErrCodeConditionEvaluation,
 		},
 		{
-			name:        "Invalid numeric compare",
-			condition:   "facts.cpu_count > 'many'",
-			variables:   map[string]interface{}{"facts": map[string]interface{}{"cpu_count": 4}},
-			errContains: "invalid number",
+			name:      "Invalid numeric compare",
+			condition: "facts.cpu_count > 'many'",
+			variables: map[string]interface{}{"facts": map[string]interface{}{"cpu_count": 4}},
+			wantCode:  diagnostic.ErrCodeConditionEvaluation,
 		},
 		{
-			name:        "Unterminated string literal",
-			condition:   "facts.os == 'Linux",
-			variables:   map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
-			errContains: "unterminated string literal",
+			name:      "Unterminated string literal",
+			condition: "facts.os == 'Linux",
+			variables: map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
+			wantCode:  diagnostic.ErrCodeConditionInvalid,
 		},
 		{
-			name:        "Missing closing parenthesis",
-			condition:   "(facts.os == 'Linux'",
-			variables:   map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
-			errContains: "closing parenthesis",
+			name:      "Missing closing parenthesis",
+			condition: "(facts.os == 'Linux'",
+			variables: map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
+			wantCode:  diagnostic.ErrCodeConditionInvalid,
 		},
 		{
-			name:        "Unexpected character",
-			condition:   "facts.os == @",
-			variables:   map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
-			errContains: "unexpected character",
+			name:      "Unexpected character",
+			condition: "facts.os == @",
+			variables: map[string]interface{}{"facts": map[string]interface{}{"os": "Linux"}},
+			wantCode:  diagnostic.ErrCodeConditionInvalid,
 		},
 	}
 
@@ -267,8 +268,10 @@ func TestConditionEvaluator_EvaluateErrors(t *testing.T) {
 
 			_, err := ce.Evaluate(tt.condition)
 			assert.Error(t, err)
-			if tt.errContains != "" {
-				assert.True(t, strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tt.errContains)), "error %q does not contain %q", err.Error(), tt.errContains)
+
+			var diag *diagnostic.Diagnostic
+			if assert.True(t, errors.As(err, &diag), "expected diagnostic error, got %T (%v)", err, err) {
+				assert.Equal(t, tt.wantCode, diag.Code)
 			}
 		})
 	}
