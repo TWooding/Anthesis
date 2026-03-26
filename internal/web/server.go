@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"database/sql"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -895,7 +895,7 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				continue
 			}
 
-			creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, host.Password, host.SudoPassword, storedCreds)
+			creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, host.Password, host.SudoPassword, storedCreds)
 			if err != nil {
 				s.logger.Error("Failed to process host credentials during inventory import", "host_id", host.ID, "error", err)
 				skipped++
@@ -1521,7 +1521,7 @@ func (s *Server) resolveHostCredentialWriteValues(hostID, incomingPassword, inco
 	if err != nil {
 		return credentialWriteValues{}, err
 	}
-	return resolveCredentialWriteValues(s.config.Get().SessionSecret, incomingPassword, incomingSudo, existing)
+	return resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, incomingPassword, incomingSudo, existing)
 }
 
 // addHost adds a new host to the inventory
@@ -1569,7 +1569,7 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	if storedCreds != nil {
-		creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, req.Password, req.SudoPassword, storedCreds)
+		creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, req.Password, req.SudoPassword, storedCreds)
 		if err != nil {
 			s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -1595,7 +1595,7 @@ func (s *Server) AddHost(c *gin.Context) {
 		return
 	}
 
-	creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
 	if err != nil {
 		s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -1857,7 +1857,7 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)
 
-	creds, err := resolveCredentialWriteValues(s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
 	if err != nil {
 		s.logger.Error("Failed to process host range credentials", "range_prefix", req.Prefix, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host range credentials"})

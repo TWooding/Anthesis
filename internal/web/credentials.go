@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/logger"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -113,7 +114,7 @@ func hashCredential(plain string) (sql.NullString, error) {
 	return sql.NullString{String: string(hash), Valid: true}, nil
 }
 
-func resolveCredentialWriteValues(secret, incomingPassword, incomingSudo string, existing *credentialRecord) (credentialWriteValues, error) {
+func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, incomingSudo string, existing *credentialRecord) (credentialWriteValues, error) {
 	out := credentialWriteValues{}
 
 	currentPassword := ""
@@ -128,17 +129,26 @@ func resolveCredentialWriteValues(secret, incomingPassword, incomingSudo string,
 		if existing.Password != "" {
 			decrypted, err := decryptCredential(secret, existing.Password)
 			if err != nil {
-				return credentialWriteValues{}, fmt.Errorf("failed to read existing ssh password: %w", err)
+				// If decryption fails, we continue with currentPassword as empty string.
+				// This allows incoming passwords to overwrite the corrupted/unreadable ones.
+				if l != nil {
+					l.Warn("failed to decrypt existing SSH password (secret change?)", "error", err)
+				}
+			} else {
+				currentPassword = decrypted
 			}
-			currentPassword = decrypted
 		}
 
 		if existing.SudoPassword.Valid && existing.SudoPassword.String != "" {
 			decrypted, err := decryptCredential(secret, existing.SudoPassword.String)
 			if err != nil {
-				return credentialWriteValues{}, fmt.Errorf("failed to read existing sudo password: %w", err)
+				// If decryption fails, we continue with currentSudo as empty string.
+				if l != nil {
+					l.Warn("failed to decrypt existing sudo password (secret change?)", "error", err)
+				}
+			} else {
+				currentSudo = decrypted
 			}
-			currentSudo = decrypted
 		}
 	}
 
