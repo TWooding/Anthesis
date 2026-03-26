@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/viper"
 )
@@ -36,7 +38,7 @@ type Config struct {
 
 	// Security
 	LocalConnector bool // allow local connector type
-	SecureCookies        bool // set Secure flag on session cookies (requires HTTPS)
+	SecureCookies  bool // set Secure flag on session cookies (requires HTTPS)
 
 	// Single Sign-On (OAuth2) configuration
 	SSOEnabled      bool
@@ -55,27 +57,27 @@ type Config struct {
 // DefaultConfig returns default configuration
 func DefaultConfig() *Config {
 	return &Config{
-		LogLevel:             "info",
-		Verbose:              false,
-		MaxParallel:          10,
-		SSHTimeout:           30,
-		SSHKeepAlive:         false,
-		KeepAliveDuration:    300,
-		HealthCheckInterval:  120,
-		SessionSecret:        "",  // Must be set via environment or config file
-		SessionTimeout:       480, // 8 hours default
-		InactivityTimeout:    30,  // 30 minutes default
-		LocalConnector:       false,
-		SecureCookies:        false,
-		SSOEnabled:           false,
-		SSOClientID:          "",
-		SSOClientSecret:      "",
-		SSOAuthURL:           "",
-		SSOTokenURL:          "",
-		SSOUserInfoURL:       "",
-		SSORedirectURL:       "",
-		SSOScopes:            "",
-		Version:              "1.0.0",
+		LogLevel:            "info",
+		Verbose:             false,
+		MaxParallel:         10,
+		SSHTimeout:          30,
+		SSHKeepAlive:        false,
+		KeepAliveDuration:   300,
+		HealthCheckInterval: 120,
+		SessionSecret:       "",  // Must be set via environment or config file
+		SessionTimeout:      480, // 8 hours default
+		InactivityTimeout:   30,  // 30 minutes default
+		LocalConnector:      false,
+		SecureCookies:       false,
+		SSOEnabled:          false,
+		SSOClientID:         "",
+		SSOClientSecret:     "",
+		SSOAuthURL:          "",
+		SSOTokenURL:         "",
+		SSOUserInfoURL:      "",
+		SSORedirectURL:      "",
+		SSOScopes:           "",
+		Version:             "1.0.0",
 	}
 }
 
@@ -93,9 +95,22 @@ func NewService() *Service {
 
 // Load loads configuration from file and environment
 func (s *Service) Load(cfgFile string) error {
-	if cfgFile != "" {
-		// Use config file from the flag
-		viper.SetConfigFile(cfgFile)
+	// Reset viper to prevent stale state across multiple Load calls (unit tests etc.)
+	viper.Reset()
+
+	// Determine config file path by precedence:
+	// 1. --config flag
+	// 2. ANTHESIS_CONFIG env var
+	// 3. default search paths (home/current dir)
+	configPath := cfgFile
+	if configPath == "" {
+		configPath = os.Getenv("ANTHESIS_CONFIG")
+	}
+
+	if configPath != "" {
+		// Use provided config file path
+		viper.SetConfigFile(configPath)
+		viper.SetConfigType("yaml")
 	} else {
 		// Search config in home directory and current directory
 		viper.AddConfigPath("$HOME")
@@ -104,27 +119,108 @@ func (s *Service) Load(cfgFile string) error {
 		viper.SetConfigName(".anthesis")
 	}
 
+	viper.SetEnvPrefix("ANTHESIS")
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv() // Read environment variables
 
 	// If a config file is found, read it in
 	if err := viper.ReadInConfig(); err != nil {
-		// If config file not found, create a default one
+		shouldCreate := false
 		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
-			if err := s.createDefaultConfig(cfgFile); err != nil {
+			shouldCreate = true
+		} else if configPath != "" && os.IsNotExist(err) {
+			// viper returns os.PathError for explicit config file missing
+			shouldCreate = true
+		}
+
+		if shouldCreate {
+			if err := s.createDefaultConfig(configPath); err != nil {
 				return fmt.Errorf("failed to create default config: %w", err)
 			}
 			// Now try to read the newly created config
 			if err := viper.ReadInConfig(); err != nil {
 				return fmt.Errorf("failed to read newly created config: %w", err)
 			}
-		} else {
+		}
+
+		if !shouldCreate {
 			return fmt.Errorf("failed to read config file: %w", err)
+		}
+	} else {
+		// File exists, check if critical fields are missing (e.g. session_secret)
+		if !viper.IsSet("web.session_secret") || viper.GetString("web.session_secret") == "" {
+			// A critical field is missing, update the file with defaults where needed
+			if err := s.fillMissingFields(viper.ConfigFileUsed()); err != nil {
+				// We don't necessarily want to fail if we can't write, but we should log/warn if we could have a logger
+				fmt.Printf("Warning: Failed to fill missing fields in config: %v\n", err)
+			}
+			// Re-read after filling
+			if err := viper.ReadInConfig(); err != nil {
+				return fmt.Errorf("failed to re-read config after filling missing fields: %w", err)
+			}
 		}
 	}
 
 	// Update config from viper
 	s.updateFromViper()
 
+	return nil
+}
+
+// fillMissingFields populates missing configuration fields with defaults and saves
+func (s *Service) fillMissingFields(configPath string) error {
+	// Only set defaults if they aren't already set in the existing file
+	if !viper.IsSet("log_level") {
+		viper.Set("log_level", "info")
+	}
+	if !viper.IsSet("verbose") {
+		viper.Set("verbose", false)
+	}
+	if !viper.IsSet("max_parallel") {
+		viper.Set("max_parallel", 10)
+	}
+	if !viper.IsSet("connection.ssh.timeout") {
+		viper.Set("connection.ssh.timeout", 30)
+	}
+	if !viper.IsSet("connection.ssh.keep_alive") {
+		viper.Set("connection.ssh.keep_alive", false)
+	}
+	if !viper.IsSet("connection.ssh.keep_alive_duration") {
+		viper.Set("connection.ssh.keep_alive_duration", 300)
+	}
+	if !viper.IsSet("web.health_check.interval") {
+		viper.Set("web.health_check.interval", 120)
+	}
+	if !viper.IsSet("web.session_timeout") {
+		viper.Set("web.session_timeout", 480)
+	}
+	if !viper.IsSet("web.inactivity_timeout") {
+		viper.Set("web.inactivity_timeout", 30)
+	}
+	if !viper.IsSet("security.local_connector") {
+		viper.Set("security.local_connector", false)
+	}
+	if !viper.IsSet("security.secure_cookies") {
+		viper.Set("security.secure_cookies", false)
+	}
+
+	// Always ensure session secret if missing
+	if !viper.IsSet("web.session_secret") || viper.GetString("web.session_secret") == "" {
+		secretBytes := make([]byte, 32)
+		if _, err := rand.Read(secretBytes); err != nil {
+			return fmt.Errorf("failed to generate session secret: %w", err)
+		}
+		viper.Set("web.session_secret", hex.EncodeToString(secretBytes))
+	}
+
+	// Save back if possible
+	if err := viper.WriteConfig(); err != nil {
+		// If WriteConfig fails (e.g. read-only file), we should at least warn
+		// In some environments, the file might exist but not be writable.
+		return fmt.Errorf("failed to save config with missing fields: %w", err)
+	}
+
+	fmt.Printf("Updated configuration file %s with missing required fields.\n", configPath)
 	return nil
 }
 
@@ -170,7 +266,14 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 		configPath = ".anthesis.yaml"
 	}
 
-	// Write the config file 
+	// Ensure the directory exists for requested config path
+	if dir := filepath.Dir(configPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("failed to create config directory: %w", err)
+		}
+	}
+
+	// Write the config file
 	// We use a temporary method or just standard os call if needed, but viper usually uses 0644.
 	// Let's ensure restricted permissions AFTER viper writes it if possible.
 	if err := viper.WriteConfigAs(configPath); err != nil {
