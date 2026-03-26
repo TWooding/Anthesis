@@ -11,6 +11,8 @@ This document describes the built-in modules available in Anthesis. For general 
 - `shell` -- execute shell commands
 - `transfer` -- copy files from host to remote machines
 - `user` -- manage user accounts
+- `group` -- manage user groups
+- `cron` -- manage scheduled cron jobs
 
 ## Core Modules
 
@@ -414,6 +416,115 @@ The Shell module executes shell commands on remote hosts.
     command: "echo $MY_VAR"
     environment:
       MY_VAR: "Hello from environment"
+
+# Run as different user
+
+### Group Module (`group`)
+
+The Group module manages local user groups across different operating systems.
+
+#### Configuration
+
+```yaml
+- name: ensure-group
+  module: group
+  config:
+    name: "developers"               # Required: Group name
+    state: present                   # Optional: present, absent (default: present)
+    gid: 1001                        # Optional: Group ID (Unix/macOS only)
+    system: false                    # Optional: Create a system group (Linux only)
+    members:                         # Optional: List of usernames to manage
+      - alice
+      - bob
+    append: false                    # Optional: Append to existing members (default: false)
+```
+
+#### Platform Support
+
+- **Linux**: Full support using `groupadd`, `groupmod`, and `groupdel`.
+- **macOS**: Full support using `dscl` and `dseditgroup`.
+- **Windows**: Basic support for group creation and membership using `net localgroup`.
+
+#### Examples
+
+```yaml
+# Create group (Linux/macOS)
+- name: create-app-group
+  module: group
+  config:
+    name: appgroup
+    state: present
+    gid: 1200
+
+# Ensure group absent
+- name: remove-app-group
+  module: group
+  config:
+    name: appgroup
+    state: absent
+
+# Add members to existing group (append)
+- name: add-interactive-users
+  module: group
+  config:
+    name: developers
+    state: present
+    members:
+      - alice
+      - bob
+    append: true
+```
+
+### Cron Module (`cron`)
+
+The Cron module manages scheduled tasks. It uses native crontab on Unix/macOS and Scheduled Tasks (`schtasks`) on Windows.
+
+#### Configuration
+
+```yaml
+- name: weekday-backup
+  module: cron
+  config:
+    name: backup-job                 # Required: Unique name for the task
+    state: present                   # Optional: present, absent (default: present)
+    user: root                       # Optional: User to run the task as (Unix only)
+    schedule: "0 2 * * 1-5"          # Optional: 5-field cron expression
+    # Alternatively, specify fields individually:
+    minute: "0"                      # Optional: 0-59
+    hour: "2"                        # Optional: 0-23
+    day: "*"                         # Optional: 1-31
+    month: "*"                       # Optional: 1-12
+    weekday: "1-5"                   # Optional: 0-6 (0 is Sunday)
+    job: "/usr/local/bin/backup.sh"  # Required for state: present
+```
+
+#### Idempotency
+
+On Unix systems, Anthesis adds a comment marker `# anthesis-cron-name=` to the crontab. This allows the module to identify, update, or remove its own entries without interfering with other cron jobs.
+
+#### Examples
+
+```yaml
+# Add or update cron job
+- name: schedule-daily-report
+  module: cron
+  config:
+    name: daily-report
+    state: present
+    minute: "30"
+    hour: "6"
+    day: "*"
+    month: "*"
+    weekday: "*"
+    job: "/opt/myapp/report.sh"
+
+# Remove cron job
+- name: remove-daily-report
+  module: cron
+  config:
+    name: daily-report
+    state: absent
+```
 
 # Run as different user
 - name: run-as-user

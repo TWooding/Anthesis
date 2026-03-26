@@ -115,6 +115,8 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	_ = registry.Register("shell", module.NewShellModule(compositeManager, c.logger))
 	_ = registry.Register("transfer", module.NewTransferModule(compositeManager, c.logger))
 	_ = registry.Register("user", module.NewUserModule(compositeManager, c.logger))
+	_ = registry.Register("group", module.NewGroupModule(compositeManager, c.logger))
+	_ = registry.Register("cron", module.NewCronModule(compositeManager, c.logger))
 
 	return executor.New(
 		c.logger,
