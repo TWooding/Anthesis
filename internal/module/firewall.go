@@ -22,7 +22,8 @@ type firewallHostPasswordKey struct{}
 
 // FirewallConfig represents the desired state of a firewall rule
 type FirewallConfig struct {
-	Rules []FirewallRule `yaml:"rules" json:"rules"`
+	Rules    []FirewallRule `yaml:"rules" json:"rules"`
+	Provider string         `yaml:"provider,omitempty" json:"provider,omitempty"`
 }
 
 type FirewallRule struct {
@@ -54,8 +55,22 @@ func (f *FirewallModule) Validate(config any) error {
 		return err
 	}
 
+	if cfg.Provider != "" {
+		provider := strings.ToLower(cfg.Provider)
+		if provider != "ufw" && provider != "firewalld" && provider != "iptables" {
+			return fmt.Errorf("provider must be 'ufw', 'firewalld', or 'iptables'")
+		}
+	}
+
 	if len(cfg.Rules) == 0 {
 		return fmt.Errorf("at least one firewall rule is required")
+	}
+
+	if cfg.Provider != "" {
+		provider := strings.ToLower(cfg.Provider)
+		if provider != "ufw" && provider != "firewalld" && provider != "iptables" {
+			return fmt.Errorf("provider must be 'ufw', 'firewalld', or 'iptables'")
+		}
 	}
 
 	for i, rule := range cfg.Rules {
@@ -114,7 +129,7 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, err
 	changes := []string{}
 
 	for _, rule := range cfg.Rules {
-		exists, currentAction, err := f.fetchRuleState(ctx, rule.Name, targetOS, isRemote, hostID)
+		exists, currentAction, err := f.fetchRuleState(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID)
 		if err != nil {
 			return nil, err
 		}
@@ -186,7 +201,7 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 	messages := []string{}
 
 	for _, rule := range cfg.Rules {
-		exists, currentAction, err := f.fetchRuleState(ctx, rule.Name, targetOS, isRemote, hostID)
+		exists, currentAction, err := f.fetchRuleState(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID)
 		if err != nil {
 			return nil, err
 		}
@@ -194,16 +209,16 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		switch rule.State {
 		case "present":
 			if !exists {
-				if err := f.createRule(ctx, &rule, targetOS, isRemote, hostID); err != nil {
+				if err := f.createRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
 					return nil, err
 				}
 				changed = true
 				messages = append(messages, fmt.Sprintf("Created firewall rule: %s", rule.Name))
 			} else if rule.Action != "" && !strings.EqualFold(currentAction, rule.Action) {
-				if err := f.deleteRule(ctx, rule.Name, targetOS, isRemote, hostID); err != nil {
+				if err := f.deleteRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
 					return nil, err
 				}
-				if err := f.createRule(ctx, &rule, targetOS, isRemote, hostID); err != nil {
+				if err := f.createRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
 					return nil, err
 				}
 				changed = true
@@ -211,7 +226,7 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 			}
 		case "absent":
 			if exists {
-				if err := f.deleteRule(ctx, rule.Name, targetOS, isRemote, hostID); err != nil {
+				if err := f.deleteRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
 					return nil, err
 				}
 				changed = true
@@ -241,6 +256,10 @@ func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
 	}
 
 	cfg := &FirewallConfig{}
+
+	if v, ok := m["provider"].(string); ok {
+		cfg.Provider = v
+	}
 
 	if rules, ok := m["rules"].([]interface{}); ok {
 		for _, r := range rules {
@@ -306,30 +325,72 @@ func (f *FirewallModule) getTargetOS(ctx context.Context, config any, isRemote b
 	return "linux", nil
 }
 
-func (f *FirewallModule) fetchRuleState(ctx context.Context, name, targetOS string, isRemote bool, hostID string) (bool, string, error) {
+func (f *FirewallModule) fetchRuleState(ctx context.Context, rule *FirewallRule, targetOS, provider string, isRemote bool, hostID string) (bool, string, error) {
 	lowerOS := strings.ToLower(targetOS)
 	if strings.Contains(lowerOS, "windows") {
-		return f.checkWindowsRule(ctx, name, isRemote, hostID)
+		return f.checkWindowsRule(ctx, rule.Name, isRemote, hostID)
 	}
 	if strings.Contains(lowerOS, "linux") {
-		return f.checkLinuxRule(ctx, name, isRemote, hostID)
+		return f.checkLinuxRule(ctx, rule, provider, isRemote, hostID)
 	}
 	if strings.Contains(lowerOS, "darwin") {
-		return f.checkMacOSRule(ctx, name, isRemote, hostID)
+		return f.checkMacOSRule(ctx, rule.Name, isRemote, hostID)
 	}
 	return false, "", fmt.Errorf("unsupported OS: %s", targetOS)
 }
 
-// checkLinuxRule uses ufw if available, otherwise falls back to iptables
-func (f *FirewallModule) checkLinuxRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
-	// Try ufw first
-	_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
-	if err == nil {
-		return f.checkUfwRule(ctx, name, isRemote, hostID)
+// checkLinuxRule uses ufw if available, then firewalld, otherwise falls back to iptables
+func (f *FirewallModule) checkLinuxRule(ctx context.Context, rule *FirewallRule, provider string, isRemote bool, hostID string) (bool, string, error) {
+	provider = strings.ToLower(provider)
+
+	if provider == "ufw" || provider == "" {
+		_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+		if err == nil {
+			return f.checkUfwRule(ctx, rule.Name, isRemote, hostID)
+		} else if provider == "ufw" {
+			return false, "", fmt.Errorf("provider 'ufw' specified but ufw is not available")
+		}
 	}
 
-	// Fallback to iptables
-	return f.checkIptablesRule(ctx, name, isRemote, hostID)
+	if provider == "firewalld" || provider == "" {
+		_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --version")
+		if err == nil {
+			return f.checkFirewalldRule(ctx, rule.Name, isRemote, hostID)
+		} else if provider == "firewalld" {
+			return false, "", fmt.Errorf("provider 'firewalld' specified but firewall-cmd is not available")
+		}
+	}
+
+	if provider == "iptables" || provider == "" {
+		return f.checkIptablesRule(ctx, rule.Name, isRemote, hostID)
+	}
+
+	return false, "", fmt.Errorf("unsupported or unavailable provider: %s", provider)
+}
+
+func (f *FirewallModule) checkFirewalldRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
+	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
+	cmd := "firewall-cmd --direct --get-all-rules"
+	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
+	if err != nil {
+		return false, "", err
+	}
+
+	if strings.Contains(out, marker) {
+		lines := strings.Split(out, "\n")
+		for _, line := range lines {
+			if strings.Contains(line, marker) {
+				if strings.Contains(line, "-j ACCEPT") {
+					return true, "allow", nil
+				}
+				if strings.Contains(line, "-j DROP") || strings.Contains(line, "-j REJECT") {
+					return true, "deny", nil
+				}
+			}
+		}
+		return true, "allow", nil
+	}
+	return false, "", nil
 }
 
 func (f *FirewallModule) checkUfwRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
@@ -384,12 +445,71 @@ func (f *FirewallModule) checkIptablesRule(ctx context.Context, name string, isR
 	return false, "", nil
 }
 
-func (f *FirewallModule) createLinuxRule(ctx context.Context, cfg *FirewallRule, isRemote bool, hostID string) error {
-	_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
-	if err == nil {
-		return f.createUfwRule(ctx, cfg, isRemote, hostID)
+func (f *FirewallModule) createLinuxRule(ctx context.Context, cfg *FirewallRule, provider string, isRemote bool, hostID string) error {
+	provider = strings.ToLower(provider)
+
+	if provider == "ufw" || provider == "" {
+		_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+		if err == nil {
+			return f.createUfwRule(ctx, cfg, isRemote, hostID)
+		} else if provider == "ufw" {
+			return fmt.Errorf("provider 'ufw' specified but ufw is not available")
+		}
 	}
-	return f.createIptablesRule(ctx, cfg, isRemote, hostID)
+
+	if provider == "firewalld" || provider == "" {
+		_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --version")
+		if err == nil {
+			return f.createFirewalldRule(ctx, cfg, isRemote, hostID)
+		} else if provider == "firewalld" {
+			return fmt.Errorf("provider 'firewalld' specified but firewall-cmd is not available")
+		}
+	}
+
+	if provider == "iptables" || provider == "" {
+		return f.createIptablesRule(ctx, cfg, isRemote, hostID)
+	}
+
+	return fmt.Errorf("unsupported or unavailable provider: %s", provider)
+}
+
+func (f *FirewallModule) createFirewalldRule(ctx context.Context, cfg *FirewallRule, isRemote bool, hostID string) error {
+	chain := "INPUT"
+	if strings.ToLower(cfg.Direction) == "out" {
+		chain = "OUTPUT"
+	}
+
+	target := "ACCEPT"
+	action := strings.ToLower(cfg.Action)
+	if action == "deny" {
+		target = "DROP"
+	} else if action == "reject" {
+		target = "REJECT"
+	}
+
+	parts := []string{"firewall-cmd", "--permanent", "--direct", "--add-rule", "ipv4", "filter", chain, "0"}
+	if cfg.Protocol != "" && cfg.Protocol != "any" {
+		parts = append(parts, "-p", cfg.Protocol)
+	}
+	if cfg.Port != "" {
+		parts = append(parts, "--dport", cfg.Port)
+	}
+	if cfg.Source != "" && cfg.Source != "any" {
+		parts = append(parts, "-s", cfg.Source)
+	}
+	if cfg.Destination != "" && cfg.Destination != "any" {
+		parts = append(parts, "-d", cfg.Destination)
+	}
+
+	parts = append(parts, "-j", target)
+	parts = append(parts, "-m", "comment", "--comment", fmt.Sprintf("anthesis-fw-name=%s", cfg.Name))
+
+	cmd := strings.Join(parts, " ")
+	if _, err := f.runCommand(ctx, isRemote, hostID, cmd); err != nil {
+		return err
+	}
+	_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --reload")
+	return err
 }
 
 func (f *FirewallModule) createUfwRule(ctx context.Context, cfg *FirewallRule, isRemote bool, hostID string) error {
@@ -454,12 +574,52 @@ func (f *FirewallModule) createIptablesRule(ctx context.Context, cfg *FirewallRu
 	return err
 }
 
-func (f *FirewallModule) deleteLinuxRule(ctx context.Context, name string, isRemote bool, hostID string) error {
-	_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
-	if err == nil {
-		return f.deleteUfwRule(ctx, name, isRemote, hostID)
+func (f *FirewallModule) deleteLinuxRule(ctx context.Context, rule *FirewallRule, provider string, isRemote bool, hostID string) error {
+	provider = strings.ToLower(provider)
+
+	if provider == "ufw" || provider == "" {
+		_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+		if err == nil {
+			return f.deleteUfwRule(ctx, rule.Name, isRemote, hostID)
+		} else if provider == "ufw" {
+			return fmt.Errorf("provider 'ufw' specified but ufw is not available")
+		}
 	}
-	return f.deleteIptablesRule(ctx, name, isRemote, hostID)
+
+	if provider == "firewalld" || provider == "" {
+		_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --version")
+		if err == nil {
+			return f.deleteFirewalldRule(ctx, rule.Name, isRemote, hostID)
+		} else if provider == "firewalld" {
+			return fmt.Errorf("provider 'firewalld' specified but firewall-cmd is not available")
+		}
+	}
+
+	if provider == "iptables" || provider == "" {
+		return f.deleteIptablesRule(ctx, rule.Name, isRemote, hostID)
+	}
+
+	return fmt.Errorf("unsupported or unavailable provider: %s", provider)
+}
+
+func (f *FirewallModule) deleteFirewalldRule(ctx context.Context, name string, isRemote bool, hostID string) error {
+	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
+	cmd := "firewall-cmd --direct --get-all-rules"
+	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
+	if err != nil {
+		return err
+	}
+
+	lines := strings.Split(out, "\n")
+	for _, line := range lines {
+		if strings.Contains(line, marker) {
+			args := strings.TrimSpace(line)
+			delCmd := fmt.Sprintf("firewall-cmd --permanent --direct --remove-rule %s", args)
+			f.runCommand(ctx, isRemote, hostID, delCmd)
+		}
+	}
+	_, err = f.runCommand(ctx, isRemote, hostID, "firewall-cmd --reload")
+	return err
 }
 
 func (f *FirewallModule) deleteUfwRule(ctx context.Context, name string, isRemote bool, hostID string) error {
@@ -521,13 +681,13 @@ func (f *FirewallModule) deleteIptablesRule(ctx context.Context, name string, is
 	return nil
 }
 
-func (f *FirewallModule) createRule(ctx context.Context, cfg *FirewallRule, targetOS string, isRemote bool, hostID string) error {
+func (f *FirewallModule) createRule(ctx context.Context, cfg *FirewallRule, targetOS, provider string, isRemote bool, hostID string) error {
 	lowerOS := strings.ToLower(targetOS)
 	if strings.Contains(lowerOS, "windows") {
 		return f.createWindowsRule(ctx, cfg, isRemote, hostID)
 	}
 	if strings.Contains(lowerOS, "linux") {
-		return f.createLinuxRule(ctx, cfg, isRemote, hostID)
+		return f.createLinuxRule(ctx, cfg, provider, isRemote, hostID)
 	}
 	if strings.Contains(lowerOS, "darwin") {
 		return f.createMacOSRule(ctx, cfg, isRemote, hostID)
@@ -535,16 +695,16 @@ func (f *FirewallModule) createRule(ctx context.Context, cfg *FirewallRule, targ
 	return fmt.Errorf("unsupported OS: %s", targetOS)
 }
 
-func (f *FirewallModule) deleteRule(ctx context.Context, name, targetOS string, isRemote bool, hostID string) error {
+func (f *FirewallModule) deleteRule(ctx context.Context, rule *FirewallRule, targetOS, provider string, isRemote bool, hostID string) error {
 	lowerOS := strings.ToLower(targetOS)
 	if strings.Contains(lowerOS, "windows") {
-		return f.deleteWindowsRule(ctx, name, isRemote, hostID)
+		return f.deleteWindowsRule(ctx, rule.Name, isRemote, hostID)
 	}
 	if strings.Contains(lowerOS, "linux") {
-		return f.deleteLinuxRule(ctx, name, isRemote, hostID)
+		return f.deleteLinuxRule(ctx, rule, provider, isRemote, hostID)
 	}
 	if strings.Contains(lowerOS, "darwin") {
-		return f.deleteMacOSRule(ctx, name, isRemote, hostID)
+		return f.deleteMacOSRule(ctx, rule.Name, isRemote, hostID)
 	}
 	return fmt.Errorf("unsupported OS: %s", targetOS)
 }
