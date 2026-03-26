@@ -145,6 +145,8 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 
 	// Password authentication
 	if config.Password != "" {
+		// If both private key and password are provided, the server will try them in the order added to authMethods.
+		// We already added public keys above, so password will be the fallback.
 		authMethods = append(authMethods, ssh.Password(config.Password))
 	} else if cm.interactive {
 		// Only add interactive password prompt when interactive mode is enabled

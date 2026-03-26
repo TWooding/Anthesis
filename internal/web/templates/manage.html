@@ -892,9 +892,17 @@
                     <label for="host-user">User:</label>
                     <input type="text" id="host-user">
                 </div>
+                <div class="form-group" id="host-auth-method-group">
+                    <label for="host-auth-method">Auth Method:</label>
+                    <select id="host-auth-method" onchange="toggleHostFields()">
+                        <option value="password">Password</option>
+                        <option value="key">Key</option>
+                        <option value="key+password">Key + Password</option>
+                    </select>
+                </div>
                 <div class="form-group" id="host-password-group">
                     <label for="host-password">SSH Password:</label>
-                    <input type="password" id="host-password" >
+                    <input type="password" id="host-password">
                     <small style="color: #666;">For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.</small>
                 </div>
                 <div class="form-group" id="host-sudo-password-group">
@@ -915,13 +923,6 @@
                     </div>
                     <input type="text" id="host-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
-                </div>
-                <div class="form-group" id="host-auth-method-group">
-                    <label for="host-auth-method">Auth Method:</label>
-                    <select id="host-auth-method">
-                        <option value="password">Password</option>
-                        <option value="key">Key</option>
-                    </select>
                 </div>
                 <div class="form-group">
                     <label for="host-groups">Groups:</label>
@@ -990,6 +991,14 @@
                     <label for="range-user">User:</label>
                     <input type="text" id="range-user">
                 </div>
+                <div class="form-group" id="range-auth-method-group">
+                    <label for="range-auth-method">Auth Method:</label>
+                    <select id="range-auth-method" onchange="toggleHostRangeFields()">
+                        <option value="password">Password</option>
+                        <option value="key">Key</option>
+                        <option value="key+password">Key + Password</option>
+                    </select>
+                </div>
                 <div class="form-group" id="range-password-group">
                     <label for="range-password">SSH Password:</label>
                     <input type="password" id="range-password">
@@ -1010,13 +1019,6 @@
                     </div>
                     <input type="text" id="range-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
-                </div>
-                <div class="form-group" id="range-auth-method-group">
-                    <label for="range-auth-method">Auth Method:</label>
-                    <select id="range-auth-method">
-                        <option value="password">Password</option>
-                        <option value="key">Key</option>
-                    </select>
                 </div>
                 <div class="form-group">
                     <label for="range-groups">Groups:</label>
@@ -1421,11 +1423,23 @@ steps:
                 addressGroup.style.display = 'block';
                 portGroup.style.display = 'block';
                 userGroup.style.display = 'block';
-                passwordGroup.style.display = 'block';
-                sudoPasswordGroup.style.display = 'block';
-                keyFileGroup.style.display = 'block';
                 authMethodGroup.style.display = 'block';
                 idGroup.style.display = 'block';
+
+                const authMethod = document.getElementById('host-auth-method').value;
+                if (authMethod === 'password') {
+                    passwordGroup.style.display = 'block';
+                    sudoPasswordGroup.style.display = 'block';
+                    keyFileGroup.style.display = 'none';
+                } else if (authMethod === 'key') {
+                    passwordGroup.style.display = 'none';
+                    sudoPasswordGroup.style.display = 'block';
+                    keyFileGroup.style.display = 'block';
+                } else if (authMethod === 'key+password') {
+                    passwordGroup.style.display = 'block';
+                    sudoPasswordGroup.style.display = 'block';
+                    keyFileGroup.style.display = 'block';
+                }
                 
                 // Clear defaults if they were set by switching to local
                 if (document.getElementById('host-address').value === '127.0.0.1') {
@@ -1464,10 +1478,22 @@ steps:
                 boundariesGroup.style.display = 'flex';
                 portGroup.style.display = 'block';
                 userGroup.style.display = 'block';
-                passwordGroup.style.display = 'block';
-                sudoPasswordGroup.style.display = 'block';
-                keyFileGroup.style.display = 'block';
                 authMethodGroup.style.display = 'block';
+
+                const authMethod = document.getElementById('range-auth-method').value;
+                if (authMethod === 'password') {
+                    passwordGroup.style.display = 'block';
+                    sudoPasswordGroup.style.display = 'block';
+                    keyFileGroup.style.display = 'none';
+                } else if (authMethod === 'key') {
+                    passwordGroup.style.display = 'none';
+                    sudoPasswordGroup.style.display = 'block';
+                    keyFileGroup.style.display = 'block';
+                } else if (authMethod === 'key+password') {
+                    passwordGroup.style.display = 'block';
+                    sudoPasswordGroup.style.display = 'block';
+                    keyFileGroup.style.display = 'block';
+                }
                 
                 // Clear defaults if they were set by switching to local
                 if (document.getElementById('range-prefix').value === 'localhost-') {
