@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -29,7 +30,8 @@ type FileModule struct {
 // FileConfig represents configuration for file operations
 type FileConfig struct {
 	Path       string            `yaml:"path" json:"path"`
-	State      string            `yaml:"state" json:"state"`                   // present, absent, directory, file
+	State      string            `yaml:"state" json:"state"`                   // file, directory, absent, link, hard
+	Src        string            `yaml:"src,omitempty" json:"src,omitempty"`   // Source path for link and hard states
 	Mode       string            `yaml:"mode,omitempty" json:"mode,omitempty"` // File permissions (e.g., "0644", "755")
 	Owner      string            `yaml:"owner,omitempty" json:"owner,omitempty"`
 	Group      string            `yaml:"group,omitempty" json:"group,omitempty"`
@@ -52,6 +54,9 @@ type fileHandler interface {
 	checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error)
 	resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error)
 	ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	ensureSoftLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	ensureHardLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error)
 	ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 	ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 	setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
@@ -101,9 +106,16 @@ func (f *FileModule) Validate(config any) error {
 		return diagnostic.ModuleMissingFieldError("file", "state", "file operation")
 	}
 
-	validStates := []string{"present", "absent", "directory", "file"}
+	validStates := []string{"absent", "directory", "file", "link", "hard"}
 	if !slices.Contains(validStates, state) {
 		return diagnostic.ModuleInvalidStateError("file", state, validStates)
+	}
+
+	if (state == "link" || state == "hard") {
+		src, ok := cfg["src"].(string)
+		if !ok || strings.TrimSpace(src) == "" {
+			return diagnostic.ModuleMissingFieldError("file", "src", fmt.Sprintf("state '%s'", state))
+		}
 	}
 
 	// Validate mode if provided
@@ -173,16 +185,20 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 			// If we can't check, assume we need to change
 			willChange = true
 			switch cfgCopy.State {
-			case "present", "file":
+			case "file":
 				changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfgCopy.Path))
 			case "directory":
 				changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfgCopy.Path))
 			case "absent":
 				changes = append(changes, fmt.Sprintf("Remove %s if it exists", cfgCopy.Path))
+			case "link":
+				changes = append(changes, fmt.Sprintf("Ensure symlink %s -> %s", cfgCopy.Path, cfgCopy.Src))
+			case "hard":
+				changes = append(changes, fmt.Sprintf("Ensure hard link %s => %s", cfgCopy.Path, cfgCopy.Src))
 			}
 		} else {
 			switch cfgCopy.State {
-			case "present", "file":
+			case "file":
 				if !exists {
 					changes = append(changes, fmt.Sprintf("Create file %s", cfgCopy.Path))
 					willChange = true
@@ -193,9 +209,15 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 					changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfgCopy.Path))
 				}
 				if cfgCopy.Content != "" {
-					changes = append(changes, fmt.Sprintf("Set file content for %s", cfgCopy.Path))
-					// For simplicity, assume content needs to be set if specified
-					willChange = true
+					contentDifferent, cmpErr := handler.isContentDifferent(ctx, conn, cfgCopy.Path, cfgCopy.Content)
+					if cmpErr != nil {
+						f.logger.Debug("Failed to compare file content", "path", cfgCopy.Path, "error", cmpErr)
+						changes = append(changes, fmt.Sprintf("Set file content for %s", cfgCopy.Path))
+						willChange = true
+					} else if contentDifferent {
+						changes = append(changes, fmt.Sprintf("Set file content for %s", cfgCopy.Path))
+						willChange = true
+					}
 				}
 			case "directory":
 				if !exists {
@@ -214,6 +236,12 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 				} else {
 					changes = append(changes, fmt.Sprintf("Ensure %s is absent", cfgCopy.Path))
 				}
+			case "link":
+				changes = append(changes, fmt.Sprintf("Ensure symlink %s -> %s", cfgCopy.Path, cfgCopy.Src))
+				willChange = true
+			case "hard":
+				changes = append(changes, fmt.Sprintf("Ensure hard link %s => %s", cfgCopy.Path, cfgCopy.Src))
+				willChange = true
 			}
 		}
 
@@ -291,12 +319,26 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		var message strings.Builder
 
 		switch cfgCopy.State {
-		case "present", "file":
+		case "file":
 			changed, err = handler.ensureFilePresent(ctx, conn, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
 			message.WriteString(fmt.Sprintf("File %s ensured present", cfgCopy.Path))
+
+		case "link":
+			changed, err = handler.ensureSoftLinkPresent(ctx, conn, &cfgCopy)
+			if err != nil {
+				return nil, err
+			}
+			message.WriteString(fmt.Sprintf("Symlink %s -> %s ensured present", cfgCopy.Path, cfgCopy.Src))
+
+		case "hard":
+			changed, err = handler.ensureHardLinkPresent(ctx, conn, &cfgCopy)
+			if err != nil {
+				return nil, err
+			}
+			message.WriteString(fmt.Sprintf("Hard link %s => %s ensured present", cfgCopy.Path, cfgCopy.Src))
 
 		case "directory":
 			changed, err = handler.ensureDirectoryPresent(ctx, conn, &cfgCopy)
@@ -378,6 +420,9 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 	}
 	if content, ok := configMap["content"].(string); ok {
 		cfg.Content = content
+	}
+	if src, ok := configMap["src"].(string); ok {
+		cfg.Src = src
 	}
 	if backup, ok := configMap["backup"].(bool); ok {
 		cfg.Backup = backup
@@ -464,10 +509,13 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 	if cfg.Content != "" {
 		// If it exists but not force, check if content is already there
 		if fileExists && !cfg.Force {
-			// Check if content matches (very simple check for now)
-			// Better would be a hash check, but let's do a basic one
-			// actually, if not force, we just skip it if it exists.
-			return changed, nil
+			contentDifferent, err := h.isContentDifferent(ctx, conn, cfg.Path, cfg.Content)
+			if err != nil {
+				return false, fmt.Errorf("failed to compare file content for %s: %s", cfg.Path, err)
+			}
+			if !contentDifferent {
+				return changed, nil
+			}
 		}
 
 		// Use cat << 'EOF' to avoid breaking strings with single quotes safely
@@ -486,6 +534,139 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 	}
 
 	return changed, nil
+}
+
+func (h *posixFileHandler) isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error) {
+	desiredB64 := base64.StdEncoding.EncodeToString([]byte(desiredContent))
+	quotedPath := strings.ReplaceAll(path, "'", "'\\''")
+
+	cmd := fmt.Sprintf("if [ -f '%s' ]; then if base64 -w 0 '%s' >/dev/null 2>&1; then base64 -w 0 '%s'; else base64 '%s' | tr -d '\\n'; fi; else echo '__NOT_FILE__'; fi", quotedPath, quotedPath, quotedPath, quotedPath)
+	res, err := h.execute(ctx, conn, cmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return true, fmt.Errorf("failed to read remote file content: %s", getErrorMsg(res, err))
+	}
+
+	actualB64 := strings.TrimSpace(res.Stdout)
+	if actualB64 == "__NOT_FILE__" {
+		return true, nil
+	}
+
+	return actualB64 != desiredB64, nil
+}
+
+func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	if strings.TrimSpace(cfg.Src) == "" {
+		return false, fmt.Errorf("src is required when state is 'link'")
+	}
+
+	inspectCmd := fmt.Sprintf("if [ -L '%s' ]; then echo '__LINK__'; readlink '%s'; elif [ -e '%s' ]; then echo '__EXISTS__'; else echo '__MISSING__'; fi", cfg.Path, cfg.Path, cfg.Path)
+	res, err := h.execute(ctx, conn, inspectCmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("failed to inspect symlink state for %s: %s", cfg.Path, getErrorMsg(res, err))
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	if output == "__MISSING__" {
+		dir := path.Dir(cfg.Path)
+		mkdirCmd := fmt.Sprintf("mkdir -p '%s'", dir)
+		if res, err := h.execute(ctx, conn, mkdirCmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to create directory %s: %s", dir, getErrorMsg(res, err))
+		}
+		lnCmd := fmt.Sprintf("ln -s '%s' '%s'", cfg.Src, cfg.Path)
+		if res, err := h.execute(ctx, conn, lnCmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to create symlink %s -> %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
+		}
+		return true, nil
+	}
+
+	if strings.HasPrefix(output, "__LINK__") {
+		parts := strings.SplitN(output, "\n", 2)
+		currentTarget := ""
+		if len(parts) == 2 {
+			currentTarget = strings.TrimSpace(parts[1])
+		}
+		if currentTarget == cfg.Src {
+			return false, nil
+		}
+		updateCmd := fmt.Sprintf("ln -sfn '%s' '%s'", cfg.Src, cfg.Path)
+		if res, err := h.execute(ctx, conn, updateCmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to update symlink %s -> %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
+		}
+		return true, nil
+	}
+
+	if !cfg.Force {
+		return false, fmt.Errorf("path %s exists and is not a symlink; set force: true to replace", cfg.Path)
+	}
+
+	replaceCmd := fmt.Sprintf("rm -rf '%s' && ln -s '%s' '%s'", cfg.Path, cfg.Src, cfg.Path)
+	if res, err := h.execute(ctx, conn, replaceCmd); err != nil || (res != nil && res.ExitCode != 0) {
+		return false, fmt.Errorf("failed to replace %s with symlink to %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
+	}
+
+	return true, nil
+}
+
+func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	if strings.TrimSpace(cfg.Src) == "" {
+		return false, fmt.Errorf("src is required when state is 'hard'")
+	}
+
+	checkSrcCmd := fmt.Sprintf("test -e '%s'", cfg.Src)
+	if res, err := h.execute(ctx, conn, checkSrcCmd); err != nil || res == nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("source path %s does not exist", cfg.Src)
+	}
+
+	inspectCmd := fmt.Sprintf("if [ ! -e '%s' ]; then echo '__MISSING__'; elif [ -d '%s' ]; then echo '__DIR__'; else stat -c '%%d:%%i' '%s'; stat -c '%%d:%%i' '%s'; fi", cfg.Path, cfg.Path, cfg.Src, cfg.Path)
+	res, err := h.execute(ctx, conn, inspectCmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("failed to inspect hard link state for %s: %s", cfg.Path, getErrorMsg(res, err))
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	if output == "__MISSING__" {
+		dir := path.Dir(cfg.Path)
+		mkdirCmd := fmt.Sprintf("mkdir -p '%s'", dir)
+		if res, err := h.execute(ctx, conn, mkdirCmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to create directory %s: %s", dir, getErrorMsg(res, err))
+		}
+		createCmd := fmt.Sprintf("ln '%s' '%s'", cfg.Src, cfg.Path)
+		if res, err := h.execute(ctx, conn, createCmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to create hard link %s => %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
+		}
+		return true, nil
+	}
+
+	if output == "__DIR__" {
+		if !cfg.Force {
+			return false, fmt.Errorf("path %s is a directory; set force: true to replace", cfg.Path)
+		}
+		replaceCmd := fmt.Sprintf("rm -rf '%s' && ln '%s' '%s'", cfg.Path, cfg.Src, cfg.Path)
+		if res, err := h.execute(ctx, conn, replaceCmd); err != nil || (res != nil && res.ExitCode != 0) {
+			return false, fmt.Errorf("failed to replace directory %s with hard link to %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
+		}
+		return true, nil
+	}
+
+	lines := strings.Split(output, "\n")
+	if len(lines) >= 2 {
+		srcInode := strings.TrimSpace(lines[0])
+		dstInode := strings.TrimSpace(lines[1])
+		if srcInode == dstInode {
+			return false, nil
+		}
+	}
+
+	if !cfg.Force {
+		return false, fmt.Errorf("path %s exists but is not a hard link to %s; set force: true to replace", cfg.Path, cfg.Src)
+	}
+
+	replaceCmd := fmt.Sprintf("rm -f '%s' && ln '%s' '%s'", cfg.Path, cfg.Src, cfg.Path)
+	if res, err := h.execute(ctx, conn, replaceCmd); err != nil || (res != nil && res.ExitCode != 0) {
+		return false, fmt.Errorf("failed to replace %s with hard link to %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
+	}
+
+	return true, nil
 }
 
 func (h *posixFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
@@ -672,7 +853,13 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 
 	if cfg.Content != "" {
 		if fileExists && !cfg.Force {
-			return changed, nil
+			contentDifferent, err := h.isContentDifferent(ctx, conn, cfg.Path, cfg.Content)
+			if err != nil {
+				return false, fmt.Errorf("failed to compare file content for %s: %w", cfg.Path, err)
+			}
+			if !contentDifferent {
+				return changed, nil
+			}
 		}
 
 		// Writing content using Set-Content
@@ -685,6 +872,120 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 	}
 
 	return changed, nil
+}
+
+func (h *windowsFileHandler) isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error) {
+	desiredB64 := base64.StdEncoding.EncodeToString([]byte(desiredContent))
+	quotedPath := strings.ReplaceAll(path, "'", "''")
+	cmd := fmt.Sprintf("$p = '%s'; if (Test-Path -Path $p -PathType Leaf) { $raw = Get-Content -Raw -Path $p -ErrorAction Stop; [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($raw)) } else { Write-Host '__NOT_FILE__' }", quotedPath)
+
+	res, err := h.execute(ctx, conn, cmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return true, fmt.Errorf("failed to read remote file content")
+	}
+
+	actualB64 := strings.TrimSpace(res.Stdout)
+	if actualB64 == "__NOT_FILE__" {
+		return true, nil
+	}
+
+	return actualB64 != desiredB64, nil
+}
+
+func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	if strings.TrimSpace(cfg.Src) == "" {
+		return false, fmt.Errorf("src is required when state is 'link'")
+	}
+
+	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.LinkType -eq 'SymbolicLink') { Write-Host 'LINK|' + $item.Target } else { Write-Host 'EXISTS' } } else { Write-Host 'MISSING' }", cfg.Path, cfg.Path)
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil {
+		return false, fmt.Errorf("failed to inspect symlink state on Windows: %w", err)
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	if output == "MISSING" {
+		dir := path.Dir(cfg.Path)
+		mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s' | Out-Null", dir)
+		if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
+			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
+		}
+		createCmd := fmt.Sprintf("New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Src)
+		if _, err := h.execute(ctx, conn, createCmd); err != nil {
+			return false, fmt.Errorf("failed to create symlink on Windows: %w", err)
+		}
+		return true, nil
+	}
+
+	if strings.HasPrefix(output, "LINK|") {
+		current := strings.TrimPrefix(output, "LINK|")
+		if current == cfg.Src {
+			return false, nil
+		}
+		updateCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force; New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
+		if _, err := h.execute(ctx, conn, updateCmd); err != nil {
+			return false, fmt.Errorf("failed to update symlink on Windows: %w", err)
+		}
+		return true, nil
+	}
+
+	if !cfg.Force {
+		return false, fmt.Errorf("path %s exists and is not a symbolic link; set force: true to replace", cfg.Path)
+	}
+
+	replaceCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force -Recurse; New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
+	if _, err := h.execute(ctx, conn, replaceCmd); err != nil {
+		return false, fmt.Errorf("failed to replace path with symlink on Windows: %w", err)
+	}
+
+	return true, nil
+}
+
+func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
+	if strings.TrimSpace(cfg.Src) == "" {
+		return false, fmt.Errorf("src is required when state is 'hard'")
+	}
+
+	checkSrcCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Leaf", cfg.Src)
+	res, _ := h.execute(ctx, conn, checkSrcCmd)
+	if res == nil || strings.TrimSpace(res.Stdout) != "True" {
+		return false, fmt.Errorf("source path %s does not exist or is not a file", cfg.Src)
+	}
+
+	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.PSIsContainer) { Write-Host 'DIR' } else { if ($item.LinkType -eq 'HardLink') { Write-Host 'HARD' } else { Write-Host 'FILE' } } } else { Write-Host 'MISSING' }", cfg.Path, cfg.Path)
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil {
+		return false, fmt.Errorf("failed to inspect hard link state on Windows: %w", err)
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	if output == "MISSING" {
+		dir := path.Dir(cfg.Path)
+		mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s' | Out-Null", dir)
+		if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
+			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
+		}
+		createCmd := fmt.Sprintf("New-Item -ItemType HardLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Src)
+		if _, err := h.execute(ctx, conn, createCmd); err != nil {
+			return false, fmt.Errorf("failed to create hard link on Windows: %w", err)
+		}
+		return true, nil
+	}
+
+	if output == "HARD" {
+		return false, nil
+	}
+
+	if !cfg.Force {
+		return false, fmt.Errorf("path %s exists and is not a hard link; set force: true to replace", cfg.Path)
+	}
+
+	replaceCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force -Recurse; New-Item -ItemType HardLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
+	if _, err := h.execute(ctx, conn, replaceCmd); err != nil {
+		return false, fmt.Errorf("failed to replace path with hard link on Windows: %w", err)
+	}
+
+	return true, nil
 }
 
 func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {

@@ -9,7 +9,8 @@ The File module handles file and directory operations across different operating
   module: file
   config:
     path: /etc/myapp/config.yml        # Required: File/directory path, supports wide glob patterns (e.g. /tmp/*.log)
-    state: file                        # Required: present, absent, directory, file
+    state: file                        # Required: file, absent, directory, link, hard
+    src: /etc/myapp/config.current     # Required for state: link or hard
     mode: "644"                        # Optional: File permissions (octal)
     owner: root                        # Optional: File owner (Unix only)
     group: root                        # Optional: File group (Unix only)
@@ -21,9 +22,11 @@ The File module handles file and directory operations across different operating
 
 ## States
 
-- `present` / `file`: Ensure file exists
+- `file`: Ensure file exists
 - `directory`: Ensure directory exists
 - `absent`: Remove file or directory
+- `link`: Ensure symbolic link exists at `path` and points to `src`
+- `hard`: Ensure hard link exists at `path` and points to `src` (must be a file)
 
 ## Glob Pattern Support
 
@@ -35,7 +38,7 @@ The `path` field supports standard glob patterns to manage multiple files remote
 
 **Limitations with certain states:** 
 - If using `state: absent` or updating `mode` / `owner`, the pattern matches existing resources gracefully. 
-- You cannot define creation tasks (`state: present`, `state: file`, `state: directory`) on target patterns that do not resolve to existing locations (as it lacks an exact name to create). Attempts to "ensure exist" on unmatched glob patterns will just cleanly skip as "didn't match any files".
+- You cannot define creation tasks (`state: file`, `state: directory`, `state: link`, `state: hard`) on target patterns that do not resolve to existing locations (as it lacks an exact name to create). Attempts to "ensure exist" on unmatched glob patterns will just cleanly skip as "didn't match any files".
 
 **Note:** To copy files from the local machine to remote machines, use the `transfer` module instead.
 
@@ -74,6 +77,23 @@ The `path` field supports standard glob patterns to manage multiple files remote
     content: |
       server_port=8080
       debug=false
+
+# Create or update a symbolic link
+- name: activate-current-config
+  module: file
+  config:
+    path: /etc/myapp/config.yml
+    state: link
+    src: /etc/myapp/releases/config-v2.yml
+
+# Create a hard link
+- name: create-hard-link-to-binary
+  module: file
+  config:
+    path: /usr/local/bin/myapp
+    state: hard
+    src: /opt/myapp/bin/myapp
+    force: true
 
 # Remove temporary files
 - name: cleanup-temp

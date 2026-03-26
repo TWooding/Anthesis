@@ -316,7 +316,7 @@ Manage files and directories.
   module: file
   config:
     path: /opt/myapp                 # Required: Full path
-    state: directory                 # directory, file, absent
+    state: directory                 # directory, file, absent, link, hard
     mode: "755"                      # Optional: Permissions (quoted)
     owner: root                      # Optional: Owner (Unix only)
     group: root                      # Optional: Group (Unix only)
@@ -340,12 +340,31 @@ Manage files and directories.
     path: /tmp/old-files
     state: absent
     recursive: true                  # For directories
+
+# Create a symbolic link
+- name: link-config
+  module: file
+  config:
+    path: /etc/myapp/config.yml
+    state: link
+    src: /etc/myapp/releases/config-v2.yml  # Required for link/hard
+
+# Create a hard link
+- name: link-binary
+  module: file
+  config:
+    path: /usr/local/bin/myapp
+    state: hard
+    src: /opt/myapp/bin/myapp
+    force: true
 ```
 
 **State options:**
-- `file` or `present`: Ensure file exists
+- `file`: Ensure file exists
 - `directory`: Ensure directory exists
 - `absent`: Remove file/directory
+- `link`: Ensure symbolic link points to `src`
+- `hard`: Ensure hard link points to `src`
 
 ### transfer Module
 
