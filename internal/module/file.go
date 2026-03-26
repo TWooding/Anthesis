@@ -177,6 +177,14 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 	changes := []string{}
 	willChange := false
 
+	// Precompute constant comparison values to reduce per-path repeated parsing.
+	desiredModeNormalized := ""
+	if cfg.Mode != "" {
+		desiredModeNormalized, _ = normalizeModeForCompare(cfg.Mode)
+	}
+	desiredOwner := cfg.Owner
+	desiredGroup := cfg.Group
+
 	for _, resolvedPath := range paths {
 		cfgCopy := *cfg
 		cfgCopy.Path = resolvedPath
@@ -244,24 +252,18 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 
 		// Check permissions
 		if cfgCopy.Mode != "" {
-			desiredMode, desiredErr := normalizeModeForCompare(cfgCopy.Mode)
 			currentNormalized, currentErr := normalizeModeForCompare(currentMode)
 
-			if desiredErr != nil || currentErr != nil {
-				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
-				willChange = true
-			} else if currentNormalized == "" || desiredMode != currentNormalized {
+			if currentErr != nil || desiredModeNormalized == "" || currentNormalized == "" || desiredModeNormalized != currentNormalized {
 				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
 				willChange = true
 			}
 		}
 
 		// Check ownership
-		if cfgCopy.Owner != "" || cfgCopy.Group != "" {
-			desiredOwner := cfgCopy.Owner
-			desiredGroup := cfgCopy.Group
+		if desiredOwner != "" || desiredGroup != "" {
 			if currentOwner != desiredOwner || currentGroup != desiredGroup {
-				changes = append(changes, fmt.Sprintf("Set ownership to %s:%s on %s", cfgCopy.Owner, cfgCopy.Group, cfgCopy.Path))
+				changes = append(changes, fmt.Sprintf("Set ownership to %s:%s on %s", desiredOwner, desiredGroup, cfgCopy.Path))
 				willChange = true
 			}
 		}
