@@ -654,7 +654,7 @@ func (f *FirewallModule) deleteIptablesRule(ctx context.Context, name string, is
 	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
 	// We need to find the exact rule command to delete it, or find the line number
 	for _, table := range []string{"INPUT", "OUTPUT"} {
-		cmd := fmt.Sprintf("PATH=$PATH:/usr/sbin:/sbin iptables -L %s --line-numbers", table)
+		cmd := fmt.Sprintf("PATH=$PATH:/usr/sbin:/sbin iptables -n -L %s --line-numbers", table)
 		out, err := f.runCommand(ctx, isRemote, hostID, cmd)
 		if err != nil {
 			continue
