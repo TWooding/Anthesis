@@ -60,6 +60,8 @@ The default service runs web mode using:
 - `ANTHESIS_PORT=8080`
 - `ANTHESIS_DB=/var/lib/anthesis/anthesis.db`
 
+See the [Environment Variables Reference](environment-variables.md) for a full list of available settings.
+
 Manual install paths are available in `deploy/systemd/anthesis.service` if you need to customize the unit.
 
 ## Quick Start
