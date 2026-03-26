@@ -18,6 +18,11 @@ The Shell module executes shell commands on remote hosts.
     changed_when: "stdout contains 'updated'" # Optional: Change reporting rule (always/never/expression)
 ```
 
+## Advanced behavior
+
+- `changed_when`: optional string. Supports `always`, `never`, or condition expressions evaluated against `exit_code`, `stdout`, `stderr`, and `duration_ms`.
+- `run_as`: optional string. Uses `sudo -u` on Unix-like systems. Not supported on Windows hosts.
+
 ## Examples
 
 ```yaml

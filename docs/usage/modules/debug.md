@@ -11,6 +11,11 @@ The Debug module displays messages and configuration data for testing and debugg
     message: "Hello World"  # Optional: Message to display
 ```
 
+## Behavior
+
+- `message` is optional; defaults to "Debug module executed"
+- `Plan` always reports no change side effect (for observation)
+
 ## Examples
 
 ```yaml

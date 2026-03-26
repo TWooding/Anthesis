@@ -17,6 +17,13 @@ The Group module manages local user groups across different operating systems.
       - bob
     append: false                    # Optional: Append to existing members (default: false)
 ```
+    gid: 1001                        # Optional: Group ID (Unix/macOS only)
+    system: false                    # Optional: Create a system group (Linux only)
+    members:                         # Optional: List of usernames to manage
+      - alice
+      - bob
+    append: false                    # Optional: Append to existing members (default: false)
+```
 
 ## Platform Support
 

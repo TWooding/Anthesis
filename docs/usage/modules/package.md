@@ -19,10 +19,15 @@ The Package module manages software packages across different package managers a
       - name: "nginx"                   # Required: Package name
         state: "present"                # Required: present, absent, latest
         version: "1.18.0"               # Optional: Specific version
-    update_cache: true                  # Optional: Update package cache
-    allow_restart: false                # Optional: Allow system restart during installation
-    package_manager: "auto"             # Optional: Force specific package manager
+        package_manager: "auto"         # Optional per-package override (same valid values as top level)
+    update_cache: true                  # Optional: Update package cache before check/install
+    allow_restart: false                # Optional: Allow package system-initiated restart (semantically supported)
+    package_manager: "auto"           # Optional: Force specific package manager
 ```
+
+Supported package manager values in code:
+- auto, apt, yum, dnf, pacman, zypper, brew, chocolatey, winget
+
 
 ## States
 

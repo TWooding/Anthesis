@@ -22,11 +22,16 @@ The File module handles file and directory operations across different operating
 
 ## States
 
-- `file`: Ensure file exists
-- `directory`: Ensure directory exists
-- `absent`: Remove file or directory
-- `link`: Ensure symbolic link exists at `path` and points to `src`
-- `hard`: Ensure hard link exists at `path` and points to `src` (must be a file)
+- `file`: Ensure file exists (creates parent directories if needed)
+- `directory`: Ensure directory exists (creates parent directories if needed)
+- `absent`: Remove file or directory (`recursive` controls directory recursion)
+- `link`: Ensure symbolic link exists at `path` and points to `src`; if existing path is non-symlink, set `force: true` to replace
+- `hard`: Ensure hard link exists at `path` and points to `src` (must be file); if existing path is non-hardlink, set `force: true` to replace
+
+## Additional options
+
+- `force`: Optional bool. When true, will replace existing conflicting paths for `file`, `link`, `hard`, `directory`, and `absent` operations.
+- `backup`: Optional bool. Default false. Not yet implemented in `Apply`, but validated in config.
 
 ## Glob Pattern Support
 

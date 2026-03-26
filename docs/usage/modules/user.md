@@ -34,6 +34,13 @@ The User module manages user accounts across different operating systems. It can
 - `present`: Ensure user exists (create or modify)
 - `absent`: Ensure user does not exist (delete)
 
+## Notes on behavior
+
+- Default state is `present` when omitted in module config.
+- User identity is determined by `name` and optional `uid`/`gid` updates.
+- `groups` with `append: true` will add supplementary groups; `append: false` may replace existing supplementary groups.
+- `required` fields: `name`.
+
 ## Platform Support
 
 - **Linux/Unix**: Full support using `useradd`, `usermod`, `userdel`

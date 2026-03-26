@@ -39,6 +39,7 @@ The module requires batch processing via the `rules` list, and optionally allows
 - `source`: Source IP or CIDR.
 - `destination`: Destination IP or CIDR.
 - `insert`: Boolean (`true` or `false` default). When true on iptables or ufw, forces the rule to be inserted at the top of the chain before other rules.
+- `direction`: default is `in` for inbound rules; `out` can be used for outbound rules.
 
 ## Linux Implementation
 
