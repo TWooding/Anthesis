@@ -294,6 +294,21 @@ func (c *CronModule) effectiveUnixCrontabUser(isRemote bool, hostID, requestedUs
 	return requestedUser
 }
 
+func (c *CronModule) hasExactCronMarker(line, name string) bool {
+	trim := strings.TrimSpace(line)
+	marker := cronMarker + name
+	if !strings.Contains(trim, marker) {
+		return false
+	}
+	idx := strings.Index(trim, marker)
+	endPos := idx + len(marker)
+	if endPos == len(trim) {
+		return true
+	}
+	nextChar := trim[endPos]
+	return nextChar == ' ' || nextChar == '\t'
+}
+
 func (c *CronModule) fetchUnixCronEntry(ctx context.Context, isRemote bool, hostID, user, name, hostPassword string) (bool, string, error) {
 	user = c.effectiveUnixCrontabUser(isRemote, hostID, user)
 	output, err := c.readUnixCrontab(ctx, isRemote, hostID, user, hostPassword)
@@ -304,7 +319,7 @@ func (c *CronModule) fetchUnixCronEntry(ctx context.Context, isRemote bool, host
 	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
-		if strings.Contains(trim, cronMarker+name) {
+		if c.hasExactCronMarker(trim, name) {
 			return true, trim, nil
 		}
 	}
@@ -321,7 +336,7 @@ func (c *CronModule) removeUnixCronEntry(ctx context.Context, isRemote bool, hos
 
 	keep := []string{}
 	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
-		if strings.Contains(line, cronMarker+name) {
+		if c.hasExactCronMarker(line, name) {
 			continue
 		}
 		keep = append(keep, line)
@@ -340,7 +355,7 @@ func (c *CronModule) configureCron(ctx context.Context, isRemote bool, hostID, u
 
 	filtered := []string{}
 	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
-		if strings.Contains(line, cronMarker+name) {
+		if c.hasExactCronMarker(line, name) {
 			continue
 		}
 		filtered = append(filtered, line)
