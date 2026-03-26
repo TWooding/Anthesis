@@ -13,6 +13,7 @@ This document describes the built-in modules available in Anthesis. For general 
 - `user` -- manage user accounts
 - `group` -- manage user groups
 - `cron` -- manage scheduled cron jobs
+- `firewall` -- manage cross-platform firewall rules
 
 ## Core Modules
 
@@ -525,7 +526,73 @@ On Unix systems, Anthesis adds a comment marker `# anthesis-cron-name=` to the c
     name: daily-report
     state: absent
 ```
+### Firewall Module (`firewall`)
 
+The Firewall module manages cross-platform firewall rules. It supports UFW and iptables on Linux, and `netsh advfirewall` on Windows.
+
+#### Configuration
+
+The module requires batch processing via the `rules` list.
+
+```yaml
+- name: manage-firewall
+  module: firewall
+  config:
+    rules:
+      - name: "HTTPS-Inbound"
+        state: present
+        action: allow
+        port: "443"
+        protocol: tcp
+      - name: "Block-Bad-IP"
+        state: present
+        action: deny
+        source: "1.2.3.4"
+```
+
+#### Rule Parameters
+
+- `name`: Required. Unique name for the rule.
+- `state`: `present` (default) or `absent`.
+- `action`: `allow`, `deny`, or `reject` (reject falls back to deny on UFW).
+- `direction`: `in` (default) or `out`.
+- `protocol`: `tcp`, `udp`, `icmp`, or `any` (default).
+- `port`: Port number or range (e.g., "80", "1000-2000").
+- `source`: Source IP or CIDR.
+- `destination`: Destination IP or CIDR.
+
+#### Linux Implementation
+
+The module automatically detects the available firewall tool on Linux:
+1. **UFW**: Preferred on Ubuntu/Debian. Rules are tagged with `anthesis-fw-name=<name>` in comments.
+2. **iptables**: Fallback if UFW is not found. Rules use the `-m comment` module with the same naming convention.
+
+#### Examples
+
+```yaml
+# Batch update rules
+- name: configure-firewall-baseline
+  module: firewall
+  config:
+    rules:
+      - name: "Allow-SSH"
+        action: allow
+        port: "22"
+      - name: "Allow-HTTP"
+        action: allow
+        port: "80"
+      - name: "Deny-Telnet"
+        action: deny
+        port: "23"
+
+# Remove a specific rule
+- name: cleanup-firewall
+  module: firewall
+  config:
+    rules:
+      - name: "Old-Rule"
+        state: absent
+```
 # Run as different user
 - name: run-as-user
   module: shell
