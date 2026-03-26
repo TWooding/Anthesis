@@ -344,7 +344,7 @@ func (f *FirewallModule) checkLinuxRule(ctx context.Context, rule *FirewallRule,
 	provider = strings.ToLower(provider)
 
 	if provider == "ufw" || provider == "" {
-		_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+		_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin command -v ufw")
 		if err == nil {
 			return f.checkUfwRule(ctx, rule.Name, isRemote, hostID)
 		} else if provider == "ufw" {
@@ -353,7 +353,7 @@ func (f *FirewallModule) checkLinuxRule(ctx context.Context, rule *FirewallRule,
 	}
 
 	if provider == "firewalld" || provider == "" {
-		_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --version")
+		_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin command -v firewall-cmd")
 		if err == nil {
 			return f.checkFirewalldRule(ctx, rule.Name, isRemote, hostID)
 		} else if provider == "firewalld" {
@@ -370,7 +370,7 @@ func (f *FirewallModule) checkLinuxRule(ctx context.Context, rule *FirewallRule,
 
 func (f *FirewallModule) checkFirewalldRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
 	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
-	cmd := "firewall-cmd --direct --get-all-rules"
+	cmd := "PATH=$PATH:/usr/sbin:/sbin firewall-cmd --direct --get-all-rules"
 	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
 	if err != nil {
 		return false, "", err
@@ -394,7 +394,7 @@ func (f *FirewallModule) checkFirewalldRule(ctx context.Context, name string, is
 }
 
 func (f *FirewallModule) checkUfwRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
-	cmd := "ufw status numbered"
+	cmd := "PATH=$PATH:/usr/sbin:/sbin ufw status numbered"
 	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
 	if err != nil {
 		return false, "", err
@@ -422,7 +422,7 @@ func (f *FirewallModule) checkUfwRule(ctx context.Context, name string, isRemote
 func (f *FirewallModule) checkIptablesRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
 	// Look for rule with the name in the comment
 	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
-	cmd := "iptables -S"
+	cmd := "PATH=$PATH:/usr/sbin:/sbin iptables -S"
 	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
 	if err != nil {
 		return false, "", err
@@ -449,7 +449,7 @@ func (f *FirewallModule) createLinuxRule(ctx context.Context, cfg *FirewallRule,
 	provider = strings.ToLower(provider)
 
 	if provider == "ufw" || provider == "" {
-		_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+		_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin command -v ufw")
 		if err == nil {
 			return f.createUfwRule(ctx, cfg, isRemote, hostID)
 		} else if provider == "ufw" {
@@ -458,7 +458,7 @@ func (f *FirewallModule) createLinuxRule(ctx context.Context, cfg *FirewallRule,
 	}
 
 	if provider == "firewalld" || provider == "" {
-		_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --version")
+		_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin command -v firewall-cmd")
 		if err == nil {
 			return f.createFirewalldRule(ctx, cfg, isRemote, hostID)
 		} else if provider == "firewalld" {
@@ -487,7 +487,7 @@ func (f *FirewallModule) createFirewalldRule(ctx context.Context, cfg *FirewallR
 		target = "REJECT"
 	}
 
-	parts := []string{"firewall-cmd", "--permanent", "--direct", "--add-rule", "ipv4", "filter", chain, "0"}
+	parts := []string{"PATH=$PATH:/usr/sbin:/sbin firewall-cmd", "--permanent", "--direct", "--add-rule", "ipv4", "filter", chain, "0"}
 	if cfg.Protocol != "" && cfg.Protocol != "any" {
 		parts = append(parts, "-p", cfg.Protocol)
 	}
@@ -508,7 +508,7 @@ func (f *FirewallModule) createFirewalldRule(ctx context.Context, cfg *FirewallR
 	if _, err := f.runCommand(ctx, isRemote, hostID, cmd); err != nil {
 		return err
 	}
-	_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --reload")
+	_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin firewall-cmd --reload")
 	return err
 }
 
@@ -518,7 +518,7 @@ func (f *FirewallModule) createUfwRule(ctx context.Context, cfg *FirewallRule, i
 		action = "deny"
 	}
 
-	parts := []string{"ufw", action}
+	parts := []string{"PATH=$PATH:/usr/sbin:/sbin ufw", action}
 	if cfg.Direction == "out" {
 		parts = append(parts, "out")
 	}
@@ -552,7 +552,7 @@ func (f *FirewallModule) createIptablesRule(ctx context.Context, cfg *FirewallRu
 		target = "REJECT"
 	}
 
-	parts := []string{"iptables", "-A", chain}
+	parts := []string{"PATH=$PATH:/usr/sbin:/sbin iptables", "-A", chain}
 	if cfg.Protocol != "" && cfg.Protocol != "any" {
 		parts = append(parts, "-p", cfg.Protocol)
 	}
@@ -578,7 +578,7 @@ func (f *FirewallModule) deleteLinuxRule(ctx context.Context, rule *FirewallRule
 	provider = strings.ToLower(provider)
 
 	if provider == "ufw" || provider == "" {
-		_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+		_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin command -v ufw")
 		if err == nil {
 			return f.deleteUfwRule(ctx, rule.Name, isRemote, hostID)
 		} else if provider == "ufw" {
@@ -587,7 +587,7 @@ func (f *FirewallModule) deleteLinuxRule(ctx context.Context, rule *FirewallRule
 	}
 
 	if provider == "firewalld" || provider == "" {
-		_, err := f.runCommand(ctx, isRemote, hostID, "firewall-cmd --version")
+		_, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin command -v firewall-cmd")
 		if err == nil {
 			return f.deleteFirewalldRule(ctx, rule.Name, isRemote, hostID)
 		} else if provider == "firewalld" {
@@ -604,7 +604,7 @@ func (f *FirewallModule) deleteLinuxRule(ctx context.Context, rule *FirewallRule
 
 func (f *FirewallModule) deleteFirewalldRule(ctx context.Context, name string, isRemote bool, hostID string) error {
 	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
-	cmd := "firewall-cmd --direct --get-all-rules"
+	cmd := "PATH=$PATH:/usr/sbin:/sbin firewall-cmd --direct --get-all-rules"
 	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
 	if err != nil {
 		return err
@@ -614,16 +614,16 @@ func (f *FirewallModule) deleteFirewalldRule(ctx context.Context, name string, i
 	for _, line := range lines {
 		if strings.Contains(line, marker) {
 			args := strings.TrimSpace(line)
-			delCmd := fmt.Sprintf("firewall-cmd --permanent --direct --remove-rule %s", args)
+			delCmd := fmt.Sprintf("PATH=$PATH:/usr/sbin:/sbin firewall-cmd --permanent --direct --remove-rule %s", args)
 			f.runCommand(ctx, isRemote, hostID, delCmd)
 		}
 	}
-	_, err = f.runCommand(ctx, isRemote, hostID, "firewall-cmd --reload")
+	_, err = f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin firewall-cmd --reload")
 	return err
 }
 
 func (f *FirewallModule) deleteUfwRule(ctx context.Context, name string, isRemote bool, hostID string) error {
-	out, err := f.runCommand(ctx, isRemote, hostID, "ufw status numbered")
+	out, err := f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin ufw status numbered")
 	if err != nil {
 		return err
 	}
@@ -654,7 +654,7 @@ func (f *FirewallModule) deleteIptablesRule(ctx context.Context, name string, is
 	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
 	// We need to find the exact rule command to delete it, or find the line number
 	for _, table := range []string{"INPUT", "OUTPUT"} {
-		cmd := fmt.Sprintf("iptables -L %s --line-numbers", table)
+		cmd := fmt.Sprintf("PATH=$PATH:/usr/sbin:/sbin iptables -L %s --line-numbers", table)
 		out, err := f.runCommand(ctx, isRemote, hostID, cmd)
 		if err != nil {
 			continue
@@ -673,7 +673,7 @@ func (f *FirewallModule) deleteIptablesRule(ctx context.Context, name string, is
 		}
 
 		if ruleNum != "" {
-			delCmd := fmt.Sprintf("iptables -D %s %s", table, ruleNum)
+			delCmd := fmt.Sprintf("PATH=$PATH:/usr/sbin:/sbin iptables -D %s %s", table, ruleNum)
 			_, err := f.runCommand(ctx, isRemote, hostID, delCmd)
 			return err
 		}
