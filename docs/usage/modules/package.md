@@ -1,0 +1,58 @@
+# Package Module (`package`)
+
+The Package module manages software packages across different package managers and operating systems.
+
+## Supported Package Managers
+
+- **Linux**: apt (Debian/Ubuntu), yum/dnf (RedHat/CentOS/Fedora), pacman (Arch)
+- **macOS**: Homebrew (brew)
+- **Windows**: Chocolatey (choco), Windows Package Manager (winget)
+
+## Configuration
+
+```yaml
+- name: install-packages
+  module: package
+  targets: "all"
+  config:
+    packages:                           # Required: List of packages
+      - name: "nginx"                   # Required: Package name
+        state: "present"                # Required: present, absent, latest
+        version: "1.18.0"               # Optional: Specific version
+    update_cache: true                  # Optional: Update package cache
+    allow_restart: false                # Optional: Allow system restart during installation
+    package_manager: "auto"             # Optional: Force specific package manager
+```
+
+## States
+
+- `present`: Install package if not already installed
+- `absent`: Remove package if installed
+- `latest`: Install or upgrade to latest version
+
+## Examples
+
+```yaml
+# Install multiple packages
+- name: install-dev-tools
+  module: package
+  config:
+    packages:
+      - name: git
+        state: present
+      - name: curl
+        state: present
+      - name: wget
+        state: present
+    update_cache: true
+
+# Remove unwanted packages
+- name: remove-unnecessary-packages
+  module: package
+  config:
+    packages:
+      - name: telnet
+        state: absent
+      - name: ftp
+        state: absent
+```
