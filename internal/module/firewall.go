@@ -35,6 +35,7 @@ type FirewallRule struct {
 	Port        string `yaml:"port,omitempty" json:"port,omitempty"`               // Single port or range (e.g., "80", "1000-2000")
 	Source      string `yaml:"source,omitempty" json:"source,omitempty"`           // IP or CIDR
 	Destination string `yaml:"destination,omitempty" json:"destination,omitempty"` // IP or CIDR
+	Insert      bool   `yaml:"insert,omitempty" json:"insert,omitempty"`           // Insert at top of chain/list
 }
 
 func NewFirewallModule(connManager connector.Manager, logger logger.Logger) *FirewallModule {
@@ -293,6 +294,9 @@ func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
 				if v, ok := rm["destination"].(string); ok {
 					rule.Destination = v
 				}
+				if v, ok := rm["insert"].(bool); ok {
+					rule.Insert = v
+				}
 				cfg.Rules = append(cfg.Rules, rule)
 			}
 		}
@@ -518,7 +522,11 @@ func (f *FirewallModule) createUfwRule(ctx context.Context, cfg *FirewallRule, i
 		action = "deny"
 	}
 
-	parts := []string{"PATH=$PATH:/usr/sbin:/sbin ufw", action}
+	parts := []string{"PATH=$PATH:/usr/sbin:/sbin ufw"}
+	if cfg.Insert {
+		parts = append(parts, "insert", "1")
+	}
+	parts = append(parts, action)
 	if cfg.Direction == "out" {
 		parts = append(parts, "out")
 	}
@@ -552,7 +560,12 @@ func (f *FirewallModule) createIptablesRule(ctx context.Context, cfg *FirewallRu
 		target = "REJECT"
 	}
 
-	parts := []string{"PATH=$PATH:/usr/sbin:/sbin iptables", "-A", chain}
+	mode := "-A"
+	if cfg.Insert {
+		mode = "-I"
+	}
+
+	parts := []string{"PATH=$PATH:/usr/sbin:/sbin iptables", mode, chain}
 	if cfg.Protocol != "" && cfg.Protocol != "any" {
 		parts = append(parts, "-p", cfg.Protocol)
 	}

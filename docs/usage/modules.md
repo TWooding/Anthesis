@@ -592,6 +592,7 @@ The module requires batch processing via the `rules` list, and optionally allows
 - `port`: Port number or range (e.g., "80", "1000-2000").
 - `source`: Source IP or CIDR.
 - `destination`: Destination IP or CIDR.
+- `insert`: Boolean (`true` or `false` default). When true on iptables or ufw, forces the rule to be inserted at the top of the chain before other rules.
 
 #### Linux Implementation
 
@@ -599,7 +600,9 @@ The module automatically detects the available firewall tool on Linux (if `provi
 1. **UFW**: Preferred on Ubuntu/Debian. Rules are tagged with `anthesis-fw-name=<name>` in comments.
 2. **firewalld**: Preferred on RHEL/CentOS/Fedora systems. Uses `--direct` rules mirroring iptables. 
 3. **iptables**: Fallback if UFW and firewalld are not found. Rules use the `-m comment` module with the same naming convention.
+#### Example: Pre-pending overrides
 
+When using firewalls processing rules sequentially like `iptables` and `ufw`, where you might need to insert an `allow` rule **above** an existing catch-all `deny` or `drop` rule, simply add `insert: true` to the rule. By default, rules are appended at the bottom. Note: The `insert` parameter currently only impacts `iptables` and `ufw`. 
 #### Examples
 
 ```yaml
