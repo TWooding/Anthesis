@@ -57,7 +57,7 @@ The File module handles file and directory operations across different operating
 - name: create-config-file
   module: file
   config:
-    path: /etc/myapp/config.yml        # Required: File/directory path
+    path: /etc/myapp/config.yml        # Required: File/directory path, supports wide glob patterns (e.g. /tmp/*.log)
     state: file                        # Required: present, absent, directory, file
     mode: "644"                        # Optional: File permissions (octal)
     owner: root                        # Optional: File owner (Unix only)
@@ -74,6 +74,14 @@ The File module handles file and directory operations across different operating
 - `directory`: Ensure directory exists
 - `absent`: Remove file or directory
 
+#### Glob Pattern Support
+
+The `path` field supports standard glob patterns to manage multiple files remotely at once:
+- `*` - Matches any sequence of characters (except path separator)
+- `?` - Matches any single character
+- `[abc]` - Matches any character in the set
+- `[a-z]` - Matches any character in the range
+
 **Note:** To copy files from the local machine to remote machines, use the `transfer` module instead.
 
 #### Examples
@@ -86,6 +94,20 @@ The File module handles file and directory operations across different operating
     path: /opt/myapp
     state: directory
     mode: "755"
+
+# Remove temporary files using glob patterns
+- name: cleanup-temp-all
+  module: file
+  config:
+    path: /tmp/*.tmp
+    state: absent
+
+# Update all config file permissions
+- name: secure-configs
+  module: file
+  config:
+    path: /etc/myapp/conf.d/*.conf
+    mode: "0600"
 
 # Create a configuration file
 - name: deploy-config
@@ -528,16 +550,17 @@ On Unix systems, Anthesis adds a comment marker `# anthesis-cron-name=` to the c
 ```
 ### Firewall Module (`firewall`)
 
-The Firewall module manages cross-platform firewall rules. It supports UFW and iptables on Linux, and `netsh advfirewall` on Windows.
+The Firewall module manages cross-platform firewall rules. It supports UFW, firewalld, and iptables on Linux, and `netsh advfirewall` on Windows.
 
 #### Configuration
 
-The module requires batch processing via the `rules` list.
+The module requires batch processing via the `rules` list, and optionally allows specifying the firewall backend at the configuration level.
 
 ```yaml
 - name: manage-firewall
   module: firewall
   config:
+    provider: ufw    # Optional: Force specific provider (ufw, firewalld, iptables)
     rules:
       - name: "HTTPS-Inbound"
         state: present
@@ -549,6 +572,11 @@ The module requires batch processing via the `rules` list.
         action: deny
         source: "1.2.3.4"
 ```
+
+#### Configuration Parameters
+
+- `provider`: Optional. Explicit provider for Linux (`ufw`, `firewalld`, `iptables`). Overrides automatic detection natively.
+- `rules`: Required. List of firewall rules to apply.
 
 #### Rule Parameters
 
@@ -563,9 +591,10 @@ The module requires batch processing via the `rules` list.
 
 #### Linux Implementation
 
-The module automatically detects the available firewall tool on Linux:
+The module automatically detects the available firewall tool on Linux (if `provider` is omitted):
 1. **UFW**: Preferred on Ubuntu/Debian. Rules are tagged with `anthesis-fw-name=<name>` in comments.
-2. **iptables**: Fallback if UFW is not found. Rules use the `-m comment` module with the same naming convention.
+2. **firewalld**: Preferred on RHEL/CentOS/Fedora systems. Uses `--direct` rules mirroring iptables. 
+3. **iptables**: Fallback if UFW and firewalld are not found. Rules use the `-m comment` module with the same naming convention.
 
 #### Examples
 
@@ -574,6 +603,7 @@ The module automatically detects the available firewall tool on Linux:
 - name: configure-firewall-baseline
   module: firewall
   config:
+    provider: "firewalld"
     rules:
       - name: "Allow-SSH"
         action: allow

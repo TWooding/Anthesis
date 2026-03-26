@@ -50,6 +50,7 @@ func NewFileModule(connManager connector.Manager, logger logger.Logger) *FileMod
 
 type fileHandler interface {
 	checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error)
+	resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error)
 	ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 	ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 	ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
@@ -137,75 +138,95 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 
 	handler := f.getHandler(config)
 
+	paths, err := handler.resolveGlobs(ctx, conn, cfg.Path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve path glob: %w", err)
+	}
+	if len(paths) == 0 {
+		return &PlanResult{
+			WillChange: false,
+			Changes:    []string{fmt.Sprintf("Path %s didn't match any files", cfg.Path)},
+			Details: map[string]interface{}{
+				"path":  cfg.Path,
+				"state": cfg.State,
+			},
+		}, nil
+	}
+
 	changes := []string{}
 	willChange := false
 
-	// Check current state
-	exists, isDir, currentMode, currentOwner, currentGroup, err := handler.checkCurrentState(ctx, conn, cfg.Path)
-	if err != nil {
-		f.logger.Debug("Failed to check current state", "path", cfg.Path, "error", err)
-		// If we can't check, assume we need to change
-		willChange = true
-		switch cfg.State {
-		case "present", "file":
-			changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfg.Path))
-		case "directory":
-			changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfg.Path))
-		case "absent":
-			changes = append(changes, fmt.Sprintf("Remove %s if it exists", cfg.Path))
-		}
-	} else {
-		switch cfg.State {
-		case "present", "file":
-			if !exists {
-				changes = append(changes, fmt.Sprintf("Create file %s", cfg.Path))
-				willChange = true
-			} else if isDir {
-				changes = append(changes, fmt.Sprintf("Convert directory %s to file", cfg.Path))
-				willChange = true
-			} else {
-				changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfg.Path))
-			}
-			if cfg.Content != "" {
-				changes = append(changes, "Set file content")
-				// For simplicity, assume content needs to be set if specified
-				willChange = true
-			}
-		case "directory":
-			if !exists {
-				changes = append(changes, fmt.Sprintf("Create directory %s", cfg.Path))
-				willChange = true
-			} else if !isDir {
-				changes = append(changes, fmt.Sprintf("Convert file %s to directory", cfg.Path))
-				willChange = true
-			} else {
-				changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfg.Path))
-			}
-		case "absent":
-			if exists {
-				changes = append(changes, fmt.Sprintf("Remove %s", cfg.Path))
-				willChange = true
-			} else {
-				changes = append(changes, fmt.Sprintf("Ensure %s is absent", cfg.Path))
-			}
-		}
-	}
+	for _, resolvedPath := range paths {
+		cfgCopy := *cfg
+		cfgCopy.Path = resolvedPath
 
-	// Check permissions
-	if cfg.Mode != "" {
-		if currentMode != cfg.Mode {
-			changes = append(changes, fmt.Sprintf("Set permissions to %s", cfg.Mode))
+		// Check current state
+		exists, isDir, currentMode, currentOwner, currentGroup, err := handler.checkCurrentState(ctx, conn, cfgCopy.Path)
+		if err != nil {
+			f.logger.Debug("Failed to check current state", "path", cfgCopy.Path, "error", err)
+			// If we can't check, assume we need to change
 			willChange = true
+			switch cfgCopy.State {
+			case "present", "file":
+				changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfgCopy.Path))
+			case "directory":
+				changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfgCopy.Path))
+			case "absent":
+				changes = append(changes, fmt.Sprintf("Remove %s if it exists", cfgCopy.Path))
+			}
+		} else {
+			switch cfgCopy.State {
+			case "present", "file":
+				if !exists {
+					changes = append(changes, fmt.Sprintf("Create file %s", cfgCopy.Path))
+					willChange = true
+				} else if isDir {
+					changes = append(changes, fmt.Sprintf("Convert directory %s to file", cfgCopy.Path))
+					willChange = true
+				} else {
+					changes = append(changes, fmt.Sprintf("Ensure file %s exists", cfgCopy.Path))
+				}
+				if cfgCopy.Content != "" {
+					changes = append(changes, fmt.Sprintf("Set file content for %s", cfgCopy.Path))
+					// For simplicity, assume content needs to be set if specified
+					willChange = true
+				}
+			case "directory":
+				if !exists {
+					changes = append(changes, fmt.Sprintf("Create directory %s", cfgCopy.Path))
+					willChange = true
+				} else if !isDir {
+					changes = append(changes, fmt.Sprintf("Convert file %s to directory", cfgCopy.Path))
+					willChange = true
+				} else {
+					changes = append(changes, fmt.Sprintf("Ensure directory %s exists", cfgCopy.Path))
+				}
+			case "absent":
+				if exists {
+					changes = append(changes, fmt.Sprintf("Remove %s", cfgCopy.Path))
+					willChange = true
+				} else {
+					changes = append(changes, fmt.Sprintf("Ensure %s is absent", cfgCopy.Path))
+				}
+			}
 		}
-	}
 
-	// Check ownership
-	if cfg.Owner != "" || cfg.Group != "" {
-		desiredOwner := cfg.Owner
-		desiredGroup := cfg.Group
-		if currentOwner != desiredOwner || currentGroup != desiredGroup {
-			changes = append(changes, fmt.Sprintf("Set ownership to %s:%s", cfg.Owner, cfg.Group))
-			willChange = true
+		// Check permissions
+		if cfgCopy.Mode != "" {
+			if currentMode != cfgCopy.Mode {
+				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
+				willChange = true
+			}
+		}
+
+		// Check ownership
+		if cfgCopy.Owner != "" || cfgCopy.Group != "" {
+			desiredOwner := cfgCopy.Owner
+			desiredGroup := cfgCopy.Group
+			if currentOwner != desiredOwner || currentGroup != desiredGroup {
+				changes = append(changes, fmt.Sprintf("Set ownership to %s:%s on %s", cfgCopy.Owner, cfgCopy.Group, cfgCopy.Path))
+				willChange = true
+			}
 		}
 	}
 
@@ -236,47 +257,82 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 	}
 
 	handler := f.getHandler(config)
-	changed := false
-	var message strings.Builder
 
-	switch cfg.State {
-	case "present", "file":
-		changed, err = handler.ensureFilePresent(ctx, conn, cfg)
-		if err != nil {
-			return nil, err
-		}
-		message.WriteString(fmt.Sprintf("File %s ensured present", cfg.Path))
-
-	case "directory":
-		changed, err = handler.ensureDirectoryPresent(ctx, conn, cfg)
-		if err != nil {
-			return nil, err
-		}
-		message.WriteString(fmt.Sprintf("Directory %s ensured present", cfg.Path))
-
-	case "absent":
-		changed, err = handler.ensureAbsent(ctx, conn, cfg)
-		if err != nil {
-			return nil, err
-		}
-		message.WriteString(fmt.Sprintf("Path %s ensured absent", cfg.Path))
+	paths, err := handler.resolveGlobs(ctx, conn, cfg.Path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve path glob: %w", err)
 	}
 
-	// Set permissions and ownership
-	if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" {
-		permChanged, err := handler.setPermissions(ctx, conn, cfg)
-		if err != nil {
-			return nil, err
+	if len(paths) == 0 {
+		return &ApplyResult{
+			Changed: false,
+			Message: fmt.Sprintf("Path %s didn't match any files", cfg.Path),
+			Details: map[string]interface{}{
+				"path":  cfg.Path,
+				"state": cfg.State,
+			},
+		}, nil
+	}
+
+	anyChanged := false
+	messages := []string{}
+
+	for _, resolvedPath := range paths {
+		cfgCopy := *cfg
+		cfgCopy.Path = resolvedPath
+
+		changed := false
+		var message strings.Builder
+
+		switch cfgCopy.State {
+		case "present", "file":
+			changed, err = handler.ensureFilePresent(ctx, conn, &cfgCopy)
+			if err != nil {
+				return nil, err
+			}
+			message.WriteString(fmt.Sprintf("File %s ensured present", cfgCopy.Path))
+
+		case "directory":
+			changed, err = handler.ensureDirectoryPresent(ctx, conn, &cfgCopy)
+			if err != nil {
+				return nil, err
+			}
+			message.WriteString(fmt.Sprintf("Directory %s ensured present", cfgCopy.Path))
+
+		case "absent":
+			changed, err = handler.ensureAbsent(ctx, conn, &cfgCopy)
+			if err != nil {
+				return nil, err
+			}
+			message.WriteString(fmt.Sprintf("Path %s ensured absent", cfgCopy.Path))
 		}
-		if permChanged {
-			changed = true
-			message.WriteString("; permissions updated")
+
+		// Set permissions and ownership
+		if cfgCopy.Mode != "" || cfgCopy.Owner != "" || cfgCopy.Group != "" {
+			permChanged, err := handler.setPermissions(ctx, conn, &cfgCopy)
+			if err != nil {
+				return nil, err
+			}
+			if permChanged {
+				changed = true
+				message.WriteString("; permissions updated")
+			}
 		}
+
+		if changed {
+			anyChanged = true
+			messages = append(messages, message.String())
+		}
+	}
+
+	finalMessage := "No changes made"
+	if anyChanged {
+		finalMessage = strings.Join(messages, "\n")
 	}
 
 	return &ApplyResult{
-		Changed: changed,
-		Message: message.String(),
+		Changed: anyChanged,
+		Message: finalMessage,
 		Details: map[string]interface{}{
 			"path":  cfg.Path,
 			"state": cfg.State,
@@ -332,6 +388,22 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 
 type posixFileHandler struct {
 	logger logger.Logger
+}
+
+func (h *posixFileHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
+	if !strings.ContainsAny(pattern, "*?[") {
+		return []string{pattern}, nil
+	}
+	cmd := fmt.Sprintf("for f in %s; do [ -e \"$f\" ] && echo \"$f\"; done", pattern)
+	res, err := conn.ExecuteCommand(ctx, cmd)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve glob: %w", err)
+	}
+	output := strings.TrimSpace(res.Stdout)
+	if output == "" {
+		return []string{}, nil
+	}
+	return strings.Split(output, "\n"), nil
 }
 
 func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
@@ -491,6 +563,31 @@ func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector
 
 type windowsFileHandler struct {
 	logger logger.Logger
+}
+
+func (h *windowsFileHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
+	if !strings.ContainsAny(pattern, "*?[") {
+		return []string{pattern}, nil
+	}
+	cmd := fmt.Sprintf("Resolve-Path '%s' | Select-Object -ExpandProperty Path -ErrorAction SilentlyContinue", pattern)
+	res, err := conn.ExecuteCommand(ctx, cmd)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve glob on Windows: %w", err)
+	}
+	output := strings.TrimSpace(res.Stdout)
+	if output == "" {
+		return []string{}, nil
+	}
+	// PowerShell outputs lines with \r\n
+	lines := strings.Split(output, "\r\n")
+	result := make([]string, 0, len(lines))
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			result = append(result, l)
+		}
+	}
+	return result, nil
 }
 
 func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
