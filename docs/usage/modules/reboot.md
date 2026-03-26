@@ -30,7 +30,7 @@ The Reboot module issues a reboot command to the target host and **always** wait
 - `delay` (integer, optional): Minutes to delay the reboot on Unix systems.
 - `timeout` (integer, optional): Seconds to wait before reboot on Windows; if `0`, uses `delay*60`.
 - `message` (string, optional): Message shown to users (if supported by OS command).
-- `force` (boolean, optional): Force immediate reboot where supported (`/f` on Windows, `systemctl reboot --force` on Linux).
+- `force` (boolean, optional): Force immediate reboot where supported (`/f` on Windows, `shutdown -n` on Linux).
 - `wait_timeout` (integer, optional): Maximum time in seconds to wait for host recovery (default is 300 seconds).
 
 ## Notes

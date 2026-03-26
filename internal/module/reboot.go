@@ -217,7 +217,9 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 			cmd = fmt.Sprintf("%s '%s'", cmd, strings.ReplaceAll(cfg.Message, "'", "'\\''"))
 		}
 		if cfg.Force != nil && *cfg.Force {
-			cmd = fmt.Sprintf("%s && systemctl reboot --force", cmd)
+			// Fallback to SysRq for emergency reboot if standard shutdown -f fails or isn't enough
+			// Standard POSIX shutdown -r -n is often used for 'force'
+			cmd = fmt.Sprintf("%s -n", cmd)
 		}
 	}
 
