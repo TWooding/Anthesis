@@ -18,6 +18,8 @@ type FirewallModule struct {
 	logger      logger.Logger
 }
 
+type firewallHostPasswordKey struct{}
+
 // FirewallConfig represents the desired state of a firewall rule
 type FirewallConfig struct {
 	Rules []FirewallRule `yaml:"rules" json:"rules"`
@@ -90,11 +92,16 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, err
 
 	// Extract host ID from config map if present
 	hostID := "local"
+	hostPassword := ""
 	if configMap, ok := config.(map[string]interface{}); ok {
 		if h, ok := configMap["_host"].(string); ok && h != "" {
 			hostID = h
 		}
+		if p, ok := configMap["_host_password"].(string); ok {
+			hostPassword = p
+		}
 	}
+	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostPassword)
 
 	isRemote := hostID != "local"
 	targetOS, err := f.getTargetOS(ctx, config, isRemote, hostID)
@@ -158,11 +165,16 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 
 	// Extract host ID from config map if present
 	hostID := "local"
+	hostPassword := ""
 	if configMap, ok := config.(map[string]interface{}); ok {
 		if h, ok := configMap["_host"].(string); ok && h != "" {
 			hostID = h
 		}
+		if p, ok := configMap["_host_password"].(string); ok {
+			hostPassword = p
+		}
 	}
+	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostPassword)
 
 	isRemote := hostID != "local"
 	targetOS, err := f.getTargetOS(ctx, config, isRemote, hostID)
@@ -625,6 +637,7 @@ func (f *FirewallModule) deleteMacOSRule(ctx context.Context, name string, isRem
 
 func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, cmd string) (string, error) {
 	if isRemote {
+		hostPassword, _ := ctx.Value(firewallHostPasswordKey{}).(string)
 		conn, err := f.connManager.GetConnection(hostID)
 		if err != nil {
 			return "", err
@@ -633,7 +646,30 @@ func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, 
 		if err != nil {
 			return res.Stdout + res.Stderr, err
 		}
-		return res.Stdout, nil
+
+		if res.ExitCode == 0 {
+			return res.Stdout, nil
+		}
+
+		output := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
+		lower := strings.ToLower(output)
+
+		if strings.Contains(lower, "permission denied") ||
+			strings.Contains(lower, "you must be root") ||
+			strings.Contains(lower, "operation not permitted") {
+			escConfig := connector.EscalationConfig{Method: "sudo", Password: hostPassword}
+			escRes, escErr := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+			if escErr != nil {
+				return output, escErr
+			}
+			if escRes.ExitCode == 0 {
+				return escRes.Stdout, nil
+			}
+			escOutput := strings.TrimSpace(escRes.Stdout + "\n" + escRes.Stderr)
+			return escOutput, fmt.Errorf("command failed: %s", escOutput)
+		}
+
+		return output, fmt.Errorf("command failed: %s", output)
 	}
 
 	var execCmd *exec.Cmd

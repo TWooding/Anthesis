@@ -150,6 +150,7 @@ func (g *GroupModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 
 	configMap, _ := config.(map[string]interface{})
 	hostID, hostExists := configMap["_host"].(string)
+	hostPassword, _ := configMap["_host_password"].(string)
 	targetOS := getTargetOS(configMap)
 
 	isRemote := hostExists && hostID != "localhost"
@@ -169,7 +170,12 @@ func (g *GroupModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
 
-		return g.applyRemoteGroup(ctx, conn, cfg, targetOS, exists, currentGID, currentMembers)
+		escConfig := connector.EscalationConfig{
+			Method:   "sudo",
+			Password: hostPassword,
+		}
+
+		return g.applyRemoteGroup(ctx, conn, cfg, targetOS, exists, currentGID, currentMembers, escConfig)
 	}
 
 	return g.applyLocalGroup(ctx, cfg, exists, currentGID, currentMembers)
@@ -447,7 +453,7 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 	return &ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
 }
 
-func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, exists bool, currentGID int, currentMembers []string) (*ApplyResult, error) {
+func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, exists bool, currentGID int, currentMembers []string, escConfig connector.EscalationConfig) (*ApplyResult, error) {
 	changed := false
 	messages := []string{}
 
@@ -457,15 +463,21 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 	case "present":
 		if !exists {
 			cmd := g.buildRemoteGroupAddCommand(cfg, targetOS)
-			if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-				return nil, err
+			if isWindows {
+				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+					return nil, err
+				}
+			} else {
+				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
+					return nil, err
+				}
 			}
 			changed = true
 			messages = append(messages, fmt.Sprintf("Created group %s", cfg.Name))
 		} else {
 			if cfg.GID != nil && !isWindows && *cfg.GID != currentGID {
 				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, escapeShellArg(cfg.Name))
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 					return nil, err
 				}
 				changed = true
@@ -473,7 +485,7 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 			}
 
 			if len(cfg.Members) > 0 {
-				memberChanges, err := g.syncGroupMembersRemote(ctx, conn, cfg, targetOS, currentMembers)
+				memberChanges, err := g.syncGroupMembersRemote(ctx, conn, cfg, targetOS, currentMembers, escConfig)
 				if err != nil {
 					return nil, err
 				}
@@ -492,7 +504,7 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 				}
 			} else {
 				cmd := fmt.Sprintf("groupdel %s", escapeShellArg(cfg.Name))
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 					return nil, err
 				}
 			}
@@ -666,7 +678,7 @@ func (g *GroupModule) syncGroupMembersWindowsLocal(ctx context.Context, cfg *Gro
 	return changes, nil
 }
 
-func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, currentMembers []string) ([]string, error) {
+func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, currentMembers []string, escConfig connector.EscalationConfig) ([]string, error) {
 	isWindows := strings.Contains(strings.ToLower(targetOS), "windows")
 	changes := []string{}
 
@@ -712,7 +724,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 		for _, member := range cfg.Members {
 			if !slices.Contains(currentMembers, member) {
 				cmd := fmt.Sprintf("usermod -a -G %s %s", escapeShellArg(cfg.Name), escapeShellArg(member))
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 					return nil, err
 				}
 				changes = append(changes, fmt.Sprintf("Added %s to group %s", member, cfg.Name))
@@ -724,7 +736,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 	if len(cfg.Members) > 0 {
 		memberList := strings.Join(cfg.Members, ",")
 		cmd := fmt.Sprintf("gpasswd -M %s %s", escapeShellArg(memberList), escapeShellArg(cfg.Name))
-		if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
+		if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 			return nil, err
 		}
 		changes = append(changes, fmt.Sprintf("Set group %s members to [%s]", cfg.Name, strings.Join(cfg.Members, ", ")))

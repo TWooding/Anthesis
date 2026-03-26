@@ -221,6 +221,7 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	// Get host information from config
 	hostID, hostExists := configMap["_host"].(string)
+	hostPassword, _ := configMap["_host_password"].(string)
 	targetOS, _ := configMap["_host_os_family"].(string)
 	if targetOS == "" {
 		targetOS = runtime.GOOS
@@ -247,7 +248,12 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
 
-		changed, message, results, err = u.handleRemoteUser(ctx, conn, cfg, hostID, targetOS)
+		escConfig := connector.EscalationConfig{
+			Method:   "sudo",
+			Password: hostPassword,
+		}
+
+		changed, message, results, err = u.handleRemoteUser(ctx, conn, cfg, hostID, targetOS, escConfig)
 	} else {
 		changed, message, results, err = u.handleLocalUser(ctx, cfg, targetOS)
 	}
@@ -417,9 +423,11 @@ func (u *UserModule) handleLocalUser(ctx context.Context, cfg *UserConfig, targe
 	return changed, message, results, nil
 }
 
-func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string) (bool, string, []string, error) {
+func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string, escConfig connector.EscalationConfig) (bool, string, []string, error) {
 	changed := false
 	var results []string
+
+	isWindows := strings.ToLower(targetOS) == "windows"
 
 	// Check if user exists on remote host
 	exists, _, _, _, _, _, _, err := u.checkRemoteUserState(ctx, conn, cfg.Name, targetOS)
@@ -434,15 +442,22 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 			// Create user
 			cmd := u.buildUserAddCommand(cfg, targetOS)
 			u.logger.Debug("Creating remote user", "host", hostID, "command", cmd)
-			result, err := conn.ExecuteCommand(ctx, cmd)
-			if err != nil || result.ExitCode != 0 {
-				return false, "", nil, fmt.Errorf("failed to create user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+			if isWindows {
+				result, err := conn.ExecuteCommand(ctx, cmd)
+				if err != nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to create user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				}
+			} else {
+				result, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+				if err != nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to create user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				}
 			}
 			changed = true
 			results = append(results, fmt.Sprintf("Created user %s on %s", cfg.Name, hostID))
 		} else {
 			// Modify user if needed
-			userChanged, modResults, err := u.modifyRemoteUser(ctx, conn, cfg, hostID, targetOS)
+			userChanged, modResults, err := u.modifyRemoteUser(ctx, conn, cfg, hostID, targetOS, escConfig)
 			if err != nil {
 				return false, "", nil, err
 			}
@@ -457,9 +472,16 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 			// Delete user
 			cmd := u.buildUserDelCommand(cfg, targetOS)
 			u.logger.Debug("Deleting remote user", "host", hostID, "command", cmd)
-			result, err := conn.ExecuteCommand(ctx, cmd)
-			if err != nil || result.ExitCode != 0 {
-				return false, "", nil, fmt.Errorf("failed to delete user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+			if isWindows {
+				result, err := conn.ExecuteCommand(ctx, cmd)
+				if err != nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to delete user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				}
+			} else {
+				result, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+				if err != nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to delete user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				}
 			}
 			changed = true
 			results = append(results, fmt.Sprintf("Deleted user %s from %s", cfg.Name, hostID))
@@ -532,7 +554,7 @@ func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig, targe
 	return changed, results, nil
 }
 
-func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string) (bool, []string, error) {
+func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string, escConfig connector.EscalationConfig) (bool, []string, error) {
 	changed := false
 	var results []string
 
@@ -540,9 +562,16 @@ func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connec
 	cmd := u.buildUserModCommand(cfg, targetOS)
 	if cmd != "" {
 		u.logger.Debug("Modifying remote user", "host", hostID, "command", cmd)
-		result, err := conn.ExecuteCommand(ctx, cmd)
-		if err != nil || result.ExitCode != 0 {
-			return false, nil, fmt.Errorf("failed to modify user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+		if strings.ToLower(targetOS) == "windows" {
+			result, err := conn.ExecuteCommand(ctx, cmd)
+			if err != nil || result.ExitCode != 0 {
+				return false, nil, fmt.Errorf("failed to modify user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+			}
+		} else {
+			result, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+			if err != nil || result.ExitCode != 0 {
+				return false, nil, fmt.Errorf("failed to modify user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+			}
 		}
 
 		changed = true

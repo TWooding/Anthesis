@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -88,12 +89,13 @@ func (c *CronModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 
 	configMap, _ := config.(map[string]interface{})
 	hostID, hostExists := configMap["_host"].(string)
+	hostPassword, _ := configMap["_host_password"].(string)
 	targetOS := getTargetOS(configMap)
 
 	isRemote := hostExists && hostID != "localhost"
 	isWindows := strings.Contains(strings.ToLower(targetOS), "windows")
 
-	currentExists, currentEntry, err := c.getCronState(ctx, cfg, isRemote, hostID, isWindows)
+	currentExists, currentEntry, err := c.getCronState(ctx, cfg, isRemote, hostID, isWindows, hostPassword)
 	if err != nil {
 		return nil, err
 	}
@@ -136,12 +138,13 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	configMap, _ := config.(map[string]interface{})
 	hostID, hostExists := configMap["_host"].(string)
+	hostPassword, _ := configMap["_host_password"].(string)
 	targetOS := getTargetOS(configMap)
 
 	isRemote := hostExists && hostID != "localhost"
 	isWindows := strings.Contains(strings.ToLower(targetOS), "windows")
 
-	currentExists, currentEntry, err := c.getCronState(ctx, cfg, isRemote, hostID, isWindows)
+	currentExists, currentEntry, err := c.getCronState(ctx, cfg, isRemote, hostID, isWindows, hostPassword)
 	if err != nil {
 		return nil, err
 	}
@@ -152,13 +155,13 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 	if cfg.State == "present" {
 		wantEntry := c.buildCronLine(cfg)
 		if !currentExists {
-			if err := c.configureCron(ctx, isRemote, hostID, cfg.User, cfg.Name, wantEntry); err != nil {
+			if err := c.configureCron(ctx, isRemote, hostID, cfg.User, cfg.Name, wantEntry, hostPassword); err != nil {
 				return nil, err
 			}
 			changed = true
 			messages = append(messages, fmt.Sprintf("Created cron job %s", cfg.Name))
 		} else if currentEntry != wantEntry {
-			if err := c.configureCron(ctx, isRemote, hostID, cfg.User, cfg.Name, wantEntry); err != nil {
+			if err := c.configureCron(ctx, isRemote, hostID, cfg.User, cfg.Name, wantEntry, hostPassword); err != nil {
 				return nil, err
 			}
 			changed = true
@@ -173,7 +176,7 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 					return nil, err
 				}
 			} else {
-				if err := c.removeUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name); err != nil {
+				if err := c.removeUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name, hostPassword); err != nil {
 					return nil, err
 				}
 			}
@@ -191,7 +194,6 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 	return &ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State}}, nil
 }
-
 func (c *CronModule) parseConfig(config any) (*CronConfig, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
@@ -200,35 +202,41 @@ func (c *CronModule) parseConfig(config any) (*CronConfig, error) {
 
 	cfg := &CronConfig{State: "present"}
 
-	if name, ok := configMap["name"].(string); ok {
-		cfg.Name = strings.TrimSpace(name)
+	var err error
+	if cfg.Name, err = parseOptionalStringField("cron", configMap, "name"); err != nil {
+		return nil, err
 	}
-	if state, ok := configMap["state"].(string); ok {
-		cfg.State = strings.ToLower(strings.TrimSpace(state))
+	if cfg.State, err = parseOptionalStringField("cron", configMap, "state"); err != nil {
+		return nil, err
 	}
-	if user, ok := configMap["user"].(string); ok {
-		cfg.User = strings.TrimSpace(user)
+	if cfg.User, err = parseOptionalStringField("cron", configMap, "user"); err != nil {
+		return nil, err
 	}
-	if schedule, ok := configMap["schedule"].(string); ok {
-		cfg.Schedule = strings.TrimSpace(schedule)
+	if cfg.Schedule, err = parseOptionalStringField("cron", configMap, "schedule"); err != nil {
+		return nil, err
 	}
-	if minute, ok := configMap["minute"].(string); ok {
-		cfg.Minute = strings.TrimSpace(minute)
+	if cfg.Minute, err = parseOptionalStringField("cron", configMap, "minute"); err != nil {
+		return nil, err
 	}
-	if hour, ok := configMap["hour"].(string); ok {
-		cfg.Hour = strings.TrimSpace(hour)
+	if cfg.Hour, err = parseOptionalStringField("cron", configMap, "hour"); err != nil {
+		return nil, err
 	}
-	if day, ok := configMap["day"].(string); ok {
-		cfg.Day = strings.TrimSpace(day)
+	if cfg.Day, err = parseOptionalStringField("cron", configMap, "day"); err != nil {
+		return nil, err
 	}
-	if month, ok := configMap["month"].(string); ok {
-		cfg.Month = strings.TrimSpace(month)
+	if cfg.Month, err = parseOptionalStringField("cron", configMap, "month"); err != nil {
+		return nil, err
 	}
-	if weekday, ok := configMap["weekday"].(string); ok {
-		cfg.Weekday = strings.TrimSpace(weekday)
+	if cfg.Weekday, err = parseOptionalStringField("cron", configMap, "weekday"); err != nil {
+		return nil, err
 	}
-	if job, ok := configMap["job"].(string); ok {
-		cfg.Job = strings.TrimSpace(job)
+	if cfg.Job, err = parseOptionalStringField("cron", configMap, "job"); err != nil {
+		return nil, err
+	}
+
+	cfg.State = strings.ToLower(cfg.State)
+	if cfg.State == "" {
+		cfg.State = "present"
 	}
 
 	return cfg, nil
@@ -258,20 +266,36 @@ func (c *CronModule) buildCronLine(cfg *CronConfig) string {
 	return fmt.Sprintf("%s %s %s%s", schedule, cfg.Job, " ", cronMarker+cfg.Name)
 }
 
-func (c *CronModule) getCronState(ctx context.Context, cfg *CronConfig, isRemote bool, hostID string, isWindows bool) (bool, string, error) {
+func (c *CronModule) getCronState(ctx context.Context, cfg *CronConfig, isRemote bool, hostID string, isWindows bool, hostPassword string) (bool, string, error) {
 	if isWindows {
 		return c.fetchWindowsTask(ctx, isRemote, hostID, cfg.Name)
 	}
-	return c.fetchUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name)
+	return c.fetchUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name, hostPassword)
 }
 
-func (c *CronModule) fetchUnixCronEntry(ctx context.Context, isRemote bool, hostID, user, name string) (bool, string, error) {
-	cmd := "crontab -l 2>/dev/null || true"
-	if user != "" {
-		cmd = fmt.Sprintf("crontab -l -u %s 2>/dev/null || true", escapeShellArg(user))
+// If the caller is already connected as the requested user, avoid using `crontab -u`.
+// Many systems restrict `crontab -u` to root, even for the same user.
+func (c *CronModule) effectiveUnixCrontabUser(isRemote bool, hostID, requestedUser string) string {
+	requestedUser = strings.TrimSpace(requestedUser)
+	if requestedUser == "" {
+		return ""
 	}
+	if !isRemote || c.connManager == nil {
+		return requestedUser
+	}
+	conn, err := c.connManager.GetConnection(hostID)
+	if err != nil || conn == nil {
+		return requestedUser
+	}
+	if strings.EqualFold(strings.TrimSpace(conn.User()), requestedUser) {
+		return ""
+	}
+	return requestedUser
+}
 
-	output, err := runCommand(ctx, isRemote, hostID, cmd, c.connManager)
+func (c *CronModule) fetchUnixCronEntry(ctx context.Context, isRemote bool, hostID, user, name, hostPassword string) (bool, string, error) {
+	user = c.effectiveUnixCrontabUser(isRemote, hostID, user)
+	output, err := c.readUnixCrontab(ctx, isRemote, hostID, user, hostPassword)
 	if err != nil {
 		return false, "", err
 	}
@@ -287,13 +311,9 @@ func (c *CronModule) fetchUnixCronEntry(ctx context.Context, isRemote bool, host
 	return false, "", nil
 }
 
-func (c *CronModule) removeUnixCronEntry(ctx context.Context, isRemote bool, hostID, user, name string) error {
-	cmd := "crontab -l 2>/dev/null || true"
-	if user != "" {
-		cmd = fmt.Sprintf("crontab -l -u %s 2>/dev/null || true", escapeShellArg(user))
-	}
-
-	output, err := runCommand(ctx, isRemote, hostID, cmd, c.connManager)
+func (c *CronModule) removeUnixCronEntry(ctx context.Context, isRemote bool, hostID, user, name, hostPassword string) error {
+	user = c.effectiveUnixCrontabUser(isRemote, hostID, user)
+	output, err := c.readUnixCrontab(ctx, isRemote, hostID, user, hostPassword)
 	if err != nil {
 		return err
 	}
@@ -307,18 +327,12 @@ func (c *CronModule) removeUnixCronEntry(ctx context.Context, isRemote bool, hos
 	}
 
 	newCrontab := strings.Join(keep, "\n")
-	writeCmd := fmt.Sprintf("echo '%s' | crontab -%s", escapeSingleQuotes(newCrontab), userFlag(user))
-	_, err = runCommand(ctx, isRemote, hostID, writeCmd, c.connManager)
-	return err
+	return c.writeUnixCrontab(ctx, isRemote, hostID, user, newCrontab, hostPassword)
 }
 
-func (c *CronModule) configureCron(ctx context.Context, isRemote bool, hostID, user, name, entry string) error {
-	cmd := "crontab -l 2>/dev/null || true"
-	if user != "" {
-		cmd = fmt.Sprintf("crontab -l -u %s 2>/dev/null || true", escapeShellArg(user))
-	}
-
-	output, err := runCommand(ctx, isRemote, hostID, cmd, c.connManager)
+func (c *CronModule) configureCron(ctx context.Context, isRemote bool, hostID, user, name, entry, hostPassword string) error {
+	user = c.effectiveUnixCrontabUser(isRemote, hostID, user)
+	output, err := c.readUnixCrontab(ctx, isRemote, hostID, user, hostPassword)
 	if err != nil {
 		return err
 	}
@@ -333,57 +347,168 @@ func (c *CronModule) configureCron(ctx context.Context, isRemote bool, hostID, u
 
 	filtered = append(filtered, entry)
 	newCrontab := strings.Join(filtered, "\n")
-	writeCmd := fmt.Sprintf("echo '%s' | crontab -%s", escapeSingleQuotes(newCrontab), userFlag(user))
-	_, err = runCommand(ctx, isRemote, hostID, writeCmd, c.connManager)
-	return err
+	return c.writeUnixCrontab(ctx, isRemote, hostID, user, newCrontab, hostPassword)
+}
+
+func (c *CronModule) readUnixCrontab(ctx context.Context, isRemote bool, hostID, user, hostPassword string) (string, error) {
+	cmd := "crontab -l"
+	if user != "" {
+		cmd = fmt.Sprintf("crontab -l -u %s", escapeShellArg(user))
+	}
+
+	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
+	if err != nil {
+		return "", err
+	}
+
+	if result.ExitCode == 0 {
+		return result.Stdout, nil
+	}
+
+	output := strings.TrimSpace(result.Stderr + "\n" + result.Stdout)
+	lower := strings.ToLower(output)
+	if strings.Contains(lower, "no crontab for") {
+		return "", nil
+	}
+
+	if user != "" && isRemote && isCrontabPrivilegeError(lower) {
+		esc := connector.EscalationConfig{Method: "sudo", Password: hostPassword}
+		escResult, escErr := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, &esc)
+		if escErr != nil {
+			return "", escErr
+		}
+
+		if escResult.ExitCode == 0 {
+			return escResult.Stdout, nil
+		}
+
+		escOutput := strings.TrimSpace(escResult.Stderr + "\n" + escResult.Stdout)
+		if strings.Contains(strings.ToLower(escOutput), "no crontab for") {
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to read crontab: %s", escOutput)
+	}
+
+	return "", fmt.Errorf("failed to read crontab: %s", output)
+}
+
+func (c *CronModule) writeUnixCrontab(ctx context.Context, isRemote bool, hostID, user, crontab, hostPassword string) error {
+	// crontab requires a trailing newline before EOF
+	if !strings.HasSuffix(crontab, "\n") {
+		crontab += "\n"
+	}
+
+	writeCmd := fmt.Sprintf("echo '%s' | crontab%s -", escapeSingleQuotes(crontab), userFlag(user))
+	writeResult, err := runCommandResult(ctx, isRemote, hostID, writeCmd, c.connManager, nil)
+	if err != nil {
+		return err
+	}
+	if writeResult.ExitCode == 0 {
+		return nil
+	}
+
+	output := strings.TrimSpace(writeResult.Stderr + "\n" + writeResult.Stdout)
+	if user != "" && isRemote && isCrontabPrivilegeError(strings.ToLower(output)) {
+		// The write command is a pipeline (`echo ... | crontab -u user -`).
+		// ExecuteEscalatedCommand prepends `echo 'password' | sudo -S -p '' <command>`,
+		// which makes the shell interpret the outer pipe first — crontab ends up
+		// running as the unprivileged user. Wrapping the whole pipeline in
+		// `bash -c '...'` lets sudo own the entire subshell.
+		// Base64-encoding the content keeps it safe inside the single-quoted
+		// bash -c argument (base64 output never contains single quotes).
+		encoded := base64.StdEncoding.EncodeToString([]byte(crontab))
+		sudoCmd := fmt.Sprintf("bash -c 'echo %s | base64 -d | crontab -u %s -'", encoded, user)
+		conn, connErr := c.connManager.GetConnection(hostID)
+		if connErr != nil {
+			return fmt.Errorf("failed to get connection: %w", connErr)
+		}
+		escConfig := connector.EscalationConfig{Method: "sudo", Password: hostPassword}
+		escResult, escErr := conn.ExecuteEscalatedCommand(ctx, sudoCmd, escConfig)
+		if escErr != nil {
+			return escErr
+		}
+		if escResult.ExitCode == 0 {
+			return nil
+		}
+		escOutput := strings.TrimSpace(escResult.Stderr + "\n" + escResult.Stdout)
+		return fmt.Errorf("failed to write crontab: %s", escOutput)
+	}
+
+	return fmt.Errorf("failed to write crontab: %s", output)
+}
+
+func isCrontabPrivilegeError(output string) bool {
+	return strings.Contains(output, "must be privileged to use -u") ||
+		strings.Contains(output, "not allowed to use this program") ||
+		strings.Contains(output, "permission denied")
 }
 
 func (c *CronModule) fetchWindowsTask(ctx context.Context, isRemote bool, hostID, name string) (bool, string, error) {
 	cmd := fmt.Sprintf("schtasks /Query /TN %s /FO LIST /V", escapeShellArg(name))
-	output, err := runCommand(ctx, isRemote, hostID, cmd, c.connManager)
+	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
 	if err != nil {
-		if strings.Contains(strings.ToLower(output), "cannot find the file specified") || strings.Contains(strings.ToLower(output), "does not exist") {
+		return false, "", err
+	}
+
+	output := result.Stdout + result.Stderr
+	if result.ExitCode != 0 {
+		lower := strings.ToLower(output)
+		if strings.Contains(lower, "cannot find the file specified") || strings.Contains(lower, "does not exist") {
 			return false, "", nil
 		}
-		return false, "", err
+		return false, "", fmt.Errorf("schtasks query failed: %s", strings.TrimSpace(output))
 	}
 	return true, output, nil
 }
 
 func (c *CronModule) removeWindowsTask(ctx context.Context, isRemote bool, hostID, name string) error {
 	cmd := fmt.Sprintf("schtasks /Delete /TN %s /F", escapeShellArg(name))
-	_, err := runCommand(ctx, isRemote, hostID, cmd, c.connManager)
-	return err
+	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		output := strings.TrimSpace(result.Stdout + result.Stderr)
+		return fmt.Errorf("schtasks delete failed: %s", output)
+	}
+	return nil
 }
 
-func runCommand(ctx context.Context, isRemote bool, hostID, cmd string, connManager connector.Manager) (string, error) {
+func runCommandResult(ctx context.Context, isRemote bool, hostID, cmd string, connManager connector.Manager, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
 	if isRemote {
 		if connManager == nil {
-			return "", fmt.Errorf("connection manager is not initialized")
+			return nil, fmt.Errorf("connection manager is not initialized")
 		}
 		conn, err := connManager.GetConnection(hostID)
 		if err != nil {
-			return "", fmt.Errorf("failed to get connection: %w", err)
+			return nil, fmt.Errorf("failed to get connection: %w", err)
 		}
-		result, err := conn.ExecuteCommand(ctx, cmd)
-		if err != nil {
-			return "", err
+		if escConfig != nil {
+			return conn.ExecuteEscalatedCommand(ctx, cmd, *escConfig)
 		}
-		return result.Stdout, nil
+		return conn.ExecuteCommand(ctx, cmd)
 	}
 
 	var execCmd *exec.Cmd
 	if strings.EqualFold(runtime.GOOS, "windows") {
-		execCmd = exec.CommandContext(ctx, "cmd", "/C", cmd)
+		execCmd = exec.CommandContext(ctx, "powershell", "-Command", cmd)
 	} else {
 		execCmd = exec.CommandContext(ctx, "sh", "-c", cmd)
 	}
+
 	out, err := execCmd.CombinedOutput()
+	exitCode := 0
 	if err != nil {
-		// Non-zero exit may be normal for missing crontab; we still return output.
-		return string(out), nil
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return nil, fmt.Errorf("failed to execute local command: %w", err)
+		}
 	}
-	return string(out), nil
+
+	// Best-effort split: local CombinedOutput doesn't separate stdout/stderr.
+	combined := string(out)
+	return &connector.CommandResult{ExitCode: exitCode, Stdout: combined, Stderr: combined, Duration: 0}, nil
 }
 
 func userFlag(user string) string {
