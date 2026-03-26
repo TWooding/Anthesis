@@ -1,5 +1,8 @@
 # Anthesis Roadmap
 
+## Architecture & Core
+- **Control Plane & Data Plane Separation**: Formalize the boundary between the orchestrator (control plane) and execution nodes/agents (data plane) to improve scalability and security.
+- **Pluggable Inventory System**: Implement a generic inventory provider interface to support multiple sources (Static YAML, DHCP/IPAM, Cloud Discovery, CMDB) with dynamic recovery.
 
 ## State Management Enhancements
 
@@ -14,7 +17,6 @@
 **Planned Features:**
 - Secrets management integration (HashiCorp Vault, AWS Secrets Manager)
 - Audit logging for all operations
-- Role-based access control (RBAC) for multi-user environments
 - Encrypted configuration storage
 
 ## Multi-Cloud & Hybrid Support
