@@ -207,10 +207,11 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		}
 	} else {
 		// POSIX reboot command
+		// We use sync to ensure all data is written to disk before the reset
 		if cfg.Delay > 0 {
-			cmd = fmt.Sprintf("shutdown -r +%d", cfg.Delay)
+			cmd = fmt.Sprintf("sync && shutdown -r +%d", cfg.Delay)
 		} else {
-			cmd = "shutdown -r now"
+			cmd = "sync && shutdown -r now"
 		}
 		if cfg.Message != "" {
 			cmd = fmt.Sprintf("%s '%s'", cmd, strings.ReplaceAll(cfg.Message, "'", "'\\''"))
