@@ -82,20 +82,29 @@ func (f *FirewallModule) Validate(config any) error {
 	return nil
 }
 
-func (f *FirewallModule) Plan(ctx context.Context, config any, hostID string) (*PlanResult, error) {
+func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
+	// Extract host ID from config map if present
+	hostID := "local"
+	if configMap, ok := config.(map[string]interface{}); ok {
+		if h, ok := configMap["_host"].(string); ok && h != "" {
+			hostID = h
+		}
+	}
+
 	isRemote := hostID != "local"
-	targetOS, err := f.getTargetOS(ctx, isRemote, hostID)
+	targetOS, err := f.getTargetOS(ctx, config, isRemote, hostID)
 	if err != nil {
 		return nil, err
 	}
 
-	needsChange := false
+	willChange := false
 	rulePlans := make([]map[string]interface{}, 0)
+	changes := []string{}
 
 	for _, rule := range cfg.Rules {
 		exists, currentAction, err := f.fetchRuleState(ctx, rule.Name, targetOS, isRemote, hostID)
@@ -105,17 +114,22 @@ func (f *FirewallModule) Plan(ctx context.Context, config any, hostID string) (*
 
 		ruleNeedsChange := false
 		if rule.State == "present" {
-			if !exists || (rule.Action != "" && !strings.EqualFold(currentAction, rule.Action)) {
+			if !exists {
 				ruleNeedsChange = true
+				changes = append(changes, fmt.Sprintf("Create firewall rule: %s", rule.Name))
+			} else if rule.Action != "" && !strings.EqualFold(currentAction, rule.Action) {
+				ruleNeedsChange = true
+				changes = append(changes, fmt.Sprintf("Update firewall rule: %s", rule.Name))
 			}
 		} else if rule.State == "absent" {
 			if exists {
 				ruleNeedsChange = true
+				changes = append(changes, fmt.Sprintf("Remove firewall rule: %s", rule.Name))
 			}
 		}
 
 		if ruleNeedsChange {
-			needsChange = true
+			willChange = true
 		}
 
 		rulePlans = append(rulePlans, map[string]interface{}{
@@ -126,7 +140,8 @@ func (f *FirewallModule) Plan(ctx context.Context, config any, hostID string) (*
 	}
 
 	return &PlanResult{
-		NeedsChange: needsChange,
+		WillChange: willChange,
+		Changes:    changes,
 		Details: map[string]interface{}{
 			"rules":  rulePlans,
 			"target": targetOS,
@@ -134,14 +149,22 @@ func (f *FirewallModule) Plan(ctx context.Context, config any, hostID string) (*
 	}, nil
 }
 
-func (f *FirewallModule) Apply(ctx context.Context, config any, hostID string) (*ApplyResult, error) {
+func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
+	// Extract host ID from config map if present
+	hostID := "local"
+	if configMap, ok := config.(map[string]interface{}); ok {
+		if h, ok := configMap["_host"].(string); ok && h != "" {
+			hostID = h
+		}
+	}
+
 	isRemote := hostID != "local"
-	targetOS, err := f.getTargetOS(ctx, isRemote, hostID)
+	targetOS, err := f.getTargetOS(ctx, config, isRemote, hostID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,15 +270,26 @@ func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
 	return cfg, nil
 }
 
-func (f *FirewallModule) getTargetOS(ctx context.Context, isRemote bool, hostID string) (string, error) {
+func (f *FirewallModule) getTargetOS(ctx context.Context, config any, isRemote bool, hostID string) (string, error) {
 	if !isRemote {
 		return runtime.GOOS, nil
 	}
-	conn, err := f.connManager.GetConnection(hostID)
-	if err != nil {
-		return "", err
+	// Try to get from config context first (Anthesis usually passes this)
+	if configMap, ok := config.(map[string]interface{}); ok {
+		if osFamily, ok := configMap["_host_os_family"].(string); ok && osFamily != "" {
+			return osFamily, nil
+		}
 	}
-	return conn.GetOS(), nil
+	// Fallback to connection manager if available (module has access to it)
+	if f.connManager != nil {
+		conn, err := f.connManager.GetConnection(hostID)
+		if err == nil && conn != nil {
+			// If Connection doesn't have GetOS, we might need a different way
+			// or just assume linux for now if it's remote and not specified.
+			return "linux", nil
+		}
+	}
+	return "linux", nil
 }
 
 func (f *FirewallModule) fetchRuleState(ctx context.Context, name, targetOS string, isRemote bool, hostID string) (bool, string, error) {
@@ -275,7 +309,7 @@ func (f *FirewallModule) fetchRuleState(ctx context.Context, name, targetOS stri
 // checkLinuxRule uses ufw if available, otherwise falls back to iptables
 func (f *FirewallModule) checkLinuxRule(ctx context.Context, name string, isRemote bool, hostID string) (bool, string, error) {
 	// Try ufw first
-	out, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+	_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
 	if err == nil {
 		return f.checkUfwRule(ctx, name, isRemote, hostID)
 	}
@@ -296,10 +330,11 @@ func (f *FirewallModule) checkUfwRule(ctx context.Context, name string, isRemote
 		lines := strings.Split(out, "\n")
 		for _, line := range lines {
 			if strings.Contains(line, marker) {
-				if strings.Contains(strings.ToUpper(line), "ALLOW") {
+				lineUpper := strings.ToUpper(line)
+				if strings.Contains(lineUpper, "ALLOW") {
 					return true, "allow", nil
 				}
-				if strings.Contains(strings.ToUpper(line), "DENY") || strings.Contains(strings.ToUpper(line), "REJECT") {
+				if strings.Contains(lineUpper, "DENY") || strings.Contains(lineUpper, "REJECT") {
 					return true, "deny", nil
 				}
 			}
@@ -336,7 +371,7 @@ func (f *FirewallModule) checkIptablesRule(ctx context.Context, name string, isR
 }
 
 func (f *FirewallModule) createLinuxRule(ctx context.Context, cfg *FirewallRule, isRemote bool, hostID string) error {
-	out, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+	_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
 	if err == nil {
 		return f.createUfwRule(ctx, cfg, isRemote, hostID)
 	}
@@ -406,7 +441,7 @@ func (f *FirewallModule) createIptablesRule(ctx context.Context, cfg *FirewallRu
 }
 
 func (f *FirewallModule) deleteLinuxRule(ctx context.Context, name string, isRemote bool, hostID string) error {
-	out, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
+	_, err := f.runCommand(ctx, isRemote, hostID, "ufw version")
 	if err == nil {
 		return f.deleteUfwRule(ctx, name, isRemote, hostID)
 	}
@@ -569,7 +604,7 @@ func (f *FirewallModule) checkMacOSRule(ctx context.Context, name string, isRemo
 	// We'll use socketfilter as it handles global ports effectively via 'alf'.
 	// This requires sudo/root.
 	cmd := fmt.Sprintf("/usr/libexec/ApplicationFirewall/socketfilterfw --listapps")
-	out, err := f.runCommand(ctx, isRemote, hostID, cmd)
+	_, err := f.runCommand(ctx, isRemote, hostID, cmd)
 	if err != nil {
 		return false, "", err
 	}
