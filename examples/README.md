@@ -83,6 +83,12 @@ Security configuration
 - SSH hardening
 - Service configuration
 
+### [sysctl-hardening.yaml](sysctl-hardening.yaml)
+Linux kernel hardening and tuning
+- Runtime sysctl settings
+- Persistent sysctl configuration
+- Optional post-write reload
+
 ## How to Run Examples
 
 1. **Review the playbook**:

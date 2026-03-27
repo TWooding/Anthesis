@@ -1,0 +1,23 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: sysctl-hardening
+  version: "1.0.0"
+  description: Configure baseline Linux kernel settings
+
+targets:
+  - all
+
+steps:
+  - name: configure-sysctl-baseline
+    module: sysctl
+    config:
+      params:
+        net.ipv4.ip_forward: "0"
+        net.ipv4.conf.all.accept_redirects: "0"
+        net.ipv4.conf.default.accept_redirects: "0"
+        net.ipv4.conf.all.send_redirects: "0"
+        net.ipv4.conf.default.send_redirects: "0"
+      persist: true
+      reload: true
+      config_file: /etc/sysctl.d/99-anthesis.conf
