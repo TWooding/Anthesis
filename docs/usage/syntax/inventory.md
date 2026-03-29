@@ -1,0 +1,123 @@
+# Inventory Syntax
+
+## Minimal Inventory
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: my-inventory
+  description: "My inventory description"
+
+hosts:
+  - hostname: server1
+    address: 192.168.1.10
+    user: admin
+```
+
+**Required fields:**
+- `apiVersion`: Must be `anthesis/v1`
+- `kind`: Must be `Inventory`
+- `metadata.name`: Unique name for this inventory
+- `metadata.description`: Description of this inventory
+- `hosts`: List of hosts
+- `hosts[].hostname`: Unique identifier for the host (range expansion supported: `host-[01..05]`)
+- `hosts[].address`: IP address or hostname
+- `hosts[].user`: SSH/WinRM username
+- `hosts[].connector_type`: ssh, winrm, or local
+- `hosts[].auth_method`: ssh_key, password, or agent
+- `hosts[].key_file`: Path to SSH key file (if ssh_key auth)
+- `hosts[].password`: Optional password for auth_method password
+- `hosts[].sudo_password`: Optional sudo elevation password
+- `hosts[].tags`: Optional key/value tags for selector matching
+- `hosts[].groups`: Optional list of group names for explicit grouping
+
+## Complete Inventory Structure
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+
+metadata:
+  name: production-env               # Inventory name
+  description: "Prod servers"        # Required: Description
+  version: "1.0.0"                   # Optional
+  labels:                            # Optional: For filtering
+    environment: production
+    team: platform
+
+hosts:
+  - hostname: web-01                 # Unique host ID
+    address: 192.168.1.10            # IP or hostname
+    port: 22                         # SSH port (default: 22)
+    user: admin                      # Username for connection
+    connector_type: ssh              # ssh, winrm, or local
+    auth_method: ssh_key             # ssh_key, password, or agent
+    key_file: ~/.ssh/id_rsa          # Path to SSH key
+    password: supersecret            # Optional for password auth
+    sudo_password: supersecret       # Optional sudo elevation
+    tags:
+      role: web
+      env: production
+    groups:                          # Optional: Host groups
+      - webservers
+      - production
+    metadata:                        # Optional: Custom data
+      datacenter: us-east-1
+      role: web
+
+groups:
+  webservers:                        # Group name
+    selector:                        # Match hosts by criteria (array of strings)
+      - "role=web"
+    vars:                            # Group variables
+      nginx_port: 80
+      ssl_enabled: true
+```
+
+## Host Connection Types
+
+**SSH Connection (Linux/macOS):**
+```yaml
+hosts:
+  - hostname: linux-server
+    address: 10.0.1.10
+    port: 22
+    user: ubuntu
+    connector_type: ssh              # Default
+    auth_method: ssh_key             # Recommended
+    key_file: ~/.ssh/id_rsa
+```
+
+**Password Authentication:**
+```yaml
+hosts:
+  - hostname: legacy-server
+    address: 10.0.1.20
+    user: admin
+    connector_type: ssh
+    auth_method: password
+    password: "your-password"        # Not recommended for production
+```
+
+**WinRM Connection (Windows):**
+```yaml
+hosts:
+  - hostname: windows-server
+    address: 10.0.1.30
+    port: 5986
+    user: Administrator
+    connector_type: winrm
+    password: "windows-password"
+    metadata:
+      winrm_use_https: "true"
+      winrm_insecure: "false"
+```
+
+**Local Execution:**
+```yaml
+hosts:
+  - hostname: localhost
+    address: 127.0.0.1
+    connector_type: local
+```

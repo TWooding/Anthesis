@@ -78,7 +78,7 @@ Located in [`internal/ssh/`](../../internal/ssh/):
 - `connection.go` -- core SSH connection implementation
 - `adapter.go` -- adapter implementing the generic connector interfaces
 
-Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../usage/syntax-guide.md#host-connection-types) for configuration examples.
+Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../usage/syntax/index.md#host-connection-types) for configuration examples.
 
 ### WinRM Connector
 

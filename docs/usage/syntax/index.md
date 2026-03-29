@@ -1,0 +1,150 @@
+# Syntax Guide
+
+Complete reference for Anthesis playbook and inventory syntax.
+
+This section covers the syntax requirements and capabilities for playbooks, inventories, variables, and common workflows.
+
+*   [Playbook Syntax](playbook.md) - Learn how to define tasks and structure playbooks.
+*   [Inventory Syntax](inventory.md) - Learn how to set up targeting and hosts.
+*   [Host Range Syntax](ranges.md) - Manage multiple hosts efficiently with numeric ranges.
+*   [Selector Syntax](selectors.md) - Organize hosts dynamically.
+*   [Variables and Facts](variables.md) - Understanding runtime facts, register conditions, and conditional execution.
+*   [Examples](examples.md) - Ready-to-go snippets and examples spanning multi-server deployments and mixed environments.
+- `target`: Optionally override the upper-level target allowing the step to execute only against that exact host or group name
+- `depends_on`: List of step names that must complete first
+- `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
+- `register`: Variable name to store the step's result
+- `config`: Configuration specific to the chosen module
+
+## Inventory Syntax
+
+### Minimal Inventory
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: my-inventory
+  description: "My inventory description"
+
+hosts:
+  - hostname: server1
+    address: 192.168.1.10
+    user: admin
+```
+
+**Required fields:**
+- `apiVersion`: Must be `anthesis/v1`
+- `kind`: Must be `Inventory`
+- `metadata.name`: Unique inventory name
+- `metadata.description`: Description of this inventory
+- `hosts`: List of hosts
+- `hosts[].hostname`: Unique identifier for the host (can use range syntax `[start..end]`)
+- `hosts[].address`: IP address or hostname
+- `hosts[].user`: (Optional) SSH/WinRM username
+- `hosts[].password`: (Optional) Login password or SSH passphrase
+- `hosts[].sudo_password`: (Optional) User's sudo authorization password
+- `hosts[].tags`: (Optional) Key-value pairs for quick filtering
+- `hosts[].groups`: (Optional) Static list of groups this host belongs to
+
+### Complete Inventory Structure
+
+```yaml
+apiVersion: anthesis/v1
+kind: Inventory
+
+metadata:
+  name: production-env               # Inventory name
+  description: "Prod servers"        # Required: Description
+  version: "1.0.0"                   # Optional
+  labels:                            # Optional: For filtering
+    environment: production
+    team: platform
+
+hosts:
+  - hostname: web-01                 # Unique host ID (can contain ranges)
+    address: 192.168.1.10            # IP or hostname
+    port: 22                         # SSH port (default: 22)
+    user: admin                      # Username for connection
+    password: Password123!           # SSH or WinRM Password
+    sudo_password: adminpassword     # Password required for elevation
+    connector_type: ssh              # ssh, winrm, or local
+    auth_method: ssh_key             # ssh_key, password, or agent
+    key_file: ~/.ssh/id_rsa          # Path to SSH private key
+    tags:                            # Tags array mostly used for selectors 
+      role: web
+    groups:                          # Optional: Host groups (static layout)
+      - webservers
+      - production
+    metadata:                        # Optional: Custom data for variables context
+      datacenter: us-east-1
+
+groups:
+  webservers:                        # Group name
+    selector:                        # Match hosts by criteria (array of strings)
+      - "role=web"
+    vars:                            # Group variables
+      nginx_port: 80
+      ssl_enabled: true
+    scaling:                         # Optional scaling settings (max/min size validation)
+      min: 1
+      max: 10
+      auto: true
+    constraints:                     # Array of conditions that must be fulfilled
+      - "memory > 4gb"
+```
+
+## Module Configuration
+
+See `docs/usage/modules.md` for module-level details. Core playbook structure is:
+
+- `module`: debug, file, package, service, shell, transfer, etc.
+- `config`: module-specific option map.
+- `when`: condition expressions using facts and variables.
+- `depends_on`: step ordering.
+- `register`: capture output metadata.
+
+### Playbook Lifecycle
+
+- `anthesis plan <playbook> --inventories <inventory>` preview changes
+- `anthesis apply <playbook> --inventories <inventory>` apply changes
+
+### Conditional Execution
+
+Use `when` for branch selection:
+
+```yaml
+- name: only-linux
+  module: shell
+  when: "facts.os == 'Linux'"
+  config:
+    command: "echo linux"
+```
+
+### Variables
+
+Use `vars` at playbook-level, inventory-level, or host-level. User-defined variables are referenced as:
+
+```yaml
+{{ app_user }}
+{{ facts.os }}
+{{ step_var.stdout }}
+
+## See Also
+- [Selectors](selectors.md)
+- [Ranges](ranges.md)
+```
+
+### Basics Checklist
+
+- Always include `apiVersion: anthesis/v1` and `kind: Playbook`.
+- Use valid `module` values and their `config` blocks.
+- Use `targets` to select inventories/groups/hosts.
+- Use glob patterns in `file` module paths for multi-target operations.
+
+## Next Steps
+
+- [Modules](../modules.md)
+- [Usage](../usage.md)
+- [Error Guide](../error-guide.md)
+

@@ -129,7 +129,7 @@ Use these examples as templates:
 
 ## Documentation
 
-- **[Syntax Guide](../docs/usage/syntax-guide.md)**: Complete syntax reference
+- **[Syntax Guide](../docs/usage/syntax/index.md)**: Complete syntax reference
 - **[Modules Guide](../docs/usage/modules.md)**: All available modules
 - **[Usage Guide](../docs/usage/usage.md)**: CLI commands and options
 - **[Connector Architecture](../docs/contributing/connector-architecture.md)**: SSH/WinRM/local setup
@@ -137,7 +137,7 @@ Use these examples as templates:
 ## Need Help?
 
 If you're stuck:
-1. Check the [Syntax Guide](../docs/usage/syntax-guide.md)
+1. Check the [Syntax Guide](../docs/usage/syntax/index.md)
 2. Review similar examples in this directory
 3. Use `--verbose` flag to see detailed logs
 4. Check the [Troubleshooting](../docs/usage/usage.md#troubleshooting) section

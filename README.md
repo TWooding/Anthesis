@@ -58,7 +58,7 @@ sudo ./scripts/install-systemd.sh
 
 For full details and manual installation steps, see the [Usage Guide](docs/usage/usage.md#run-as-a-systemd-service-linux).
 
-**Next steps**: Read the [Syntax Guide](docs/usage/syntax-guide.md) to learn all features.
+**Next steps**: Read the [Syntax Guide](docs/usage/syntax/index.md) to learn all features.
 
 ## Features
 
@@ -107,7 +107,7 @@ Anthesis follows a modular architecture with clear separation of concerns. See [
 
 ### Playbooks
 
-Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/usage/syntax-guide.md) for complete syntax reference and examples.
+Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/usage/syntax/index.md) for complete syntax reference and examples.
 
 ### Modules
 

@@ -908,7 +908,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 					WithNote(fmt.Sprintf("Step: %s", stepName)).
 					WithNote(fmt.Sprintf("Error: %v", err)).
 					WithRelatedError(diagnostic.ErrCodeVariableNotFound).
-					WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables")
+					WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#using-variables")
 			}
 			return ModuleResult{
 				StepName:     stepName,

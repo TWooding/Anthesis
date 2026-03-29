@@ -82,7 +82,7 @@ error[E001]: failed to parse playbook YAML
    |
   = note: YAML parsing failed: invalid character ' ' in identifier
   = help: Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#yaml-basics
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#yaml-basics
 ```
 
 ### Module Not Found (E100)
@@ -150,7 +150,7 @@ error[E500]: variable 'result' not found
    |
   = note: Context: conditional execution in step 'check-status'
   = help: Variables must be defined before use. Use the 'register' field to save output from a previous step, or check for typos in the variable name.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#variables
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#variables
 ```
 
 ## Common Fixes

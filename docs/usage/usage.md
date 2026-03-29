@@ -1,6 +1,6 @@
 # Usage Guide
 
-> For playbook and inventory syntax, see the [Syntax Guide](syntax-guide.md).
+> For playbook and inventory syntax, see the [Syntax Guide](syntax/index.md).
 
 ## Installation
 
@@ -66,7 +66,7 @@ Manual install paths are available in `deploy/systemd/anthesis.service` if you n
 
 ## Quick Start
 
-See the [Syntax Guide](syntax-guide.md) for detailed instructions on creating playbooks and inventories. The examples below assume you have created a playbook file named `playbook.yaml` and an inventory file named `inventory.yaml`.
+See the [Syntax Guide](syntax/index.md) for detailed instructions on creating playbooks and inventories. The examples below assume you have created a playbook file named `playbook.yaml` and an inventory file named `inventory.yaml`.
 
 **Run the playbook**:
 
@@ -78,7 +78,7 @@ anthesis apply playbook.yaml --plan
 anthesis apply playbook.yaml --inventories inventory.yaml
 ```
 
-> **Tip:** You can combine the inventory and playbook into a single file using YAML document separators (`---`). See the [Syntax Guide](syntax-guide.md#example-4-mixed-configuration-file) for details.
+> **Tip:** You can combine the inventory and playbook into a single file using YAML document separators (`---`). See the [Syntax Guide](syntax/index.md#example-4-mixed-configuration-file) for details.
 
 ## Command Reference
 
@@ -224,7 +224,7 @@ anthesis --version
 
 ## Playbook and Inventory Structure
 
-For detailed information on Playbook structure, Inventory management, variables, and system facts, please refer to the [Syntax Guide](syntax-guide.md).
+For detailed information on Playbook structure, Inventory management, variables, and system facts, please refer to the [Syntax Guide](syntax/index.md).
 
 ## Configuration
 
@@ -269,7 +269,7 @@ export ANTHESIS_SSH_DEFAULT_USER=ubuntu
 
 ## Examples
 
-For complete examples of web server setup, multi-environment deployment, and more, check the `examples/` directory in the repository or the [Syntax Guide](syntax-guide.md#complete-examples).
+For complete examples of web server setup, multi-environment deployment, and more, check the `examples/` directory in the repository or the [Syntax Guide](syntax/index.md#complete-examples).
 
 ## Troubleshooting
 

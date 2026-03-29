@@ -1,0 +1,39 @@
+# Web Dashboard & Management
+
+Anthesis includes a powerful built-in **Web UI Server** to visualize, manage, and schedule configurations across your infrastructure.
+
+## Starting the Web Server
+
+You can initiate the Web UI by running the `anthesis web` command:
+
+```bash
+# Start web server on default port 8080
+anthesis web
+
+# Start web server on a custom port 3000
+anthesis web --port 3000
+```
+
+By default, the web dashboard binds to port `8080` and creates an SQLite database `anthesis.db` in your system path (e.g., `/var/lib/anthesis/anthesis.db` in systemd setups).
+
+## Features overview
+
+### 1. Dashboard & Monitoring
+View an overview of recent operations, hosts connected, applied playbooks, and general system health from a unified GUI console.
+
+### 2. Scheduled Jobs & Automation
+Through the web dashboard, you can automate playbook executions leveraging **Cron expressions**. Instead of manually executing `anthesis apply` or relying strictly on [Agent Mode](agent-mode.md), the internal job scheduler centrally coordinates automated pushes across fleets of servers.
+
+### 3. Role-Based Access Control (RBAC)
+The built-in SQLite database tracks user authentication and roles to ensure secure operations. Features include:
+- **User Management**: Add, remove, and manage valid user sessions.
+- **Roles & Permissions**: Fine-grained access control ensuring users only see/act on authorized segments.
+- **Authentication**: Supports session-based authentication that persists across logins, handling credentials securely. 
+
+### 4. Credential Management (Vault Integration)
+Anthesis allows administrators to securely encrypt and decrypt connection credentials. Using an AES-based credential cipher, sensitive passwords, private SSH keys, and tokens are encrypted before saving, meaning raw secrets are never left exposed in the application database layer.
+
+## Integration with Systemd
+For production environments, the included `scripts/install-systemd.sh` helper automatically runs Anthesis in **Web Mode**, making it available upon boot using standard Linux service configurations.
+
+For configuring integration with external databases or changing UI port definitions, refer to the `ANTHESIS_` prefix section inside the [Environment Variables Guide](environment-variables.md).

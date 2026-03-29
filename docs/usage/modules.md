@@ -1,6 +1,6 @@
 # Modules
 
-This document describes the built-in modules available in Anthesis. For general playbook and step syntax, see the [Syntax Guide](syntax-guide.md).
+This document describes the built-in modules available in Anthesis. For general playbook and step syntax, see the [Syntax Guide](syntax/index.md).
 
 ## Available Modules
 

@@ -25,7 +25,7 @@ error[E004]: unsupported apiVersion: anthesis/v2
    |
   = note: Currently, only 'anthesis/v1' is supported.
   = help: Change 'apiVersion: anthesis/v2' to 'apiVersion: anthesis/v1'
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#api-version
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#api-version
 ```
 
 **What it shows**: Clear indication of the wrong value, what's expected, and exactly how to fix it.
@@ -50,7 +50,7 @@ error[E003]: required field 'metadata.version' is missing
   2 | kind: Playbook
    |
   = help: Add the required field 'metadata.version' to your playbook.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#playbook-structure
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#playbook-structure
 ```
 
 **What it shows**: Identifies the exact missing field and tells you where to add it.
@@ -119,7 +119,7 @@ error[E001]: failed to parse playbook YAML
   = note: YAML parsing failed: yaml: line 14: found unexpected end of stream
   = help: Check your YAML syntax. Common issues include incorrect indentation, 
          missing colons, or invalid values.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#yaml-basics
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#yaml-basics
 ```
 
 **What it shows**: Pinpoints the YAML parsing issue and suggests common causes.
@@ -172,7 +172,7 @@ error[E004]: unsupported apiVersion: anthesis/v2
    |
   = note: Currently, only 'anthesis/v1' is supported.
   = help: Change 'apiVersion: anthesis/v2' to 'apiVersion: anthesis/v1'
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#api-version
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#api-version
 ```
 
 **Benefits**:
@@ -273,7 +273,7 @@ error[E009]: target 'nonexistent-inventory' not found in any inventory
          Available inventories: production, staging
          Available groups: webservers, databases, appservers
          Available hosts: web01, web02, db01, db02, db03, ... and 5 more
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#targets
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#targets
 ```
 
 **What it shows**: Shows which target is invalid in the error message and lists all available options (inventories, groups, hosts) to help you choose the correct ones. For single invalid targets, avoids repetition.
@@ -303,7 +303,7 @@ error[E009]: 2 targets not found in any inventory
          Available inventories: production, staging
          Available groups: webservers, databases, appservers
          Available hosts: web01, web02, db01, db02, db03, ... and 5 more
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax-guide.md#targets
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#targets
 ```
 
 **What it shows**: When you have multiple invalid targets, the error shows the count in the message and lists which specific targets are invalid in the notes. Valid targets (like 'localhost') don't appear in the error.
