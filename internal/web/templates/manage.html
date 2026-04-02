@@ -744,11 +744,10 @@
                     <small style="color: #666;">How often to check host reachability (minimum 10 seconds).</small>
                 </div>
                 <div class="form-group">
-                    <label for="setting-enable-local">Enable Local Connector:</label>
-                    <input type="checkbox" id="setting-enable-local" {{if .Config.LocalConnector}}checked{{end}}
+                    <label for="setting-disallow-local">Deny Local Execution:</label>
+                    <input type="checkbox" id="setting-disallow-local" {{if .Config.DisallowLocal}}checked{{end}}
                         style="width: auto;">
-                    <small style="color: #dc3545; display: block;">⚠️ WARNING: Enabling this allows playbooks to run
-                        commands directly on the server running Anthesis.</small>
+                    <small style="color: #dc3545; display: block;">⚠️ WARNING: Enabling this blocks all localhost and self-host execution paths, including remote connector attempts that resolve to this machine.</small>
                 </div>
                 <!-- SSO / OAuth2 Settings -->
                 <h3>Single Sign-On (SSO)</h3>
@@ -2389,7 +2388,7 @@ steps:
                     SSHKeepAlive: document.getElementById('setting-ssh-keepalive').checked,
                     KeepAliveDuration: parseInt(document.getElementById('setting-keepalive-duration').value),
                     HealthCheckInterval: parseInt(document.getElementById('setting-health-check-interval').value),
-                    LocalConnector: document.getElementById('setting-enable-local').checked
+                    DisallowLocal: document.getElementById('setting-disallow-local').checked
                 };
                 // Append SSO fields (client secret is NOT sent from the UI)
                 data.SSOEnabled = document.getElementById('setting-sso-enabled').checked;

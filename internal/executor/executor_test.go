@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,7 +54,7 @@ func TestExecuteModule_AllHostsFail_DiagnosticContainsIndividualErrors(t *testin
 		connector.ConnectionTypeLocal: &dummyManager{},
 		connector.ConnectionTypeSSH:   &dummyManager{},
 		connector.ConnectionTypeWinRM: &dummyManager{},
-	}, 1)
+	}, 1, false)
 
 	// make two hosts to exercise the "multiple host" path
 	hosts := []*inventory.Host{{ID: "h1"}, {ID: "h2"}}
@@ -85,4 +86,53 @@ func TestExecuteModule_AllHostsFail_DiagnosticContainsIndividualErrors(t *testin
 	}
 	assert.True(t, foundH1, "note for host h1 should be present")
 	assert.True(t, foundH2, "note for host h2 should be present")
+}
+
+func TestGetConnectionManagerAndConfig_DisallowLocal(t *testing.T) {
+	reg := module.NewRegistry()
+	exec := New(logger.New(), nil, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyManager{},
+	}, 1, true)
+
+	host := &inventory.Host{
+		ID:            "localhost",
+		Address:       "127.0.0.1",
+		ConnectorType: string(connector.ConnectionTypeSSH),
+	}
+
+	_, _, err := exec.getConnectionManagerAndConfig(host)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "security.disallow_local")
+}
+
+func TestTargetResolver_Resolve_DisallowLocal(t *testing.T) {
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	resolver := NewTargetResolver(invMgr, logger.New(), true)
+
+	_, err := resolver.Resolve(&playbook.Playbook{Targets: []string{"localhost"}})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "disallow_local")
+}
+
+func TestTargetResolver_Resolve_DisallowLocalByHostName(t *testing.T) {
+	hostname, err := os.Hostname()
+	assert.NoError(t, err)
+
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	err = invMgr.AddInventoryConfig(&inventory.InventoryConfig{
+		Metadata: inventory.Metadata{Name: "local-inv"},
+		Hosts: []inventory.Host{{
+			ID:            hostname,
+			Address:       hostname,
+			Port:          22,
+			User:          "test",
+			ConnectorType: string(connector.ConnectionTypeSSH),
+		}},
+	})
+	assert.NoError(t, err)
+
+	resolver := NewTargetResolver(invMgr, logger.New(), true)
+	_, err = resolver.Resolve(&playbook.Playbook{Targets: []string{hostname}})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "disallow_local")
 }

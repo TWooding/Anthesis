@@ -46,6 +46,7 @@ type Executor struct {
 	factsCollector      *FactsCollector
 	resolvedAddresses   map[string]string
 	resolvedAddrMutex   sync.RWMutex
+	disallowLocal       bool
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -103,6 +104,7 @@ func New(
 	registry *module.Registry,
 	connManagers map[connector.ConnectionType]connector.Manager,
 	maxParallel int,
+	disallowLocal bool,
 ) *Executor {
 	exec := &Executor{
 		logger:              logger,
@@ -110,11 +112,12 @@ func New(
 		maxParallel:         maxParallel,
 		invMgr:              invMgr,
 		connManagers:        connManagers,
-		targetResolver:      NewTargetResolver(invMgr, logger),
+		targetResolver:      NewTargetResolver(invMgr, logger, disallowLocal),
 		conditionEvaluator:  condition.NewConditionEvaluator(logger),
 		variableSubstitutor: NewVariableSubstitutor(logger),
 		factsCollector:      NewFactsCollector(logger),
 		resolvedAddresses:   make(map[string]string),
+		disallowLocal:       disallowLocal,
 	}
 
 	logger.Debug("Created executor", "maxParallel", maxParallel)
@@ -140,7 +143,7 @@ func (e *Executor) registerPlaybookVars(pb *playbook.Playbook) {
 // Deprecated: Use TargetResolver.Resolve instead
 func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
 	logger := logger.New()
-	resolver := NewTargetResolver(invMgr, logger)
+	resolver := NewTargetResolver(invMgr, logger, false)
 	return resolver.Resolve(pb)
 }
 
@@ -512,6 +515,11 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
 	}
 
+	// Disallow local execution when configured.
+	if e.disallowLocal && e.targetResolver.isHostLocal(host) {
+		return nil, connector.ConnectionConfig{}, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
+	}
+
 	// Perform decryption for the password if one is provided
 	var decryptedPassword string
 	if host.Password != "" {
@@ -618,6 +626,11 @@ func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) 
 
 	_, err = manager.Connect(connectCtx, config)
 
+	// If local targeting is explicitly denied, reject even if the host appears local
+	if e.disallowLocal && e.targetResolver.isHostLocal(host) {
+		return fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
+	}
+
 	// If it's a local connection, it's always reachable, except on an actual error forming connection
 	if host.ConnectorType == string(connector.ConnectionTypeLocal) || host.ID == "localhost" {
 		return nil
@@ -637,6 +650,10 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 	connManager, exists := e.connManagers[connType]
 	if !exists {
 		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
+	}
+
+	if e.disallowLocal && e.targetResolver.isHostLocal(host) {
+		return nil, connector.ConnectionConfig{}, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
 	}
 
 	// Perform JIT decryption for the password if one is provided

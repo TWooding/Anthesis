@@ -654,7 +654,7 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	}
 
 	// Validate targets exist in inventory
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
 	_, err = resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -747,7 +747,7 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	}
 
 	// Validate targets exist in inventory
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
 	_, err = resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -998,7 +998,7 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 	}
 
 	// Validate targets exist in inventory
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
 	_, err = resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -2234,7 +2234,7 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 	}
 
 	// Validate targets before starting execution
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
 	hosts, err := resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -2444,7 +2444,7 @@ func (s *Server) PlanPlaybook(c *gin.Context) {
 	}
 
 	// Resolve targets so we can inspect connector types
-	planResolver := executor.NewTargetResolver(s.inventoryManager, s.logger)
+	planResolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
 	hosts, err := planResolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)

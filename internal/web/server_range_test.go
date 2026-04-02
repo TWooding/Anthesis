@@ -34,7 +34,7 @@ func makeTestServer(t *testing.T) *Server {
 	// include local manager so executor initialization succeeds
 	connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(log)
 	registry := module.NewRegistry()
-	exec := executor.New(log, invMgr, registry, connManagers, cfg.Get().MaxParallel)
+	exec := executor.New(log, invMgr, registry, connManagers, cfg.Get().MaxParallel, false)
 
 	s := NewServer(log, "0", ":memory:", invMgr, exec, cfg)
 	return s

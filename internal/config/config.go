@@ -37,8 +37,8 @@ type Config struct {
 	InactivityTimeout int    // inactivity timeout in minutes (0 = disabled)
 
 	// Security
-	LocalConnector bool // allow local connector type
-	SecureCookies  bool // set Secure flag on session cookies (requires HTTPS)
+	DisallowLocal bool // deny local execution via any connector
+	SecureCookies bool // set Secure flag on session cookies (requires HTTPS)
 
 	// Single Sign-On (OAuth2) configuration
 	SSOEnabled      bool
@@ -65,10 +65,10 @@ func DefaultConfig() *Config {
 		KeepAliveDuration:   300,
 		HealthCheckInterval: 120,
 		SessionSecret:       "",  // Must be set via environment or config file
-		SessionTimeout:      480, // 8 hours default
-		InactivityTimeout:   30,  // 30 minutes default
-		LocalConnector:      false,
-		SecureCookies:       false,
+		SessionTimeout:    480, // 8 hours default
+		InactivityTimeout: 30,  // 30 minutes default
+		DisallowLocal:     false,
+		SecureCookies:    false,
 		SSOEnabled:          false,
 		SSOClientID:         "",
 		SSOClientSecret:     "",
@@ -197,8 +197,8 @@ func (s *Service) fillMissingFields(configPath string) error {
 	if !viper.IsSet("web.inactivity_timeout") {
 		viper.Set("web.inactivity_timeout", 30)
 	}
-	if !viper.IsSet("security.local_connector") {
-		viper.Set("security.local_connector", false)
+	if !viper.IsSet("security.disallow_local") {
+		viper.Set("security.disallow_local", false)
 	}
 	if !viper.IsSet("security.secure_cookies") {
 		viper.Set("security.secure_cookies", false)
@@ -245,7 +245,7 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	viper.Set("web.session_timeout", 480)
 	viper.Set("web.inactivity_timeout", 30)
 	viper.Set("web.health_check.interval", 120)
-	viper.Set("security.local_connector", false)
+	viper.Set("security.disallow_local", false)
 	viper.Set("security.secure_cookies", false)
 	// SSO defaults (disabled)
 	viper.Set("web.sso.enabled", false)
@@ -328,8 +328,8 @@ func (s *Service) updateFromViper() {
 	if viper.IsSet("web.inactivity_timeout") {
 		s.config.InactivityTimeout = viper.GetInt("web.inactivity_timeout")
 	}
-	if viper.IsSet("security.local_connector") {
-		s.config.LocalConnector = viper.GetBool("security.local_connector")
+	if viper.IsSet("security.disallow_local") {
+		s.config.DisallowLocal = viper.GetBool("security.disallow_local")
 	}
 	if viper.IsSet("security.secure_cookies") {
 		s.config.SecureCookies = viper.GetBool("security.secure_cookies")
@@ -468,7 +468,7 @@ func (s *Service) Save() error {
 	viper.Set("web.session_secret", s.config.SessionSecret)
 	viper.Set("web.session_timeout", s.config.SessionTimeout)
 	viper.Set("web.inactivity_timeout", s.config.InactivityTimeout)
-	viper.Set("security.local_connector", s.config.LocalConnector)
+	viper.Set("security.disallow_local", s.config.DisallowLocal)
 	viper.Set("security.secure_cookies", s.config.SecureCookies)
 	// SSO
 	viper.Set("web.sso.enabled", s.config.SSOEnabled)
@@ -526,7 +526,7 @@ func (s *Service) Update(newConfig *Config) {
 	}
 
 	s.config.SecureCookies = newConfig.SecureCookies
-	s.config.LocalConnector = newConfig.LocalConnector
+	s.config.DisallowLocal = newConfig.DisallowLocal
 	// SSO
 	s.config.SSOEnabled = newConfig.SSOEnabled
 	if newConfig.SSOClientID != "" {

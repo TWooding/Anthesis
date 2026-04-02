@@ -26,6 +26,17 @@ When a host is configured with password-based authentication from the web UI/API
 
 Security caveat: this mode is still considered unsafe compared to SSH keys or external secret managers, because the service decrypts credentials at runtime.
 
+## Local Connector Security
+
+- `security.disallow_local` (default: `false`)
+  - When set to `true`, prevents any execution path that resolves to the local machine, regardless of connector type.
+  - Blocks:
+    - target `localhost`
+    - target `127.0.0.1` / `::1`
+    - host entries whose ID or address resolves to the local hostname or local interface IPs
+    - `connector_type: local`
+  - Adds a defense-in-depth policy: for remote users attempting `hostname` or local IP targeting via SSH.
+
 ## User Module Security Considerations
 
 1. **Password Hashes**: Always use pre-hashed passwords, never plain text

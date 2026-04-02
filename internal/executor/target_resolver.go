@@ -2,7 +2,11 @@ package executor
 
 import (
 	"fmt"
+	"net"
+	"os"
+	"strings"
 
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
@@ -11,15 +15,17 @@ import (
 
 // TargetResolver handles resolution of playbook targets to hosts
 type TargetResolver struct {
-	invMgr *inventory.MultiInventoryManager
-	logger logger.Logger
+	invMgr       *inventory.MultiInventoryManager
+	logger       logger.Logger
+	disallowLocal bool
 }
 
 // NewTargetResolver creates a new target resolver
-func NewTargetResolver(invMgr *inventory.MultiInventoryManager, logger logger.Logger) *TargetResolver {
+func NewTargetResolver(invMgr *inventory.MultiInventoryManager, logger logger.Logger, disallowLocal bool) *TargetResolver {
 	return &TargetResolver{
-		invMgr: invMgr,
-		logger: logger,
+		invMgr:        invMgr,
+		logger:        logger,
+		disallowLocal: disallowLocal,
 	}
 }
 
@@ -33,6 +39,9 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 		hosts, err := tr.resolveTarget(target)
 		if err != nil {
 			tr.logger.Warn("Failed to resolve target", "target", target, "error", err)
+			if strings.Contains(err.Error(), "security.disallow_local") {
+				return nil, err
+			}
 			invalidTargets = append(invalidTargets, target)
 			continue
 		}
@@ -70,6 +79,14 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 			WithHelp("Check that your inventory contains hosts matching the target groups.\nVerify inventory files are loaded correctly.")
 	}
 
+	if tr.disallowLocal {
+		for _, host := range allHosts {
+			if tr.isHostLocal(host) {
+				return nil, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
+			}
+		}
+	}
+
 	// Remove duplicates
 	allHosts = tr.deduplicateHosts(allHosts)
 
@@ -78,15 +95,26 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 
 // resolveTarget resolves a single target
 func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error) {
+	// Disallow local target in disallow_local mode
+	if tr.disallowLocal && (strings.EqualFold(target, "localhost") || strings.EqualFold(target, "127.0.0.1") || strings.EqualFold(target, "::1")) {
+		return nil, fmt.Errorf("local target '%s' denied by security.disallow_local", target)
+	}
+
 	// Special case: localhost - first check if it exists in inventory
 	if target == "localhost" {
 		// Try to find localhost in inventories first
 		if host, err := tr.invMgr.GetHost("localhost"); err == nil {
 			tr.logger.Debug("Resolved localhost from inventory")
+			if tr.disallowLocal && tr.isHostLocal(host) {
+				return nil, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
+			}
 			return []*inventory.Host{host}, nil
 		}
 		// If not found in inventory, create a default localhost host
 		tr.logger.Debug("Creating default localhost host (not found in inventory)")
+		if tr.disallowLocal {
+			return nil, fmt.Errorf("local target 'localhost' denied by security.disallow_local")
+		}
 		return []*inventory.Host{{
 			ID:      "localhost",
 			Address: "127.0.0.1",
@@ -140,4 +168,110 @@ func (tr *TargetResolver) collectAllGroups() []string {
 // collectAllHostIDs collects all host IDs from all inventories
 func (tr *TargetResolver) collectAllHostIDs() []string {
 	return tr.invMgr.ListHostIDs()
+}
+
+func (tr *TargetResolver) isHostLocal(host *inventory.Host) bool {
+	if host == nil {
+		return false
+	}
+
+	if strings.EqualFold(host.ID, "localhost") {
+		return true
+	}
+
+	if strings.EqualFold(host.Address, "localhost") || strings.EqualFold(host.Address, "127.0.0.1") || strings.EqualFold(host.Address, "::1") {
+		return true
+	}
+
+	if strings.EqualFold(host.ConnectorType, string(connector.ConnectionTypeLocal)) {
+		return true
+	}
+
+	if host.Address != "" {
+		if tr.isLocalAddress(host.Address) {
+			return true
+		}
+	}
+
+	if host.ID != "" {
+		if tr.isLocalHostName(host.ID) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (tr *TargetResolver) isLocalAddress(addr string) bool {
+	if addr == "" {
+		return false
+	}
+
+	if ip := net.ParseIP(addr); ip != nil {
+		if ip.IsLoopback() {
+			return true
+		}
+		return tr.isLocalInterfaceIP(ip)
+	}
+
+	ips, err := net.LookupIP(addr)
+	if err != nil {
+		return false
+	}
+	for _, ip := range ips {
+		if ip.IsLoopback() || tr.isLocalInterfaceIP(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (tr *TargetResolver) isLocalHostName(name string) bool {
+	if name == "" {
+		return false
+	}
+
+	if strings.EqualFold(name, "localhost") {
+		return true
+	}
+
+	localName, err := os.Hostname()
+	if err == nil {
+		if strings.EqualFold(name, localName) {
+			return true
+		}
+		if strings.EqualFold(name, localName+".") {
+			return true
+		}
+	}
+
+	return tr.isLocalAddress(name)
+}
+
+func (tr *TargetResolver) isLocalInterfaceIP(ip net.IP) bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var currentIP net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				currentIP = v.IP
+			case *net.IPAddr:
+				currentIP = v.IP
+			}
+			if currentIP != nil && currentIP.Equal(ip) {
+				return true
+			}
+		}
+	}
+
+	return false
 }

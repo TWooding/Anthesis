@@ -39,7 +39,7 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 | `ANTHESIS_WEB_SESSION_TIMEOUT` | Session timeout in minutes. | `480` |
 | `ANTHESIS_WEB_INACTIVITY_TIMEOUT` | Inactivity timeout in minutes. | `30` |
 | `ANTHESIS_WEB_HEALTH_CHECK_INTERVAL`| Interval for background health checks in seconds. | `120` |
-| `ANTHESIS_SECURITY_LOCAL_CONNECTOR` | Allow the use of the local connector (boolean). | `false` |
+| `ANTHESIS_SECURITY_DISALLOW_LOCAL` | Deny connections to localhost and local interface addresses, regardless of connector type (boolean). | `false` |
 | `ANTHESIS_SECURITY_SECURE_COOKIES`| Set the Secure flag on session cookies (requires HTTPS).| `false` |
 
 ## Single Sign-On (OAuth2)

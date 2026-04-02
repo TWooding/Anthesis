@@ -103,7 +103,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	)
 
 	// Local Manager
-	if cfg.LocalConnector {
+	if !cfg.DisallowLocal {
 		connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(c.logger)
 	}
 
@@ -131,6 +131,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 		registry,
 		connManagers,
 		cfg.MaxParallel,
+		cfg.DisallowLocal,
 	)
 }
 
