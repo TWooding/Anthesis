@@ -10,7 +10,7 @@ This section covers the syntax requirements and capabilities for playbooks, inve
 *   [Selector Syntax](selectors.md) - Organize hosts dynamically.
 *   [Variables and Facts](variables.md) - Understanding runtime facts, register conditions, and conditional execution.
 *   [Examples](examples.md) - Ready-to-go snippets and examples spanning multi-server deployments and mixed environments.
-- `target`: Optionally override the upper-level target allowing the step to execute only against that exact host or group name
+- `targets`: Optionally override the upper-level target allowing the step to execute only against that exact host or group name
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result

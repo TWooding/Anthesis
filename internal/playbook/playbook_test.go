@@ -64,7 +64,8 @@ targets:
   - production
 steps:
   - module: debug
-    target: localhost
+    targets: 
+      - localhost
     depends_on: []
     when: "true"
     config:

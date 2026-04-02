@@ -70,33 +70,12 @@ hosts:
       - local
 
 groups:
-  webservers:
-    hosts:
-      - linux-web-01
-      
-  databases:
-    hosts:
-      - linux-db-01
-      
-  appservers:
-    hosts:
-      - windows-app-01
-      - windows-app-02
-      
   linux:
-    hosts:
-      - linux-web-01
-      - linux-db-01
     vars:
-      ansible_os_family: Debian
-      
+      os_family: Debian
+      default_shell: /bin/bash
+
   windows:
-    hosts:
-      - windows-app-01
-      - windows-app-02
     vars:
-      ansible_os_family: Windows
-      
-  local:
-    hosts:
-      - localhost
+      os_family: Windows
+      default_shell: powershell

@@ -712,6 +712,40 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		}
 
 		hostsForStep := activeHosts
+		if len(step.Targets) > 0 {
+			resolvedHosts, err := e.targetResolver.Resolve(&playbook.Playbook{Targets: step.Targets})
+			if err != nil {
+				e.logger.Warn("Failed to resolve step targets, fallback to parent targets", "step", step.Name, "targets", step.Targets, "error", err)
+			} else {
+				stepHostsMap := make(map[string]bool)
+				for _, rh := range resolvedHosts {
+					stepHostsMap[rh.ID] = true
+				}
+				var intersectedHosts []*inventory.Host
+				for _, ah := range activeHosts {
+					if stepHostsMap[ah.ID] {
+						intersectedHosts = append(intersectedHosts, ah)
+					}
+				}
+				hostsForStep = intersectedHosts
+				if len(hostsForStep) == 0 {
+					stepName := step.Name
+					if stepName == "" {
+						stepName = step.Module
+					}
+					e.logger.Info("Skipping step (no active hosts match step targets)", "step", stepName, "targets", step.Targets)
+					result.Skipped += len(activeHosts)
+					result.Results = append(result.Results, ModuleResult{
+						StepName:   stepName,
+						ModuleName: step.Module,
+						Skipped:    true,
+						Success:    true,
+						Message:    fmt.Sprintf("Skipping step: %s (unmatched targets: %v)", stepName, step.Targets),
+					})
+					continue
+				}
+			}
+		}
 
 		// Check condition
 		if step.When != "" {
@@ -1069,7 +1103,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			if sudoPass == "" {
 				sudoPass = h.Password
 			}
-			
+
 			// JIT Decrypt the password for modules
 			if sudoPass != "" {
 				decPass, err := crypto.DecryptCredential(h.CredentialKey, sudoPass)

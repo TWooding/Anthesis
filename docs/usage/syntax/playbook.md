@@ -80,7 +80,8 @@ Each step in a playbook follows this structure:
 ```yaml
 - name: descriptive-step-name        # Optional: For logging/debugging
   module: module-name                # Required: debug, file, package, service, shell, transfer
-  target: specific-host-or-group     # Optional: Restrict step explicitly to a specific target within context
+  targets:
+    - specific-host-or-group     # Optional: Restrict step explicitly to a specific target within context
   depends_on:                        # Optional: Dependencies
     - previous-step-name
     - another-step
@@ -94,7 +95,7 @@ Each step in a playbook follows this structure:
 
 - `name`: Human-readable identifier for the step
 - `module`: One of: `debug`, `file`, `package`, `service`, `shell`, `transfer`
-- `target`: Optional explicit host/group for this step (overrides top-level targets for this step)
+- `targets`: Optional explicit host/group for this step (overrides top-level targets for this step)
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result

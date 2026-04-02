@@ -36,7 +36,7 @@ type Metadata struct {
 type Step struct {
 	Name      string                 `yaml:"name,omitempty"`
 	Module    string                 `yaml:"module" validate:"required"`
-	Target    string                 `yaml:"target,omitempty"`
+	Targets   []string               `yaml:"targets,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
 	Register  string                 `yaml:"register,omitempty"`

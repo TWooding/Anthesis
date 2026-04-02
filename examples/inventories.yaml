@@ -47,13 +47,13 @@ groups:
       backup_enabled: false
 
 hosts:
-  - hostname: dp[1..99]
+  - hostname: web[1..99]
     connector_type: ssh
     user: admin
     auth_method: key
     key_file: ~/.ssh/id_rsa
     groups: [webservers]
-    vars:
+    metadata:
       role: web
 
   - hostname: db-0[1..99]
@@ -63,7 +63,7 @@ hosts:
     auth_method: key
     key_file: ~/.ssh/id_rsa
     groups: [databases]
-    vars:
+    metadata:
       role: db
 
   - hostname: ntp-server
