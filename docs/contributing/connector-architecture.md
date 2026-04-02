@@ -84,6 +84,8 @@ Supports three authentication methods: `ssh_key` (recommended), `agent`, and `pa
 
 Located in [`internal/winrm/connection.go`](../../internal/winrm/connection.go). Currently a stub implementation following the same pattern as the SSH connector.
 
+> Note: The WinRM connector currently supports only basic authentication (username/password). Kerberos and NTLM are not supported at this time.
+
 ### Executor Integration
 
 The executor (`internal/executor/executor.go`) holds a map of connector managers keyed by `ConnectionType`:
