@@ -7,8 +7,9 @@ import (
 	"path"
 	"sort"
 	"strings"
-	"github.com/twooding/anthesis/internal/diagnostic"
+
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -123,8 +124,16 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
-	if err := s.ensureLinuxTarget(ctx, conn, cfgMap); err != nil {
+	isLinux, err := s.isLinuxTarget(ctx, conn, cfgMap)
+	if err != nil {
 		return nil, err
+	}
+	if !isLinux {
+		return &PlanResult{
+			WillChange: false,
+			Changes:    []string{"Skip sysctl configuration (unsupported on this OS)"},
+			Details:    map[string]interface{}{"skipped": true},
+		}, nil
 	}
 
 	keys := sortedSysctlKeys(cfg.Params)
@@ -214,8 +223,17 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
 	}
 
-	if err := s.ensureLinuxTarget(ctx, conn, cfgMap); err != nil {
+	isLinux, err := s.isLinuxTarget(ctx, conn, cfgMap)
+	if err != nil {
 		return nil, err
+	}
+	if !isLinux {
+		return &ApplyResult{
+			Changed: false,
+			Message: "Skipped: sysctl module supports Linux targets only",
+			Changes: []string{"Skip sysctl configuration (unsupported on this OS)"},
+			Details: map[string]interface{}{"skipped": true},
+		}, nil
 	}
 
 	esc := connector.EscalationConfig{
@@ -280,7 +298,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		} else {
 			reloadCmd = "sysctl --system"
 		}
-		
+
 		reloadResult, reloadErr := conn.ExecuteEscalatedCommand(ctx, reloadCmd, esc)
 		if reloadErr != nil {
 			return nil, fmt.Errorf("failed to reload sysctl settings: %w", reloadErr)
@@ -434,29 +452,18 @@ func configValueToString(value interface{}) (string, error) {
 	}
 }
 
-func (s *SysctlModule) ensureLinuxTarget(ctx context.Context, conn connector.Connection, configMap map[string]interface{}) error {
+func (s *SysctlModule) isLinuxTarget(ctx context.Context, conn connector.Connection, configMap map[string]interface{}) (bool, error) {
 	if osFamily, ok := configMap["_host_os_family"].(string); ok && strings.TrimSpace(osFamily) != "" {
-		if !strings.Contains(strings.ToLower(osFamily), "linux") {
-			return fmt.Errorf("sysctl module supports Linux targets only")
-		}
-		return nil
+		return strings.Contains(strings.ToLower(osFamily), "linux"), nil
 	}
 
-	result, err := conn.ExecuteCommand(ctx, "uname -s")
+	result, err := conn.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
 	if err != nil {
-		return fmt.Errorf("failed to detect target operating system: %w", err)
-	}
-
-	if result.ExitCode != 0 {
-		return fmt.Errorf("failed to detect target operating system: %s", strings.TrimSpace(result.Stderr))
+		return false, fmt.Errorf("failed to detect target operating system: %w", err)
 	}
 
 	osName := strings.ToLower(strings.TrimSpace(result.Stdout))
-	if !strings.Contains(osName, "linux") {
-		return fmt.Errorf("sysctl module supports Linux targets only")
-	}
-
-	return nil
+	return strings.Contains(osName, "linux"), nil
 }
 
 func (s *SysctlModule) getRuntimeValue(ctx context.Context, conn connector.Connection, key string) (string, bool, error) {
