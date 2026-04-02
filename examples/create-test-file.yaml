@@ -45,6 +45,7 @@ steps:
     depends_on: [create-test-file]
     config:
       path: /tmp/anthesis-test/test-file.txt
+      state: file
       owner: admin
       group: admin
 
