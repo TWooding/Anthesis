@@ -73,6 +73,8 @@ type Server struct {
 	hostStatMu        sync.RWMutex
 	config            *config.Service
 	roleStore         *models.RoleStore
+	serverStarted     chan struct{}
+	healthCheckStop   chan struct{}
 }
 
 // NewServer creates a new web server instance
@@ -156,6 +158,8 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		dbOps:             make(chan DBOperation, 100), // Buffer for 100 operations
 		hostStatuses:      make(map[string]string),
 		config:            cfg,
+		serverStarted:     make(chan struct{}),
+		healthCheckStop:   make(chan struct{}),
 	}
 
 	// Start the database operation queue processor
@@ -2929,6 +2933,9 @@ func (s *Server) Start() error {
 	// Start background health checks
 	go s.startHealthChecks()
 
+	// Signal that the server initialization is complete and listener is starting
+	close(s.serverStarted)
+
 	s.logger.Info("Starting web server", "port", s.port)
 	return s.server.ListenAndServe()
 }
@@ -3118,6 +3125,13 @@ func (s *Server) Stop() error {
 	s.logger.Info("Stopping web server")
 	var shutdownErr error
 
+	// Signal background processes to stop
+	select {
+	case <-s.healthCheckStop:
+	default:
+		close(s.healthCheckStop)
+	}
+
 	if s.server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -3156,7 +3170,11 @@ func (s *Server) Stop() error {
 // startHealthChecks starts a periodic background job to check host health
 func (s *Server) startHealthChecks() {
 	// Wait for server to fully start
-	time.Sleep(5 * time.Second)
+	select {
+	case <-s.serverStarted:
+	case <-s.healthCheckStop:
+		return
+	}
 
 	// Get the health check interval from config (in seconds)
 	interval := s.config.Get().HealthCheckInterval
@@ -3170,19 +3188,24 @@ func (s *Server) startHealthChecks() {
 	// Run immediately on start
 	s.checkAllHostsHealth()
 
-	for range ticker.C {
-		// Check if interval has changed in config
-		newInterval := s.config.Get().HealthCheckInterval
-		if newInterval < 10 {
-			newInterval = 120
-		}
-		if newInterval != interval {
-			interval = newInterval
-			ticker.Reset(time.Duration(interval) * time.Second)
-			s.logger.Info("Health check interval updated", "interval_seconds", interval)
-		}
+	for {
+		select {
+		case <-s.healthCheckStop:
+			return
+		case <-ticker.C:
+			// Check if interval has changed in config
+			newInterval := s.config.Get().HealthCheckInterval
+			if newInterval < 10 {
+				newInterval = 120
+			}
+			if newInterval != interval {
+				interval = newInterval
+				ticker.Reset(time.Duration(interval) * time.Second)
+				s.logger.Info("Health check interval updated", "interval_seconds", interval)
+			}
 
-		s.checkAllHostsHealth()
+			s.checkAllHostsHealth()
+		}
 	}
 }
 

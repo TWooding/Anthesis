@@ -349,7 +349,15 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 	case <-ctx.Done():
 		// Force session to close on timeout/cancellation
 		_ = session.Signal(ssh.SIGINT)
-		time.Sleep(100 * time.Millisecond)
+
+		// Give the remote process a brief grace period to handle the signal
+		select {
+		case <-done:
+			// Process exited early gracefully
+		case <-time.After(100 * time.Millisecond):
+			// Process did not exit, proceed with forceful close
+		}
+
 		session.Close()
 
 		if ctx.Err() == context.DeadlineExceeded {

@@ -19,10 +19,10 @@ type RebootModule struct {
 
 // RebootConfig represents configuration for reboot operations
 type RebootConfig struct {
-	Delay       int    `yaml:"delay,omitempty" json:"delay,omitempty"`           // Minutes to delay reboot; 0 means immediately
-	Timeout     int    `yaml:"timeout,omitempty" json:"timeout,omitempty"`       // Windows timeout in seconds; if 0 uses delay*60
-	Message     string `yaml:"message,omitempty" json:"message,omitempty"`       // optional reboot message
-	Force       *bool  `yaml:"force,omitempty" json:"force,omitempty"`         // force immediate reboot where supported
+	Delay       int    `yaml:"delay,omitempty" json:"delay,omitempty"`               // Minutes to delay reboot; 0 means immediately
+	Timeout     int    `yaml:"timeout,omitempty" json:"timeout,omitempty"`           // Windows timeout in seconds; if 0 uses delay*60
+	Message     string `yaml:"message,omitempty" json:"message,omitempty"`           // optional reboot message
+	Force       *bool  `yaml:"force,omitempty" json:"force,omitempty"`               // force immediate reboot where supported
 	WaitTimeout int    `yaml:"wait_timeout,omitempty" json:"wait_timeout,omitempty"` // how long to wait (seconds) for host recovery
 }
 
@@ -262,9 +262,28 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 	_ = r.connManager.CloseConnection(hostID)
 
 	// Wait a small bit for the OS to actually start shutting down
-	time.Sleep(2 * time.Second)
+	select {
+	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
+		return &ApplyResult{
+			Changed: true,
+			Message: "Context cancelled while waiting for shutdown",
+			Details: map[string]interface{}{"wait_time": "0s"},
+		}, ctx.Err()
+	}
 
 	for time.Now().Before(deadline) {
+		// Check for context cancellation
+		select {
+		case <-ctx.Done():
+			return &ApplyResult{
+				Changed: true,
+				Message: "Context cancelled during reboot poll",
+				Details: map[string]interface{}{"wait_time": "0s"},
+			}, ctx.Err()
+		default:
+		}
+
 		checkConn, err := r.connManager.GetConnection(hostID)
 		if err == nil {
 			if checkConn.IsAlive() {
@@ -288,7 +307,16 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 			}
 		}
 
-		time.Sleep(pollInterval)
+		select {
+		case <-time.After(pollInterval):
+			// Proceed with next check
+		case <-ctx.Done():
+			return &ApplyResult{
+				Changed: true,
+				Message: "Context cancelled during reboot poll wait",
+				Details: map[string]interface{}{"wait_time": "0s"},
+			}, ctx.Err()
+		}
 	}
 
 	if waitStatus != "host recovered" {
