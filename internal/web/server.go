@@ -1547,7 +1547,14 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	if req.Port == 0 {
-		req.Port = 22
+		switch strings.ToLower(req.ConnectorType) {
+		case "winrm":
+			req.Port = 5985
+		case "local":
+			req.Port = 0
+		default:
+			req.Port = 22
+		}
 	}
 
 	// Check if host exists in YAML inventories (before checking database)
@@ -1651,7 +1658,14 @@ func (s *Server) UpdateHost(c *gin.Context) {
 	}
 
 	if req.Port == 0 {
-		req.Port = 22
+		switch strings.ToLower(req.ConnectorType) {
+		case "winrm":
+			req.Port = 5985
+		case "local":
+			req.Port = 0
+		default:
+			req.Port = 22
+		}
 	}
 
 	// Use the new ID if provided, otherwise keep the old one
@@ -1834,7 +1848,14 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		return
 	}
 	if req.Port == 0 {
-		req.Port = 22
+		switch strings.ToLower(req.ConnectorType) {
+		case "winrm":
+			req.Port = 5985
+		case "local":
+			req.Port = 0
+		default:
+			req.Port = 22
+		}
 	}
 
 	// Build the range definition for metadata
@@ -1945,7 +1966,14 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	}
 
 	if req.Port == 0 {
-		req.Port = 22
+		switch strings.ToLower(req.ConnectorType) {
+		case "winrm":
+			req.Port = 5985
+		case "local":
+			req.Port = 0
+		default:
+			req.Port = 22
+		}
 	}
 
 	prefix, start, end, err := parseRangeDef(rangeID)

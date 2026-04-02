@@ -902,7 +902,7 @@
                 <div class="form-group" id="host-password-group">
                     <label for="host-password">SSH Password:</label>
                     <input type="password" id="host-password">
-                    <small style="color: #666;">For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.</small>
+                    <small id="host-password-help" style="color: #666;">For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.</small>
                 </div>
                 <div class="form-group" id="host-sudo-password-group">
                     <label for="host-sudo-password">Sudo Password (optional):</label>
@@ -1001,6 +1001,7 @@
                 <div class="form-group" id="range-password-group">
                     <label for="range-password">SSH Password:</label>
                     <input type="password" id="range-password">
+                    <small id="range-password-help" style="color: #666;">For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.</small>
                 </div>
                 <div class="form-group" id="range-sudo-password-group">
                     <label for="range-sudo-password">Sudo Password (optional):</label>
@@ -1359,6 +1360,10 @@ steps:
             document.getElementById('host-modal-title').textContent = 'Add Host';
             const form = document.getElementById('host-form');
             form.reset();
+            document.getElementById('host-connector-type').value = 'ssh';
+            document.getElementById('host-port').value = '22';
+            document.getElementById('host-user').value = '';
+            document.getElementById('host-password').value = '';
             const hostIdSelect = document.getElementById('host-id');
             const hostAddressSelect = document.getElementById('host-address');
             hostIdSelect.readOnly = false;
@@ -1402,6 +1407,7 @@ steps:
             const keyFileGroup = document.getElementById('host-key-file-group');
             const authMethodGroup = document.getElementById('host-auth-method-group');
             const idGroup = document.getElementById('host-id-group');
+            const portInput = document.getElementById('host-port');
             
             if (connectorType === 'local') {
                 addressGroup.style.display = 'none';
@@ -1418,6 +1424,7 @@ steps:
                 if (!document.getElementById('host-id').value) {
                     document.getElementById('host-id').value = 'localhost';
                 }
+                portInput.value = '';
             } else {
                 addressGroup.style.display = 'block';
                 portGroup.style.display = 'block';
@@ -1425,19 +1432,37 @@ steps:
                 authMethodGroup.style.display = 'block';
                 idGroup.style.display = 'block';
 
-                const authMethod = document.getElementById('host-auth-method').value;
-                if (authMethod === 'password') {
+                if (connectorType === 'winrm') {
+                    if (!portInput.value || parseInt(portInput.value, 10) === 0 || parseInt(portInput.value, 10) === 22) {
+                        portInput.value = '5985';
+                    }
+                    document.getElementById('host-auth-method').value = 'password';
+                    document.querySelector('label[for="host-password"]').textContent = 'Password (WinRM):';
+                    document.getElementById('host-password-help').textContent = 'For WinRM password authentication. Windows account must have WinRM permissions.';
                     passwordGroup.style.display = 'block';
-                    sudoPasswordGroup.style.display = 'block';
                     keyFileGroup.style.display = 'none';
-                } else if (authMethod === 'key') {
-                    passwordGroup.style.display = 'none';
-                    sudoPasswordGroup.style.display = 'block';
-                    keyFileGroup.style.display = 'block';
-                } else if (authMethod === 'key+password') {
-                    passwordGroup.style.display = 'block';
-                    sudoPasswordGroup.style.display = 'block';
-                    keyFileGroup.style.display = 'block';
+                    sudoPasswordGroup.style.display = 'none';
+                    authMethodGroup.style.display = 'none';
+                } else {
+                    if (!portInput.value || parseInt(portInput.value, 10) === 0 || parseInt(portInput.value, 10) === 5985) {
+                        portInput.value = '22';
+                    }
+                    document.querySelector('label[for="host-password"]').textContent = 'SSH Password:';
+                    document.getElementById('host-password-help').textContent = 'For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.';
+                    const authMethod = document.getElementById('host-auth-method').value;
+                    if (authMethod === 'password') {
+                        passwordGroup.style.display = 'block';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'none';
+                    } else if (authMethod === 'key') {
+                        passwordGroup.style.display = 'none';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'block';
+                    } else if (authMethod === 'key+password') {
+                        passwordGroup.style.display = 'block';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'block';
+                    }
                 }
                 
                 // Clear defaults if they were set by switching to local
@@ -1457,6 +1482,7 @@ steps:
             const sudoPasswordGroup = document.getElementById('range-sudo-password-group');
             const keyFileGroup = document.getElementById('range-key-file-group');
             const authMethodGroup = document.getElementById('range-auth-method-group');
+            const portInput = document.getElementById('range-port');
             
             if (connectorType === 'local') {
                 prefixGroup.style.display = 'none';
@@ -1472,6 +1498,7 @@ steps:
                 document.getElementById('range-prefix').value = 'localhost-';
                 document.getElementById('range-start').value = '1';
                 document.getElementById('range-end').value = '1';
+                portInput.value = '';
             } else {
                 prefixGroup.style.display = 'block';
                 boundariesGroup.style.display = 'flex';
@@ -1479,19 +1506,37 @@ steps:
                 userGroup.style.display = 'block';
                 authMethodGroup.style.display = 'block';
 
-                const authMethod = document.getElementById('range-auth-method').value;
-                if (authMethod === 'password') {
+                if (connectorType === 'winrm') {
+                    if (!portInput.value || parseInt(portInput.value, 10) === 0 || parseInt(portInput.value, 10) === 22) {
+                        portInput.value = '5985';
+                    }
+                    document.getElementById('range-auth-method').value = 'password';
+                    document.querySelector('label[for="range-password"]').textContent = 'Password (WinRM):';
+                    document.getElementById('range-password-help').textContent = 'For WinRM password authentication. Windows account must have WinRM permissions.';
                     passwordGroup.style.display = 'block';
-                    sudoPasswordGroup.style.display = 'block';
                     keyFileGroup.style.display = 'none';
-                } else if (authMethod === 'key') {
-                    passwordGroup.style.display = 'none';
-                    sudoPasswordGroup.style.display = 'block';
-                    keyFileGroup.style.display = 'block';
-                } else if (authMethod === 'key+password') {
-                    passwordGroup.style.display = 'block';
-                    sudoPasswordGroup.style.display = 'block';
-                    keyFileGroup.style.display = 'block';
+                    sudoPasswordGroup.style.display = 'none';
+                    authMethodGroup.style.display = 'none';
+                } else {
+                    if (!portInput.value || parseInt(portInput.value, 10) === 0 || parseInt(portInput.value, 10) === 5985) {
+                        portInput.value = '22';
+                    }
+                    document.querySelector('label[for="range-password"]').textContent = 'SSH Password:';
+                    document.getElementById('range-password-help').textContent = 'For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.';
+                    const authMethod = document.getElementById('range-auth-method').value;
+                    if (authMethod === 'password') {
+                        passwordGroup.style.display = 'block';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'none';
+                    } else if (authMethod === 'key') {
+                        passwordGroup.style.display = 'none';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'block';
+                    } else if (authMethod === 'key+password') {
+                        passwordGroup.style.display = 'block';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'block';
+                    }
                 }
                 
                 // Clear defaults if they were set by switching to local
@@ -1504,6 +1549,8 @@ steps:
         function showAddHostRangeModal() {
             document.getElementById('host-range-modal-title').textContent = 'Add Host Range';
             document.getElementById('host-range-form').reset();
+            document.getElementById('range-connector-type').value = 'ssh';
+            document.getElementById('range-port').value = '22';
             document.getElementById('range-editing-id').value = '';
             document.getElementById('range-prefix').readOnly = false;
             document.getElementById('range-start').readOnly = false;

@@ -191,6 +191,71 @@ func TestAddHost_ReturnsWarningForPasswordAuth(t *testing.T) {
 	}
 }
 
+func TestAddHost_WinRMDefaultPort(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"id":             "winrm-host",
+		"address":        "192.168.122.15",
+		"connector_type": "winrm",
+		"user":           "Administrator",
+		"password":       "Secret123",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHost(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var port int
+	err := s.db.QueryRow("SELECT port FROM hosts WHERE id = ?", "winrm-host").Scan(&port)
+	if err != nil {
+		t.Fatalf("failed to query host record: %v", err)
+	}
+	if port != 5985 {
+		t.Fatalf("expected default winrm port 5985, got %d", port)
+	}
+}
+
+func TestAddHostRange_WinRMDefaultPort(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix":         "winrm-",
+		"start":          1,
+		"end":            1,
+		"connector_type": "winrm",
+		"user":           "Administrator",
+		"password":       "Secret123",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var port int
+	err := s.db.QueryRow("SELECT port FROM hosts WHERE id = ?", "winrm-1").Scan(&port)
+	if err != nil {
+		t.Fatalf("failed to query host range record: %v", err)
+	}
+	if port != 5985 {
+		t.Fatalf("expected default winrm range port 5985, got %d", port)
+	}
+}
+
 func TestAddHostRange_InvalidJSON(t *testing.T) {
 	s := makeTestServer(t)
 

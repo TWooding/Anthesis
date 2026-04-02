@@ -69,9 +69,9 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 
 	// Check if we already have a connection
 	if conn, exists := cm.connections[key]; exists && conn != nil {
-		conn.mutex.RLock()
+		conn.mutex.Lock()
 		conn.lastUsed = time.Now()
-		conn.mutex.RUnlock()
+		conn.mutex.Unlock()
 		cm.logger.Debug("Reusing existing WinRM connection", "key", key)
 		return conn, nil
 	}
@@ -182,6 +182,15 @@ func (cm *ConnectionManager) CloseConnection(hostID string) error {
 		return err
 	}
 
+	// Fallback: try close by host or substring match
+	for key, conn := range cm.connections {
+		if conn.host == hostID || strings.Contains(key, "@"+hostID+":") {
+			err := conn.Close()
+			delete(cm.connections, key)
+			return err
+		}
+	}
+
 	return fmt.Errorf("WinRM connection not found: %s", hostID)
 }
 
@@ -269,28 +278,17 @@ func (c *Connection) IsAlive() bool {
 	return true // Stub always returns true
 }
 
-// CopyFile copies a file to the remote Windows host
-func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
-	// Use PowerShell Copy-Item -ToSession as recommended
-	// We need to construct a PowerShell script to run locally that establishes a session
-	// and copies the file.
-
-	// Determine absolute path for source
+func (c *Connection) buildCopyFilePowerShellScript(localPath, remotePath string) (string, error) {
 	absSrc, err := filepath.Abs(localPath)
 	if err != nil {
-		return fmt.Errorf("failed to get absolute path of source: %w", err)
+		return "", fmt.Errorf("failed to get absolute path of source: %w", err)
 	}
 
-	// Determine if we should use 'pwsh' (Core) or 'powershell' (Windows)
-	shellBin := "powershell"
-	if _, err := exec.LookPath("pwsh"); err == nil {
-		shellBin = "pwsh"
+	escape := func(s string) string {
+		return strings.ReplaceAll(s, "'", "''")
 	}
 
-	// Construct the command
-	// Note: Careful with escaping.
-	// We create a secure string for password, credential object, session, then copy.
-	psScript := fmt.Sprintf(`
+	script := fmt.Sprintf(`
 $p = ConvertTo-SecureString '%s' -AsPlainText -Force
 $c = New-Object Management.Automation.PSCredential ('%s', $p)
 $s = New-PSSession -ComputerName '%s' -Port %d -Credential $c -SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck)
@@ -299,7 +297,27 @@ try {
 } finally {
     Remove-PSSession $s
 }
-`, strings.ReplaceAll(c.password, "'", "''"), c.user, c.host, c.port, strings.ReplaceAll(absSrc, "'", "''"), strings.ReplaceAll(remotePath, "'", "''"))
+`, escape(c.password), escape(c.user), escape(c.host), c.port, escape(absSrc), escape(remotePath))
+
+	return script, nil
+}
+
+// CopyFile copies a file to the remote Windows host
+func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
+	// Use PowerShell Copy-Item -ToSession as recommended
+	// We need to construct a PowerShell script to run locally that establishes a session
+	// and copies the file.
+
+	psScript, err := c.buildCopyFilePowerShellScript(localPath, remotePath)
+	if err != nil {
+		return err
+	}
+
+	// Determine if we should use 'pwsh' (Core) or 'powershell' (Windows)
+	shellBin := "powershell"
+	if _, err := exec.LookPath("pwsh"); err == nil {
+		shellBin = "pwsh"
+	}
 
 	cmd := exec.CommandContext(ctx, shellBin, "-NoProfile", "-NonInteractive", "-Command", psScript)
 	output, err := cmd.CombinedOutput()
