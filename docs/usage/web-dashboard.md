@@ -33,6 +33,9 @@ The built-in SQLite database tracks user authentication and roles to ensure secu
 ### 4. Credential Management (Vault Integration)
 Anthesis allows administrators to securely encrypt and decrypt connection credentials. Using an AES-based credential cipher, sensitive passwords, private SSH keys, and tokens are encrypted before saving, meaning raw secrets are never left exposed in the application database layer.
 
+- **At configuration time** (API/UI host create/update), Anthesis returns an explicit warning for `auth_method: "password"` so users are aware of unsafe password mode.
+- This warning is shown where credentials are defined, not only at runtime behavior checks.
+
 ## Integration with Systemd
 For production environments, the included `scripts/install-systemd.sh` helper automatically runs Anthesis in **Web Mode**, making it available upon boot using standard Linux service configurations.
 

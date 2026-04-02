@@ -441,7 +441,8 @@ Add a new host to the inventory.
 **Response:**
 ```json
 {
-  "message": "Host added successfully"
+  "message": "Host added successfully",
+  "warnings": [] // Optional array of warning messages (e.g., insecure auth method)
 }
 ```
 
@@ -578,7 +579,8 @@ Update an existing host.
 **Response:**
 ```json
 {
-  "message": "Host updated successfully"
+  "message": "Host updated successfully",
+  "warnings": [] // Optional array of warning messages (e.g., insecure auth method)
 }
 ```
 

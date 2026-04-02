@@ -114,6 +114,83 @@ func TestAddHostRange_SavesMetadataAndTags(t *testing.T) {
 	}
 }
 
+func TestAddHostRange_ReturnsWarningForPasswordAuth(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix":      "host-",
+		"start":       1,
+		"end":         1,
+		"port":        22,
+		"user":        "root",
+		"password":    "secretpw",
+		"auth_method": "password",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var response map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("failed to parse JSON response: %v", err)
+	}
+
+	warnings, ok := response["warnings"]
+	if !ok {
+		t.Fatal("expected warning field in response for password auth")
+	}
+	warnList, ok := warnings.([]interface{})
+	if !ok || len(warnList) == 0 {
+		t.Fatalf("expected non-empty warnings array, got %v", warnings)
+	}
+}
+
+func TestAddHost_ReturnsWarningForPasswordAuth(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"id":          "password-host",
+		"address":     "10.0.0.5",
+		"port":        22,
+		"user":        "admin",
+		"password":    "secretpw",
+		"auth_method": "password",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHost(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var response map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("failed to parse JSON response: %v", err)
+	}
+
+	warnings, ok := response["warnings"]
+	if !ok {
+		t.Fatal("expected warning field in response for password auth")
+	}
+	warnList, ok := warnings.([]interface{})
+	if !ok || len(warnList) == 0 {
+		t.Fatalf("expected non-empty warnings array, got %v", warnings)
+	}
+}
+
 func TestAddHostRange_InvalidJSON(t *testing.T) {
 	s := makeTestServer(t)
 

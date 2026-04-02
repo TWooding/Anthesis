@@ -1618,7 +1618,11 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	s.logger.Info("Host added successfully", "id", req.ID)
-	c.JSON(http.StatusCreated, gin.H{"message": "Host added successfully", "id": req.ID})
+	resp := gin.H{"message": "Host added successfully", "id": req.ID}
+	if warnings := getConfigurationWarnings(req.AuthMethod); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusCreated, resp)
 }
 
 // updateHost updates an existing host
@@ -1676,7 +1680,11 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		s.logger.Error("Failed to reload database hosts", "error", err)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Host updated successfully"})
+	resp := gin.H{"message": "Host updated successfully"}
+	if warnings := getConfigurationWarnings(req.AuthMethod); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // deleteHost deletes a host from the inventory
@@ -1896,14 +1904,25 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	}
 
 	s.logger.Info("Host range created", "range", rangeDef, "created", created, "skipped", skipped)
-	c.JSON(http.StatusCreated, gin.H{
+	resp := gin.H{
 		"message": fmt.Sprintf("Host range created: %d hosts added, %d skipped (already exist)", created, skipped),
 		"created": created,
 		"skipped": skipped,
-	})
+	}
+	if warnings := getConfigurationWarnings(req.AuthMethod); len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusCreated, resp)
 }
 
 // UpdateHostRange updates all hosts in a range
+func getConfigurationWarnings(authMethod string) []string {
+	if strings.EqualFold(authMethod, "password") {
+		return []string{"Warning: auth_method \"password\" is less secure and enables the unsafe password mode. Use SSH key/agent or external secrets where possible; passwords are encrypted at rest but decrypted at runtime."}
+	}
+	return nil
+}
+
 func (s *Server) UpdateHostRange(c *gin.Context) {
 	rangeID := c.Param("id")
 
