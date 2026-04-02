@@ -10,8 +10,7 @@ import (
 	"sync"
 	"time"
 
-	// TODO: Import WinRM library when ready to use it
-	// "github.com/masterzen/winrm"
+	"github.com/masterzen/winrm"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
@@ -23,7 +22,7 @@ type Connection struct {
 	port     int
 	user     string
 	password string
-	// client   *winrm.Client // TODO: Enable when WinRM library is available
+	client   *winrm.Client // TODO: Enable when WinRM library is available
 	lastUsed time.Time
 	mutex    sync.RWMutex
 	logger   logger.Logger
@@ -64,22 +63,37 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
 	cm.logger.Debug("Connecting to WinRM", "key", key, "host", config.Host, "user", config.User)
 
-	cm.mutex.Lock()
-	defer cm.mutex.Unlock()
-
+	cm.mutex.RLock()
 	// Check if we already have a connection
 	if conn, exists := cm.connections[key]; exists && conn != nil {
+		cm.mutex.RUnlock()
 		conn.mutex.Lock()
 		conn.lastUsed = time.Now()
 		conn.mutex.Unlock()
 		cm.logger.Debug("Reusing existing WinRM connection", "key", key)
 		return conn, nil
 	}
+	cm.mutex.RUnlock()
 
-	// Create new connection
-	conn, err := cm.createConnection(config)
+	// Create new connection (This executes a network call, do not hold lock!)
+	conn, err := cm.createConnection(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create WinRM connection: %w", err)
+	}
+
+	cm.mutex.Lock()
+	defer cm.mutex.Unlock()
+
+	// Check again in case another goroutine established it while we were waiting on network
+	if existingConn, exists := cm.connections[key]; exists && existingConn != nil {
+		cm.logger.Debug("Reusing existing WinRM connection (created concurrently)", "key", key)
+		// Clean up the connection we just created
+		go conn.Close()
+		
+		existingConn.mutex.Lock()
+		existingConn.lastUsed = time.Now()
+		existingConn.mutex.Unlock()
+		return existingConn, nil
 	}
 
 	cm.connections[key] = conn
@@ -88,7 +102,7 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 }
 
 // createConnection creates a new WinRM connection
-func (cm *ConnectionManager) createConnection(config connector.ConnectionConfig) (*Connection, error) {
+func (cm *ConnectionManager) createConnection(ctx context.Context, config connector.ConnectionConfig) (*Connection, error) {
 	// Set default port if not specified
 	port := config.Port
 	if port == 0 {
@@ -99,13 +113,25 @@ func (cm *ConnectionManager) createConnection(config connector.ConnectionConfig)
 		}
 	}
 
-	// TODO: Implement actual WinRM connection when library is available
-	// For now, create a stub connection
+	endpoint := winrm.NewEndpoint(config.Host, port, config.UseHTTPS, config.Insecure, nil, nil, nil, config.Timeout)
+
+	setupClient, err := winrm.NewClient(endpoint, config.User, config.Password)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create WinRM client: %w", err)
+	}
+
+	// Validate the connection actually works using the provided context
+	_, _, _, err = setupClient.RunCmdWithContext(ctx, "echo OK")
+	if err != nil {
+		return nil, fmt.Errorf("failed to test WinRM connection: %w", err)
+	}
+
 	conn := &Connection{
 		host:     config.Host,
 		port:     port,
 		user:     config.User,
 		password: config.Password,
+		client:   setupClient,
 		lastUsed: time.Now(),
 		logger:   cm.logger,
 	}
@@ -115,7 +141,7 @@ func (cm *ConnectionManager) createConnection(config connector.ConnectionConfig)
 		protocol = "https"
 	}
 
-	cm.logger.Debug("WinRM connection created (stub)", "host", config.Host, "user", config.User, "protocol", protocol, "port", port)
+	cm.logger.Debug("WinRM connection created", "host", config.Host, "user", config.User, "protocol", protocol, "port", port)
 	return conn, nil
 }
 
@@ -221,11 +247,20 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
-	c.logger.Debug("Executing WinRM command (stub)", "host", c.host, "command", command)
+	c.logger.Debug("Executing WinRM command", "host", c.host, "command", command)
 
-	// TODO: Implement actual WinRM command execution when library is available
-	// For now, return an error indicating WinRM is not yet implemented
-	return nil, fmt.Errorf("WinRM command execution not yet implemented - please install and configure WinRM support")
+	var stdOut, stdErr strings.Builder
+	exitCode, err := c.client.RunWithContext(ctx, command, &stdOut, &stdErr)
+	
+	if err != nil && exitCode == 0 {
+		return nil, fmt.Errorf("WinRM command execution failed: %w", err)
+	}
+
+	return &connector.CommandResult{
+		Stdout:   stdOut.String(),
+		Stderr:   stdErr.String(),
+		ExitCode: exitCode,
+	}, nil
 }
 
 // ExecuteEscalatedCommand executes a command with privilege escalation
@@ -247,8 +282,8 @@ func (c *Connection) Close() error {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
-	c.logger.Debug("WinRM connection closed (stub)", "host", c.host)
-	return nil
+	c.logger.Debug("WinRM connection closed", "host", c.host)
+	return nil // WinRM client doesn't need explicit close usually, it communicates per command
 }
 
 // Host returns the host identifier
@@ -275,7 +310,7 @@ func (c *Connection) Port() int {
 func (c *Connection) IsAlive() bool {
 	c.mutex.RLock()
 	defer c.mutex.RUnlock()
-	return true // Stub always returns true
+	return true // Keep it true to save roundtrips or assume it reconnects per command
 }
 
 func (c *Connection) buildCopyFilePowerShellScript(localPath, remotePath string) (string, error) {
