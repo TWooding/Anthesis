@@ -755,14 +755,7 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 	inventory := NewInventory(m.logger)
 	inventory.metadata = &config.Metadata
 
-	// Add hosts
-	for _, host := range config.Hosts {
-		inventory.AddHost(&host)
-	}
-
-	m.logger.Debug("Added hosts", "inventory", name, "count", len(config.Hosts))
-
-	// Initialize groups from configuration
+	// Initialize groups from configuration first so explicit host membership is preserved
 	for groupName, groupConfig := range config.Groups {
 		group := &Group{
 			Name:     groupName,
@@ -788,6 +781,13 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 	}
 
 	m.logger.Debug("Initialized groups", "inventory", name, "count", len(config.Groups))
+
+	// Add hosts (after groups are initialized) so hosts appended to existing groups
+	for _, host := range config.Hosts {
+		inventory.AddHost(&host)
+	}
+
+	m.logger.Debug("Added hosts", "inventory", name, "count", len(config.Hosts))
 
 	// Apply selectors to populate groups with matching hosts
 	if err := inventory.ApplySelectors(); err != nil {
