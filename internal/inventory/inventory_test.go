@@ -117,7 +117,43 @@ hosts:
 		})
 	}
 }
+func TestLoadInventoriesDefaultsConnectorTypeToSSH(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+	yamlData := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: default-connector
+hosts:
+  - hostname: web1
+`
 
+	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "default-connector-test")
+	require.NoError(t, err)
+
+	host, exists := mgr.GetHost("web1")
+	require.True(t, exists)
+	assert.Equal(t, "ssh", host.ConnectorType)
+}
+
+func TestLoadInventoriesRejectsUnsupportedConnectorType(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+	yamlData := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: invalid-connector
+hosts:
+  - hostname: web2
+    connector_type: unsupported
+`
+
+	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "invalid-connector-test")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported connector_type")
+}
 func TestLoadInventoriesFromFile(t *testing.T) {
 	log := logger.New()
 

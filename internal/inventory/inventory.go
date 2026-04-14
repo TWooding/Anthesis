@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/goccy/go-yaml"
+	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
@@ -103,7 +104,15 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		h.AuthMethod = authMethod
 	}
 	if connectorType, ok := raw["connector_type"].(string); ok {
-		h.ConnectorType = connectorType
+		h.ConnectorType = strings.TrimSpace(strings.ToLower(connectorType))
+	}
+	if h.ConnectorType == "" {
+		h.ConnectorType = string(connector.ConnectionTypeSSH)
+	}
+	switch h.ConnectorType {
+	case string(connector.ConnectionTypeSSH), string(connector.ConnectionTypeWinRM), string(connector.ConnectionTypeLocal):
+	default:
+		return fmt.Errorf("unsupported connector_type: %s", h.ConnectorType)
 	}
 	if groups, ok := raw["groups"].([]interface{}); ok {
 		h.Groups = make([]string, len(groups))
