@@ -24,7 +24,7 @@ hosts:
 - `hosts[].hostname`: Unique identifier for the host (range expansion supported: `host-[01..05]`)
 - `hosts[].address`: IP address or hostname
 - `hosts[].user`: SSH/WinRM username
-- `hosts[].connector_type`: ssh, winrm, or local
+- `hosts[].connector_type`: ssh, winrm, or local (optional; defaults to `ssh` when omitted)
 - `hosts[].auth_method`: ssh_key, password, or agent
 - `hosts[].key_file`: Path to SSH key file (if ssh_key auth)
 - `hosts[].password`: Optional password for auth_method password
@@ -84,10 +84,11 @@ hosts:
     address: 10.0.1.10
     port: 22
     user: ubuntu
-    connector_type: ssh              # Default
     auth_method: ssh_key             # Recommended
     key_file: ~/.ssh/id_rsa
 ```
+
+If `connector_type` is omitted, SSH is used by default.
 
 **Password Authentication:**
 ```yaml
