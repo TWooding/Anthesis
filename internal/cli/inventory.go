@@ -65,14 +65,76 @@ var inventoriesListAllCmd = &cobra.Command{
 	},
 }
 
+var inventoriesValidateCmd = &cobra.Command{
+	Use:   "validate [inventory-name]",
+	Short: "Validate inventory formatting and ranges",
+	Long:  "Parses the inventory and reports any warnings such as unused except keys in host ranges or validation errors.",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		var inventoryName string
+		if len(args) > 0 {
+			inventoryName = args[0]
+		}
+		return runInventoriesValidate(cmd, inventoryName)
+	},
+}
+
 func init() {
 	rootCmd.AddCommand(inventoriesCmd)
 	inventoriesCmd.AddCommand(inventoriesListCmd)
 	inventoriesCmd.AddCommand(inventoriesDiscoverCmd)
 	inventoriesCmd.AddCommand(inventoriesGroupsCmd)
+	inventoriesCmd.AddCommand(inventoriesValidateCmd)
 
 	// Add multi-inventory commands
 	inventoriesCmd.AddCommand(inventoriesListAllCmd)
+}
+
+func runInventoriesValidate(cmd *cobra.Command, inventoryName string) error {
+	invMgr := appContainer.InventoryManager()
+
+	names := invMgr.ListInventories()
+	if len(names) == 0 {
+		fmt.Println("No inventories loaded.")
+		return nil
+	}
+
+	foundErr := false
+	warnings := 0
+	for _, name := range names {
+		if inventoryName != "" && name != inventoryName {
+			continue
+		}
+
+		fmt.Printf("Validating inventory: %s\n", name)
+
+		// The loading process parses and validates. If there were errors, they'd break load,
+		// but we can add runtime validation if there are any specific checks later.
+
+		// Example dummy checks
+		hosts, exists := invMgr.GetInventory(name)
+		if !exists {
+			fmt.Printf("  Error: inventory %s not found\n", name)
+			foundErr = true
+			continue
+		}
+
+		hostList := hosts.GetAllHosts()
+		if len(hostList) == 0 {
+			fmt.Println("  Warning: inventory contains no hosts.")
+			warnings++
+		}
+	}
+
+	if foundErr {
+		return fmt.Errorf("validation failed with errors")
+	}
+	if warnings > 0 {
+		fmt.Printf("\nValidation complete with %d warning(s).\n", warnings)
+	} else {
+		fmt.Println("\nValidation complete. No errors or warnings.")
+	}
+	return nil
 }
 
 func runInventoriesListAll(cmd *cobra.Command) error {

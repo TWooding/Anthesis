@@ -202,16 +202,110 @@ type InventoryConfig struct {
 
 // UnmarshalYAML custom unmarshaler for InventoryConfig to handle host range expansion
 func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
-	// First decode normally
-	type alias InventoryConfig
-	var a alias
-	if err := unmarshal(&a); err != nil {
+	type BaseConfig struct {
+		APIVersion   string                 `yaml:"apiVersion" json:"apiVersion"`
+		Kind         string                 `yaml:"kind" json:"kind"`
+		Metadata     Metadata               `yaml:"metadata" json:"metadata"`
+		Environments map[string]Environment `yaml:"environments,omitempty" json:"environments,omitempty"`
+		Groups       map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
+	}
+	type RawConfig struct {
+		BaseConfig `yaml:",inline"`
+		Hosts      interface{} `yaml:"hosts,omitempty" json:"hosts,omitempty"`
+	}
+
+	var raw RawConfig
+	if err := unmarshal(&raw); err != nil {
 		return err
 	}
-	*c = InventoryConfig(a)
 
-	// Now expand ranges in hosts
-	expandedHosts := make([]Host, 0, len(c.Hosts))
+	c.APIVersion = raw.APIVersion
+	c.Kind = raw.Kind
+	c.Metadata = raw.Metadata
+	c.Environments = raw.Environments
+	c.Groups = raw.Groups
+
+	var rawHostsList []map[string]interface{}
+	switch v := raw.Hosts.(type) {
+	case []interface{}:
+		for _, item := range v {
+			if m, ok := item.(map[string]interface{}); ok {
+				rawHostsList = append(rawHostsList, m)
+			} else if m, ok := item.(map[interface{}]interface{}); ok {
+				// handles map[interface{}]interface{} returned by yaml parsing sometimes
+				strMap := make(map[string]interface{})
+				for k, val := range m {
+					if ks, ok := k.(string); ok {
+						strMap[ks] = val
+					}
+				}
+				rawHostsList = append(rawHostsList, strMap)
+			}
+		}
+	case map[string]interface{}:
+		for k, val := range v {
+			if m, ok := val.(map[string]interface{}); ok {
+				m["hostname"] = k
+				rawHostsList = append(rawHostsList, m)
+			} else if m, ok := val.(map[interface{}]interface{}); ok {
+				strMap := make(map[string]interface{})
+				for mk, mv := range m {
+					if mks, ok := mk.(string); ok {
+						strMap[mks] = mv
+					}
+				}
+				strMap["hostname"] = k
+				rawHostsList = append(rawHostsList, strMap)
+			}
+		}
+	case map[interface{}]interface{}:
+		for key, val := range v {
+			if ks, ok := key.(string); ok {
+				if m, ok := val.(map[string]interface{}); ok {
+					m["hostname"] = ks
+					rawHostsList = append(rawHostsList, m)
+				} else if m, ok := val.(map[interface{}]interface{}); ok {
+					strMap := make(map[string]interface{})
+					for mk, mv := range m {
+						if mks, ok := mk.(string); ok {
+							strMap[mks] = mv
+						}
+					}
+					strMap["hostname"] = ks
+					rawHostsList = append(rawHostsList, strMap)
+				}
+			}
+		}
+	case nil:
+		// empty or unspecified
+	default:
+		return fmt.Errorf("invalid hosts format, expected list or map")
+	}
+
+	if len(rawHostsList) > 0 {
+		b, err := yaml.Marshal(rawHostsList)
+		if err != nil {
+			return err
+		}
+		var parsedHosts []Host
+		if err := yaml.Unmarshal(b, &parsedHosts); err != nil {
+			return err
+		}
+		c.Hosts = parsedHosts
+	}
+
+	// Handle explicit precedence
+	explicitHosts := make(map[string]Host)
+	var generatedHosts []Host
+
+	// First pass: collect all explicit hosts that do NOT have a range syntax in their ID
+	for _, host := range c.Hosts {
+		if !strings.Contains(host.ID, "[") || !strings.Contains(host.ID, "..") || !strings.Contains(host.ID, "]") {
+			explicitHosts[host.ID] = host
+		}
+	}
+
+	// Now expand ranges in remaining hosts
 	for _, host := range c.Hosts {
 		if strings.Contains(host.ID, "[") && strings.Contains(host.ID, "..") && strings.Contains(host.ID, "]") {
 			// Parse and expand range
@@ -224,24 +318,41 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 				exceptSet[excluded] = struct{}{}
 			}
 			for _, id := range expanded {
+				// Check except list
 				if _, excluded := exceptSet[id]; excluded {
 					continue
 				}
+
+				// Generate host
 				newHost := host
 				newHost.ID = id
 				newHost.Except = nil
-				// Store the original range definition in metadata for UI grouping
 				if newHost.Metadata == nil {
 					newHost.Metadata = make(map[string]string)
 				}
 				newHost.Metadata["_range_def"] = host.ID
-				expandedHosts = append(expandedHosts, newHost)
+
+				// PRECEDENCE: only append if NOT explicitly defined
+				if _, explicit := explicitHosts[id]; !explicit {
+					generatedHosts = append(generatedHosts, newHost)
+				}
 			}
-		} else {
-			expandedHosts = append(expandedHosts, host)
 		}
 	}
-	c.Hosts = expandedHosts
+
+	// Final merge: all explicit hosts plus non-overridden generated hosts
+	finalHosts := make([]Host, 0, len(explicitHosts)+len(generatedHosts))
+	for _, h := range explicitHosts { // Note: this iteration loses document order for explicit hosts, but maps to a single list.
+		finalHosts = append(finalHosts, h)
+	}
+	finalHosts = append(finalHosts, generatedHosts...)
+
+	// Sort final hosts by ID to ensure deterministic output
+	slices.SortFunc(finalHosts, func(a, b Host) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+
+	c.Hosts = finalHosts
 	return nil
 }
 

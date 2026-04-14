@@ -194,6 +194,34 @@ hosts:
 	assert.ElementsMatch(t, []string{"node-01", "node-05"}, hostIDs)
 }
 
+func TestInventoryMappingKeyForm(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+
+	yamlData := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: mapping-key-test
+hosts:
+  "node-[01..05:2]":
+    groups: [cluster]
+    except: [node-03]
+  "node-03":
+    groups: [explicit]
+`
+
+	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "mapping-key-test")
+	require.NoError(t, err)
+
+	hostIDs := mgr.ListHostIDs()
+	assert.ElementsMatch(t, []string{"node-01", "node-03", "node-05"}, hostIDs)
+
+	h, err := mgr.GetHost("node-03")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"explicit"}, h.Groups)
+}
+
 func TestMultiInventoryManagerIndexedLookups(t *testing.T) {
 	log := logger.New()
 	mgr := NewMultiInventoryManager(log)
