@@ -166,6 +166,34 @@ metadata:
 	})
 }
 
+func TestExpandHostRangeWithStep(t *testing.T) {
+	ids, err := expandHostRange("node-[1..10:3]")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"node-01", "node-04", "node-07", "node-10"}, ids)
+}
+
+func TestInventoryHostRangeExpansionWithExcept(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+
+	yamlData := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: range-except-test
+hosts:
+  - hostname: "node-[01..05:2]"
+    groups: [cluster]
+    except: [node-03]
+`
+
+	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "range-except-test")
+	require.NoError(t, err)
+
+	hostIDs := mgr.ListHostIDs()
+	assert.ElementsMatch(t, []string{"node-01", "node-05"}, hostIDs)
+}
+
 func TestMultiInventoryManagerIndexedLookups(t *testing.T) {
 	log := logger.New()
 	mgr := NewMultiInventoryManager(log)

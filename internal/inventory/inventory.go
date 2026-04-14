@@ -55,6 +55,7 @@ type Host struct {
 	Groups        []string          `json:"groups" yaml:"groups"`
 	Metadata      map[string]string `json:"metadata" yaml:"metadata"`
 	Tags          map[string]string `json:"tags" yaml:"tags"`
+	Except        []string          `json:"except,omitempty" yaml:"except,omitempty"`
 	// Internal fields
 	CredentialKey string `json:"-" yaml:"-"` // Used for Just-In-Time decryption
 }
@@ -218,9 +219,17 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 			if err != nil {
 				return fmt.Errorf("failed to expand range in host ID %s: %w", host.ID, err)
 			}
+			exceptSet := make(map[string]struct{}, len(host.Except))
+			for _, excluded := range host.Except {
+				exceptSet[excluded] = struct{}{}
+			}
 			for _, id := range expanded {
+				if _, excluded := exceptSet[id]; excluded {
+					continue
+				}
 				newHost := host
 				newHost.ID = id
+				newHost.Except = nil
 				// Store the original range definition in metadata for UI grouping
 				if newHost.Metadata == nil {
 					newHost.Metadata = make(map[string]string)
@@ -245,12 +254,27 @@ func expandHostRange(s string) ([]string, error) {
 	}
 	prefix := s[:startIdx]
 	rangePart := s[startIdx+1 : endIdx]
-	parts := strings.Split(rangePart, "..")
+	parts := strings.SplitN(rangePart, "..", 2)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid range format, expected 'start..end'")
 	}
 	startStr := strings.TrimSpace(parts[0])
-	endStr := strings.TrimSpace(parts[1])
+	endPart := strings.TrimSpace(parts[1])
+	step := 1
+	endStr := endPart
+	if strings.Contains(endPart, ":") {
+		endParts := strings.SplitN(endPart, ":", 2)
+		endStr = strings.TrimSpace(endParts[0])
+		stepStr := strings.TrimSpace(endParts[1])
+		if stepStr == "" {
+			return nil, fmt.Errorf("invalid range format, missing step value")
+		}
+		parsedStep, err := strconv.Atoi(stepStr)
+		if err != nil || parsedStep <= 0 {
+			return nil, fmt.Errorf("invalid step value: %s", stepStr)
+		}
+		step = parsedStep
+	}
 	start, err := strconv.Atoi(startStr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid start number: %s", startStr)
@@ -264,8 +288,8 @@ func expandHostRange(s string) ([]string, error) {
 	}
 	// Padding based on endStr length to ensure consistent width
 	padLen := len(endStr)
-	result := make([]string, 0, end-start+1)
-	for i := start; i <= end; i++ {
+	result := make([]string, 0, (end-start)/step+1)
+	for i := start; i <= end; i += step {
 		numStr := fmt.Sprintf("%0*d", padLen, i)
 		result = append(result, prefix+numStr)
 	}

@@ -18,9 +18,9 @@ Ranges are strictly formatted:
 **Minimal Range:**
 ```yaml
 hosts:
-  - id: machine-[01..09]
+  - hostname: machine-[01..09]
 ```
-This is a single block that automatically expands at runtime to an array of independent hosts configurations:
+This is a single block that automatically expands at runtime to an array of independent host configurations:
 - `machine-01`
 - `machine-02`
 ...
@@ -29,13 +29,41 @@ This is a single block that automatically expands at runtime to an array of inde
 **Implicit Zero-Padding:**
 Depending on your padding needs, the end string sets the width.
 ```yaml
-id: server-[1..12]
+hostname: server-[1..12]
 ```
 Returns `server-1`, `server-2`, ... `server-12`.
 
 ```yaml
-id: server-[01..12]
+hostname: server-[01..12]
 ```
 Returns `server-01`, `server-02`, ... `server-12`.
 
-By using range notation locally within inventories, repeating large arrays manually can be completely bypassed.
+### Optional Step
+Ranges can include an optional step value by appending `:step` after the end value.
+```yaml
+hosts:
+  - hostname: node-[1..10:2]
+```
+This expands to:
+- `node-01`
+- `node-03`
+- `node-05`
+- `node-07`
+- `node-09`
+
+### Exclusions
+You can exclude specific generated hosts from a range using `except`.
+```yaml
+hosts:
+  - hostname: node-[01..05]
+    except: [node-03]
+```
+This expands to:
+- `node-01`
+- `node-02`
+- `node-04`
+- `node-05`
+
+Explicit host entries may still be provided elsewhere in the inventory to override generated host configuration for the same hostname.
+
+By using range notation within inventories, repeating large arrays manually can be bypassed while still allowing fine-grained exceptions and overrides.
