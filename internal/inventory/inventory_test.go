@@ -132,8 +132,9 @@ hosts:
 	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "default-connector-test")
 	require.NoError(t, err)
 
-	host, exists := mgr.GetHost("web1")
-	require.True(t, exists)
+	host, err := mgr.GetHost("web1")
+	require.NoError(t, err)
+	require.NotNil(t, host)
 	assert.Equal(t, "ssh", host.ConnectorType)
 }
 
