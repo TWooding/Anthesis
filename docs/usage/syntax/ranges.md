@@ -11,7 +11,7 @@ The basic range format wraps the varying numeric identifier in brackets `[` and 
 Ranges are strictly formatted:
 - Brackets strictly match the start and end of the varying number.
 - `..` must sit between a valid start index and an end index.
-- Padding width is established by the length of the string segment representing the **end** number.
+- Padding width is only applied when the start or end token contains leading zeros.
 
 ### Examples
 
@@ -27,7 +27,7 @@ This is a single block that automatically expands at runtime to an array of inde
 - `machine-09`
 
 **Implicit Zero-Padding:**
-Depending on your padding needs, the end string sets the width.
+If no leading zeros are present, the host names are generated without additional padding.
 ```yaml
 hostname: server-[1..12]
 ```
@@ -38,11 +38,28 @@ hostname: server-[01..12]
 ```
 Returns `server-01`, `server-02`, ... `server-12`.
 
+```yaml
+hostname: server-[0001..0012]
+```
+Returns `server-0001`, `server-0002`, ... `server-0012`.
+
 ### Optional Step
 Ranges can include an optional step value by appending `:step` after the end value.
 ```yaml
 hosts:
   - hostname: node-[1..10:2]
+```
+This expands to:
+- `node-1`
+- `node-3`
+- `node-5`
+- `node-7`
+- `node-9`
+
+If you provide leading zeros, the padding is preserved:
+```yaml
+hosts:
+  - hostname: node-[01..10:2]
 ```
 This expands to:
 - `node-01`

@@ -46,8 +46,8 @@ func TestAddHostRange_SavesMetadataAndTags(t *testing.T) {
 	// prepare request payload
 	payload := map[string]interface{}{
 		"prefix":         "host-",
-		"start":          1,
-		"end":            3,
+		"start":          "1",
+		"end":            "3",
 		"port":           22,
 		"user":           "root",
 		"groups":         "grp",
@@ -119,8 +119,8 @@ func TestAddHostRange_ReturnsWarningForPasswordAuth(t *testing.T) {
 
 	payload := map[string]interface{}{
 		"prefix":      "host-",
-		"start":       1,
-		"end":         1,
+		"start":       "1",
+		"end":         "1",
 		"port":        22,
 		"user":        "root",
 		"password":    "secretpw",
@@ -228,8 +228,8 @@ func TestAddHostRange_WinRMDefaultPort(t *testing.T) {
 
 	payload := map[string]interface{}{
 		"prefix":         "winrm-",
-		"start":          1,
-		"end":            1,
+		"start":          "1",
+		"end":            "1",
 		"connector_type": "winrm",
 		"user":           "Administrator",
 		"password":       "Secret123",
@@ -256,13 +256,130 @@ func TestAddHostRange_WinRMDefaultPort(t *testing.T) {
 	}
 }
 
+func TestAddHostRange_NoZeroPadding(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix": "MA-",
+		"start":  "91",
+		"end":    "100",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var metadataStr sql.NullString
+	err := s.db.QueryRow("SELECT metadata FROM hosts WHERE id = ?", "MA-91").Scan(&metadataStr)
+	if err != nil {
+		t.Fatalf("failed to query host record: %v", err)
+	}
+
+	var meta map[string]string
+	if err := json.Unmarshal([]byte(metadataStr.String), &meta); err != nil {
+		t.Fatalf("failed to parse metadata: %v", err)
+	}
+	if meta["_range_def"] != "MA-[91..100]" {
+		t.Fatalf("expected range definition MA-[91..100], got %q", meta["_range_def"])
+	}
+}
+
+func TestAddHostRange_ExplicitPadding(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix": "srv-",
+		"start":  "01",
+		"end":    "03",
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var metadataStr sql.NullString
+	err := s.db.QueryRow("SELECT metadata FROM hosts WHERE id = ?", "srv-01").Scan(&metadataStr)
+	if err != nil {
+		t.Fatalf("failed to query host record: %v", err)
+	}
+
+	var meta map[string]string
+	if err := json.Unmarshal([]byte(metadataStr.String), &meta); err != nil {
+		t.Fatalf("failed to parse metadata: %v", err)
+	}
+	if meta["_range_def"] != "srv-[01..03]" {
+		t.Fatalf("expected range definition srv-[01..03], got %q", meta["_range_def"])
+	}
+}
+
+func TestAddHostRange_WithStep(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix": "step-",
+		"start":  "1",
+		"end":    "10",
+		"step":   2,
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected status 201 got %d body=%s", w.Code, w.Body.String())
+	}
+
+	rows, err := s.db.Query("SELECT id FROM hosts ORDER BY id")
+	if err != nil {
+		t.Fatalf("db query failed: %v", err)
+	}
+	defer rows.Close()
+
+	expected := []string{"step-1", "step-3", "step-5", "step-7", "step-9"}
+	index := 0
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("scan failed: %v", err)
+		}
+		if index >= len(expected) {
+			t.Fatalf("unexpected extra host %s", id)
+		}
+		if id != expected[index] {
+			t.Fatalf("expected %s, got %s", expected[index], id)
+		}
+		index++
+	}
+	if index != len(expected) {
+		t.Fatalf("expected %d hosts, got %d", len(expected), index)
+	}
+}
+
 func TestAddHostRange_InvalidJSON(t *testing.T) {
 	s := makeTestServer(t)
 
 	payload := map[string]interface{}{
 		"prefix": "h-",
-		"start":  1,
-		"end":    1,
+		"start":  "1",
+		"end":    "1",
 		// malformed metadata
 		"metadata": "not-a-json",
 	}
@@ -287,8 +404,8 @@ func TestUpdateHostRange_PreservesMetadataAndTags(t *testing.T) {
 	// first add a range
 	payload := map[string]interface{}{
 		"prefix":   "x-",
-		"start":    10,
-		"end":      12,
+		"start":    "10",
+		"end":      "12",
 		"metadata": `{"a":"b"}`,
 		"tags":     `{"t":"v"}`,
 	}
@@ -335,5 +452,63 @@ func TestUpdateHostRange_PreservesMetadataAndTags(t *testing.T) {
 	json.Unmarshal([]byte(tagsStr.String), &tags)
 	if tags["extra"] != "1" {
 		t.Errorf("update did not apply tag change: %v", tags)
+	}
+}
+
+func TestUpdateHostRange_ChangesRangeBoundaries(t *testing.T) {
+	s := makeTestServer(t)
+
+	payload := map[string]interface{}{
+		"prefix":   "x-",
+		"start":    "10",
+		"end":      "11",
+		"metadata": `{"a":"b"}`,
+	}
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("initial add failed: %d %s", w.Code, w.Body.String())
+	}
+
+	upd := map[string]interface{}{
+		"start":    "09",
+		"end":      "13",
+		"metadata": `{"a":"b","new":"yes"}`,
+	}
+	body2, _ := json.Marshal(upd)
+	w2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(w2)
+	c2.Params = gin.Params{{Key: "id", Value: "x-[10..11]"}}
+	c2.Request = httptest.NewRequest("PUT", "/api/v1/inventory/range/x-[10..11]", bytes.NewReader(body2))
+	c2.Request.Header.Set("Content-Type", "application/json")
+	s.UpdateHostRange(c2)
+	if w2.Code != 200 {
+		t.Fatalf("update failed: %d %s", w2.Code, w2.Body.String())
+	}
+
+	var count int
+	err := s.db.QueryRow("SELECT COUNT(*) FROM hosts WHERE id IN (?, ?, ?)", "x-09", "x-13", "x-10").Scan(&count)
+	if err != nil {
+		t.Fatalf("failed to query expanded range hosts: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("expected 3 hosts in updated boundary set, got %d", count)
+	}
+
+	var metadataStr sql.NullString
+	err = s.db.QueryRow("SELECT metadata FROM hosts WHERE id = ?", "x-10").Scan(&metadataStr)
+	if err != nil {
+		t.Fatalf("failed to query host record: %v", err)
+	}
+	var meta map[string]string
+	if err := json.Unmarshal([]byte(metadataStr.String), &meta); err != nil {
+		t.Fatalf("failed to parse metadata: %v", err)
+	}
+	if meta["_range_def"] != "x-[09..13]" {
+		t.Fatalf("expected updated range definition x-[09..13], got %q", meta["_range_def"])
 	}
 }

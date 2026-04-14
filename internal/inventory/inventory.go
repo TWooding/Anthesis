@@ -406,14 +406,20 @@ func expandHostRange(s string) ([]string, error) {
 	if start > end {
 		return nil, fmt.Errorf("start cannot be greater than end")
 	}
-	// Padding based on endStr length to ensure consistent width
-	padLen := len(endStr)
+	padLen := 0
+	if hasLeadingZero(startStr) || hasLeadingZero(endStr) {
+		padLen = max(len(startStr), len(endStr))
+	}
 	result := make([]string, 0, (end-start)/step+1)
 	for i := start; i <= end; i += step {
 		numStr := fmt.Sprintf("%0*d", padLen, i)
 		result = append(result, prefix+numStr)
 	}
 	return result, nil
+}
+
+func hasLeadingZero(value string) bool {
+	return len(value) > 1 && value[0] == '0'
 }
 
 // Inventory manages hosts and groups

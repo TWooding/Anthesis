@@ -1089,28 +1089,72 @@ func (s *Server) DeletePlaybook(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Playbook deleted successfully"})
 }
 
-// parseRangeDef parses a range definition string like "prefix-[start..end]"
-func parseRangeDef(s string) (prefix string, start, end int, err error) {
+// parseRangeDef parses a range definition string like "prefix-[start..end]" or "prefix-[start..end:step]"
+// It preserves explicit zero padding when the stored range string includes it.
+func parseRangeDef(s string) (prefix string, start, end, step, padLen int, err error) {
 	startIdx := strings.Index(s, "[")
 	endIdx := strings.Index(s, "]")
 	if startIdx == -1 || endIdx == -1 {
-		return "", 0, 0, fmt.Errorf("invalid range format")
+		return "", 0, 0, 0, 0, fmt.Errorf("invalid range format")
 	}
 	prefix = s[:startIdx]
 	rangePart := s[startIdx+1 : endIdx]
 	parts := strings.Split(rangePart, "..")
 	if len(parts) != 2 {
-		return "", 0, 0, fmt.Errorf("invalid range numbers")
+		return "", 0, 0, 0, 0, fmt.Errorf("invalid range numbers")
 	}
-	start, err = strconv.Atoi(strings.TrimSpace(parts[0]))
+	startStr := strings.TrimSpace(parts[0])
+	endPart := strings.TrimSpace(parts[1])
+	step = 1
+	endStr := endPart
+	if strings.Contains(endPart, ":") {
+		endParts := strings.SplitN(endPart, ":", 2)
+		endStr = strings.TrimSpace(endParts[0])
+		stepStr := strings.TrimSpace(endParts[1])
+		if stepStr == "" {
+			return "", 0, 0, 0, 0, fmt.Errorf("invalid range format, missing step value")
+		}
+		step, err = strconv.Atoi(stepStr)
+		if err != nil || step <= 0 {
+			return "", 0, 0, 0, 0, fmt.Errorf("invalid step value: %s", stepStr)
+		}
+	}
+	start, err = strconv.Atoi(startStr)
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, 0, 0, err
 	}
-	end, err = strconv.Atoi(strings.TrimSpace(parts[1]))
+	end, err = strconv.Atoi(endStr)
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, 0, 0, err
 	}
-	return prefix, start, end, nil
+	if hasLeadingZero(startStr) || hasLeadingZero(endStr) {
+		padLen = max(len(startStr), len(endStr))
+	}
+	return prefix, start, end, step, padLen, nil
+}
+
+func formatRangeDef(prefix string, start, end, step, padLen int) string {
+	if padLen > 0 {
+		if step > 1 {
+			return fmt.Sprintf("%s[%0*d..%0*d:%d]", prefix, padLen, start, padLen, end, step)
+		}
+		return fmt.Sprintf("%s[%0*d..%0*d]", prefix, padLen, start, padLen, end)
+	}
+	if step > 1 {
+		return fmt.Sprintf("%s[%d..%d:%d]", prefix, start, end, step)
+	}
+	return fmt.Sprintf("%s[%d..%d]", prefix, start, end)
+}
+
+func formatRangeHostID(prefix string, index, padLen int) string {
+	if padLen > 0 {
+		return fmt.Sprintf("%s%0*d", prefix, padLen, index)
+	}
+	return fmt.Sprintf("%s%d", prefix, index)
+}
+
+func hasLeadingZero(value string) bool {
+	return len(value) > 1 && value[0] == '0'
 }
 
 // groupHostsIntoRanges groups hosts using metadata or heuristic detection
@@ -1135,7 +1179,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 
 	// Process explicit ranges
 	for def, groupHosts := range rangeGroups {
-		prefix, start, end, err := parseRangeDef(def)
+		prefix, start, end, step, padLen, err := parseRangeDef(def)
 		if err != nil {
 			// Fallback if parsing fails (shouldn't happen if created by us)
 			for _, h := range groupHosts {
@@ -1172,10 +1216,12 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 
 		result = append(result, gin.H{
 			"type":           "range",
-			"id":             def,
+			"id":             formatRangeDef(prefix, start, end, step, padLen),
 			"prefix":         prefix,
 			"start":          start,
 			"end":            end,
+			"step":           step,
+			"padding":        padLen,
 			"count":          len(groupHosts),
 			"address":        addressPattern,
 			"port":           rep.Port,
@@ -1203,7 +1249,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 		for i < len(singles) {
 			host := singles[i]
 			// Try to find a range
-			prefix, start, end, ok := findRange(singles, i)
+			prefix, start, end, padLen, ok := findRange(singles, i)
 			if ok && end-start >= 2 { // Only group if at least 3 hosts
 				// Use the first host in the range as representative
 				rep := singles[i]
@@ -1228,7 +1274,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 
 				result = append(result, gin.H{
 					"type":           "range",
-					"id":             fmt.Sprintf("%s[%0*d..%0*d]", prefix, len(fmt.Sprintf("%d", end)), start, len(fmt.Sprintf("%d", end)), end),
+					"id":             formatRangeDef(prefix, start, end, 1, padLen),
 					"prefix":         prefix,
 					"start":          start,
 					"end":            end,
@@ -1297,26 +1343,28 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 }
 
 // findRange finds if hosts starting from index i form a consecutive range
-func findRange(hosts []*inventory.Host, startIdx int) (prefix string, start, end int, ok bool) {
+func findRange(hosts []*inventory.Host, startIdx int) (prefix string, start, end, padLen int, ok bool) {
 	if startIdx >= len(hosts) {
-		return "", 0, 0, false
+		return "", 0, 0, 0, false
 	}
 	first := hosts[startIdx].ID
 	// Find common prefix and number
 	// Assume format like "machine-01"
-	// Find last '-' or digit
 	lastDash := strings.LastIndex(first, "-")
 	if lastDash == -1 {
-		return "", 0, 0, false
+		return "", 0, 0, 0, false
 	}
 	prefix = first[:lastDash+1]
 	numStr := first[lastDash+1:]
 	num, err := strconv.Atoi(numStr)
 	if err != nil {
-		return "", 0, 0, false
+		return "", 0, 0, 0, false
 	}
 	start = num
 	end = num
+	if hasLeadingZero(numStr) {
+		padLen = len(numStr)
+	}
 	for i := startIdx + 1; i < len(hosts); i++ {
 		hid := hosts[i].ID
 		if !strings.HasPrefix(hid, prefix) {
@@ -1328,11 +1376,14 @@ func findRange(hosts []*inventory.Host, startIdx int) (prefix string, start, end
 			break
 		}
 		end = n
+		if padLen > 0 && len(nStr) > padLen {
+			padLen = len(nStr)
+		}
 	}
 	if end > start {
-		return prefix, start, end, true
+		return prefix, start, end, padLen, true
 	}
-	return "", 0, 0, false
+	return "", 0, 0, 0, false
 }
 
 // getInventory returns the current inventory
@@ -1824,8 +1875,9 @@ func (s *Server) detectAddressPattern(hosts []*inventory.Host) string {
 func (s *Server) AddHostRange(c *gin.Context) {
 	var req struct {
 		Prefix        string `json:"prefix" binding:"required"`
-		Start         int    `json:"start" binding:"required"`
-		End           int    `json:"end" binding:"required"`
+		Start         string `json:"start" binding:"required"`
+		End           string `json:"end" binding:"required"`
+		Step          int    `json:"step"`
 		Port          int    `json:"port"`
 		User          string `json:"user"`
 		Password      string `json:"password"`
@@ -1843,14 +1895,41 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		return
 	}
 
-	if req.Start > req.End {
+	startInt, err := strconv.Atoi(req.Start)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Start must be a valid number"})
+		return
+	}
+	endInt, err := strconv.Atoi(req.End)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "End must be a valid number"})
+		return
+	}
+
+	if startInt > endInt {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Start must be less than or equal to end"})
 		return
 	}
-	if req.End-req.Start > 999 {
+	if req.Step == 0 {
+		req.Step = 1
+	}
+	if req.Step < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Step must be a positive integer"})
+		return
+	}
+	count := (endInt-startInt)/req.Step + 1
+	if count > 1000 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Range too large (maximum 1000 hosts)"})
 		return
 	}
+
+	// Automatic padding based on the end string length
+	paddingStr := strings.TrimSpace(req.End)
+	padLen := 0
+	if hasLeadingZero(paddingStr) {
+		padLen = len(paddingStr)
+	}
+
 	if req.Port == 0 {
 		switch strings.ToLower(req.ConnectorType) {
 		case "winrm":
@@ -1862,9 +1941,8 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		}
 	}
 
-	// Build the range definition for metadata
-	padLen := len(fmt.Sprintf("%d", req.End))
-	rangeDef := fmt.Sprintf("%s[%0*d..%0*d]", req.Prefix, padLen, req.Start, padLen, req.End)
+	// Build the range definition for metadata.
+	rangeDef := formatRangeDef(req.Prefix, startInt, endInt, req.Step, padLen)
 
 	// Inject _range_def into metadata JSON (validate user JSON)
 	metaMap := make(map[string]string)
@@ -1899,8 +1977,8 @@ func (s *Server) AddHostRange(c *gin.Context) {
 
 	created := 0
 	skipped := 0
-	for i := req.Start; i <= req.End; i++ {
-		hostID := fmt.Sprintf("%s%0*d", req.Prefix, padLen, i)
+	for i := startInt; i <= endInt; i += req.Step {
+		hostID := formatRangeHostID(req.Prefix, i, padLen)
 
 		// Host ranges don't have addresses - use empty string (will be treated as localhost)
 		hostAddress := ""
@@ -1952,16 +2030,20 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	rangeID := c.Param("id")
 
 	var req struct {
-		Port          int    `json:"port"`
-		User          string `json:"user"`
-		Password      string `json:"password"`
-		SudoPassword  string `json:"sudo_password"`
-		KeyFile       string `json:"key_file"`
-		AuthMethod    string `json:"auth_method"`
-		Groups        string `json:"groups"`
-		Metadata      string `json:"metadata"`
-		Tags          string `json:"tags"`
-		ConnectorType string `json:"connector_type"`
+		Prefix        *string `json:"prefix"`
+		Start         *string `json:"start"`
+		End           *string `json:"end"`
+		Step          *int    `json:"step"`
+		Port          int     `json:"port"`
+		User          string  `json:"user"`
+		Password      string  `json:"password"`
+		SudoPassword  string  `json:"sudo_password"`
+		KeyFile       string  `json:"key_file"`
+		AuthMethod    string  `json:"auth_method"`
+		Groups        string  `json:"groups"`
+		Metadata      string  `json:"metadata"`
+		Tags          string  `json:"tags"`
+		ConnectorType string  `json:"connector_type"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -1980,9 +2062,59 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		}
 	}
 
-	prefix, start, end, err := parseRangeDef(rangeID)
+	prefix, start, end, oldStep, oldPadLen, err := parseRangeDef(rangeID)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid range ID: " + err.Error()})
+		return
+	}
+
+	if req.Prefix != nil && *req.Prefix != "" && *req.Prefix != prefix {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Range prefix cannot be changed"})
+		return
+	}
+
+	newStart := start
+	newEnd := end
+	newStep := oldStep
+	newPadLen := oldPadLen
+	if req.Start != nil {
+		startInt, err := strconv.Atoi(*req.Start)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Start must be a valid number"})
+			return
+		}
+		newStart = startInt
+	}
+	if req.End != nil {
+		endInt, err := strconv.Atoi(*req.End)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "End must be a valid number"})
+			return
+		}
+		newEnd = endInt
+
+		paddingStr := strings.TrimSpace(*req.End)
+		if hasLeadingZero(paddingStr) {
+			newPadLen = len(paddingStr)
+		} else {
+			newPadLen = 0
+		}
+	}
+	if req.Step != nil {
+		newStep = *req.Step
+	}
+
+	if newStart > newEnd {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Start must be less than or equal to end"})
+		return
+	}
+	if newStep < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Step must be a positive integer"})
+		return
+	}
+	count := (newEnd-newStart)/newStep + 1
+	if count > 1000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Range too large (maximum 1000 hosts)"})
 		return
 	}
 
@@ -1994,7 +2126,8 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 			return
 		}
 	}
-	metaMap["_range_def"] = rangeID
+	rangeDef := formatRangeDef(prefix, newStart, newEnd, newStep, newPadLen)
+	metaMap["_range_def"] = rangeDef
 	metaMap["_source"] = "database"
 	metaBytes, _ := json.Marshal(metaMap)
 	metadataJSON := string(metaBytes)
@@ -2010,11 +2143,18 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)
 
-	padLen := len(fmt.Sprintf("%d", end))
-	updated := 0
-	for i := start; i <= end; i++ {
-		hostID := fmt.Sprintf("%s%0*d", prefix, padLen, i)
+	oldIDs := make(map[string]struct{})
+	for i := start; i <= end; i += oldStep {
+		oldIDs[formatRangeHostID(prefix, i, oldPadLen)] = struct{}{}
+	}
 
+	newIDs := make(map[string]struct{})
+	for i := newStart; i <= newEnd; i += newStep {
+		newIDs[formatRangeHostID(prefix, i, newPadLen)] = struct{}{}
+	}
+
+	updated := 0
+	for hostID := range newIDs {
 		creds, credErr := s.resolveHostCredentialWriteValues(hostID, req.Password, req.SudoPassword)
 		if credErr != nil {
 			s.logger.Error("Failed to resolve credentials for host in range", "host_id", hostID, "error", credErr)
@@ -2029,6 +2169,22 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		}
 		if rows, _ := result.RowsAffected(); rows > 0 {
 			updated++
+		} else {
+			_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				hostID, "", req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+			if err == nil {
+				updated++
+			}
+		}
+	}
+
+	for hostID := range oldIDs {
+		if _, keep := newIDs[hostID]; !keep {
+			_, err := s.db.Exec("DELETE FROM hosts WHERE id = ?", hostID)
+			if err != nil {
+				s.logger.Error("Failed to delete host in range", "host_id", hostID, "error", err)
+			}
 		}
 	}
 
@@ -2048,16 +2204,15 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 func (s *Server) DeleteHostRange(c *gin.Context) {
 	rangeID := c.Param("id")
 
-	prefix, start, end, err := parseRangeDef(rangeID)
+	prefix, start, end, step, padLen, err := parseRangeDef(rangeID)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid range ID: " + err.Error()})
 		return
 	}
 
-	padLen := len(fmt.Sprintf("%d", end))
 	deleted := 0
-	for i := start; i <= end; i++ {
-		hostID := fmt.Sprintf("%s%0*d", prefix, padLen, i)
+	for i := start; i <= end; i += step {
+		hostID := formatRangeHostID(prefix, i, padLen)
 		result, err := s.db.Exec("DELETE FROM hosts WHERE id = ?", hostID)
 		if err != nil {
 			s.logger.Error("Failed to delete host in range", "host_id", hostID, "error", err)
