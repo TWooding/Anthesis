@@ -94,7 +94,7 @@ Each step in a playbook follows this structure:
 **Field explanations:**
 
 - `name`: Human-readable identifier for the step
-- `module`: One of: `debug`, `file`, `package`, `service`, `shell`, `transfer`
+- `module`: One of: [modules.md](../modules.md).
 - `targets`: Optional explicit host/group for this step (overrides top-level targets for this step)
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
