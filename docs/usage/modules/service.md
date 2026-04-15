@@ -20,6 +20,8 @@ The Service module manages system services across different init systems and ope
     state: "started"                    # Required: started, stopped, restarted, reloaded
     enabled: true                       # Optional: Enable/disable service at boot
     handler: "systemd"                  # Optional: systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
+    run_as: "username"                  # Optional: Run the service management command under a specific user context (systemd only)
+    user: "username"                    # Optional: Alias for run_as
 ```
 
 ## Handler Field
@@ -92,4 +94,13 @@ The Service module executes all commands through the connector system (SSH, WinR
   config:
     name: apache2
     state: restarted
+
+# Manage a user-scoped systemd service
+- name: ensure-user-server-service
+  module: service
+  config:
+    name: server
+    state: started
+    handler: systemd
+    run_as: myuser
 ```

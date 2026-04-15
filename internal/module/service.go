@@ -23,6 +23,8 @@ type ServiceConfig struct {
 	State   string `yaml:"state" json:"state"`                         // started, stopped, restarted, reloaded
 	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"` // true, false, nil for no change
 	Handler string `yaml:"handler,omitempty" json:"handler,omitempty"` // systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
+	RunAs   string `yaml:"run_as,omitempty" json:"run_as,omitempty"`   // optional user context
+	User    string `yaml:"user,omitempty" json:"user,omitempty"`       // alias for run_as
 }
 
 // NewServiceModule creates a new service module
@@ -71,26 +73,74 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		return nil, err
 	}
 
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("configuration must be a map")
+	}
+
+	hostID, ok := configMap["_host"].(string)
+	if !ok {
+		return nil, fmt.Errorf("host information not available in config")
+	}
+
+	hostPassword, _ := configMap["_host_password"].(string)
+
+	if s.connManager == nil {
+		return nil, fmt.Errorf("connection manager not initialized")
+	}
+
+	conn, err := s.connManager.GetConnection(hostID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection: %w", err)
+	}
+
+	escConfig := connector.EscalationConfig{
+		Method:   "sudo",
+		Password: hostPassword,
+	}
+
+	serviceManager, err := s.detectServiceManager(ctx, conn, cfg.Handler)
+	if err != nil {
+		return nil, fmt.Errorf("failed to detect service manager: %w", err)
+	}
+
 	changes := []string{}
-	willChange := true
+	willChange := false
 
 	switch cfg.State {
 	case "started":
-		changes = append(changes, fmt.Sprintf("Ensure service %s is started", cfg.Name))
+		isActive, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-active")
+		if !isActive {
+			changes = append(changes, fmt.Sprintf("Service %s will be started", cfg.Name))
+			willChange = true
+		}
 	case "stopped":
-		changes = append(changes, fmt.Sprintf("Ensure service %s is stopped", cfg.Name))
+		isActive, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-active")
+		if isActive {
+			changes = append(changes, fmt.Sprintf("Service %s will be stopped", cfg.Name))
+			willChange = true
+		}
 	case "restarted":
-		changes = append(changes, fmt.Sprintf("Restart service %s", cfg.Name))
+		changes = append(changes, fmt.Sprintf("Service %s will be restarted", cfg.Name))
+		willChange = true
 	case "reloaded":
-		changes = append(changes, fmt.Sprintf("Reload service %s", cfg.Name))
+		changes = append(changes, fmt.Sprintf("Service %s will be reloaded", cfg.Name))
+		willChange = true
 	}
 
 	if cfg.Enabled != nil {
-		if *cfg.Enabled {
-			changes = append(changes, fmt.Sprintf("Enable service %s", cfg.Name))
-		} else {
-			changes = append(changes, fmt.Sprintf("Disable service %s", cfg.Name))
+		isEnabled, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-enabled")
+		if *cfg.Enabled && !isEnabled {
+			changes = append(changes, fmt.Sprintf("Service %s will be enabled", cfg.Name))
+			willChange = true
+		} else if !*cfg.Enabled && isEnabled {
+			changes = append(changes, fmt.Sprintf("Service %s will be disabled", cfg.Name))
+			willChange = true
 		}
+	}
+
+	if !willChange {
+		changes = append(changes, "No changes required")
 	}
 
 	return &PlanResult{
@@ -207,6 +257,20 @@ func (s *ServiceModule) parseConfig(config any) (*ServiceConfig, error) {
 		}
 	}
 
+	if runAs, exists := configMap["run_as"]; exists {
+		if runAsStr, ok := runAs.(string); ok {
+			cfg.RunAs = runAsStr
+		}
+	}
+
+	if user, exists := configMap["user"]; exists {
+		if userStr, ok := user.(string); ok {
+			if cfg.RunAs == "" {
+				cfg.RunAs = userStr
+			}
+		}
+	}
+
 	return cfg, nil
 }
 
@@ -266,16 +330,48 @@ func (s *ServiceModule) detectServiceManager(ctx context.Context, conn connector
 	}
 }
 
+func (s *ServiceModule) checkServiceState(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig, action string) (bool, error) {
+	cmdStr, err := s.buildCommand(serviceManager, action, cfg.Name, cfg.RunAs)
+	if err != nil {
+		return false, err
+	}
+
+	if serviceManager != "windows" && cfg.RunAs == "" {
+		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
+	}
+
+	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	if err != nil {
+		// Not returning error here, as exit code is the primary indicator of status
+		return false, nil
+	}
+
+	return result.ExitCode == 0, nil
+}
+
 func (s *ServiceModule) handleServiceState(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
+	// First check if the service is already in the desired state
+	if cfg.State == "started" {
+		isActive, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-active")
+		if isActive {
+			return false, nil // Already started
+		}
+		return s.startService(ctx, conn, serviceManager, cfg, escConfig)
+	}
+
+	if cfg.State == "stopped" {
+		isActive, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-active")
+		if !isActive {
+			return false, nil // Already stopped
+		}
+		return s.stopService(ctx, conn, serviceManager, cfg, escConfig)
+	}
+
 	switch cfg.State {
-	case "started":
-		return s.startService(ctx, conn, serviceManager, cfg.Name, escConfig)
-	case "stopped":
-		return s.stopService(ctx, conn, serviceManager, cfg.Name, escConfig)
 	case "restarted":
-		return s.restartService(ctx, conn, serviceManager, cfg.Name, escConfig)
+		return s.restartService(ctx, conn, serviceManager, cfg, escConfig)
 	case "reloaded":
-		return s.reloadService(ctx, conn, serviceManager, cfg.Name, escConfig)
+		return s.reloadService(ctx, conn, serviceManager, cfg, escConfig)
 	}
 	return false, nil
 }
@@ -285,233 +381,316 @@ func (s *ServiceModule) handleServiceEnable(ctx context.Context, conn connector.
 		return false, nil
 	}
 
+	isEnabled, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-enabled")
+
 	if *cfg.Enabled {
-		return s.enableService(ctx, conn, serviceManager, cfg.Name, escConfig)
+		if isEnabled {
+			return false, nil // Already enabled
+		}
+		return s.enableService(ctx, conn, serviceManager, cfg, escConfig)
 	}
-	return s.disableService(ctx, conn, serviceManager, cfg.Name, escConfig)
+
+	if !isEnabled {
+		return false, nil // Already disabled
+	}
+	return s.disableService(ctx, conn, serviceManager, cfg, escConfig)
 }
 
-func (s *ServiceModule) startService(ctx context.Context, conn connector.Connection, serviceManager, serviceName string, escConfig connector.EscalationConfig) (bool, error) {
+func (s *ServiceModule) buildCommand(serviceManager, action, serviceName, runAs string) (string, error) {
 	var cmdStr string
+
+	if runAs != "" && serviceManager != "windows" {
+		switch serviceManager {
+		case "systemd":
+			// For systemd user services, we need environment setup
+			// We use sudo to switch user and run systemctl --user
+			cmdStr = fmt.Sprintf("sudo -u %s bash -c 'XDG_RUNTIME_DIR=/run/user/$(id -u %s) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u %s)/bus systemctl --user %s %s'", runAs, runAs, runAs, action, serviceName)
+		default:
+			return "", fmt.Errorf("run_as is currently only supported with systemd on Linux, not %s", serviceManager)
+		}
+		return cmdStr, nil
+	}
 
 	switch serviceManager {
 	case "systemd":
-		cmdStr = fmt.Sprintf("systemctl start %s", serviceName)
+		cmdStr = fmt.Sprintf("systemctl %s %s", action, serviceName)
 	case "sysv":
-		cmdStr = fmt.Sprintf("service %s start", serviceName)
+		switch action {
+		case "is-active":
+			cmdStr = fmt.Sprintf("service %s status", serviceName)
+		case "is-enabled":
+			// For SysV, try chkconfig first, then update-rc.d
+			cmdStr = fmt.Sprintf("(command -v chkconfig >/dev/null 2>&1 && chkconfig --list %s | grep -q ':on') || (command -v update-rc.d >/dev/null 2>&1 && ls /etc/rc[2345].d/S*%s >/dev/null 2>&1) || (echo 'No tool found to check SysV service enabled status' >&2 && exit 1)", serviceName, serviceName)
+		default:
+			cmdStr = fmt.Sprintf("service %s %s", serviceName, action)
+		}
 	case "openrc":
-		cmdStr = fmt.Sprintf("rc-service %s start", serviceName)
+		switch action {
+		case "is-active":
+			cmdStr = fmt.Sprintf("rc-service %s status", serviceName)
+		case "is-enabled":
+			cmdStr = fmt.Sprintf("rc-update show | grep -E '^\\s*%s\\s*\\|.*default.*'", serviceName)
+		default:
+			cmdStr = fmt.Sprintf("rc-service %s %s", serviceName, action)
+		}
 	case "launchctl":
-		cmdStr = fmt.Sprintf("launchctl start %s", serviceName)
+		switch action {
+		case "is-active":
+			cmdStr = fmt.Sprintf("launchctl list | grep -q %s", serviceName)
+		case "is-enabled":
+			// launchctl doesn't really have an is-enabled separate from loaded
+			cmdStr = fmt.Sprintf("launchctl list | grep -q %s", serviceName)
+		default:
+			cmdStr = fmt.Sprintf("launchctl %s %s", action, serviceName)
+		}
 	case "windows":
-		cmdStr = fmt.Sprintf("sc start %s", serviceName)
+		switch action {
+		case "is-active":
+			cmdStr = fmt.Sprintf("sc query %s | findstr RUNNING", serviceName)
+		case "is-enabled":
+			cmdStr = fmt.Sprintf("sc qc %s | findstr AUTO_START", serviceName)
+		default:
+			cmdStr = fmt.Sprintf("sc %s %s", action, serviceName)
+		}
 	default:
-		return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+		return "", fmt.Errorf("unsupported service manager: %s", serviceManager)
+	}
+	return cmdStr, nil
+}
+
+func (s *ServiceModule) startService(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
+	cmdStr, err := s.buildCommand(serviceManager, "start", cfg.Name, cfg.RunAs)
+	if err != nil {
+		return false, err
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" {
+	if serviceManager != "windows" && cfg.RunAs == "" {
 		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
 	}
 
-	s.logger.Debug("Starting service", "service", serviceName, "manager", serviceManager)
+	s.logger.Debug("Starting service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
 	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
 	if err != nil {
-		return false, fmt.Errorf("failed to start service %s: %w", serviceName, err)
+		return false, fmt.Errorf("failed to start service %s: %w", cfg.Name, err)
 	}
 
 	if result.ExitCode != 0 {
-		return false, fmt.Errorf("failed to start service %s: exit code %d, stderr: %s", serviceName, result.ExitCode, result.Stderr)
+		return false, fmt.Errorf("failed to start service %s: exit code %d, stderr: %s", cfg.Name, result.ExitCode, result.Stderr)
 	}
 
 	return true, nil
 }
 
-func (s *ServiceModule) stopService(ctx context.Context, conn connector.Connection, serviceManager, serviceName string, escConfig connector.EscalationConfig) (bool, error) {
-	var cmdStr string
-
-	switch serviceManager {
-	case "systemd":
-		cmdStr = fmt.Sprintf("systemctl stop %s", serviceName)
-	case "sysv":
-		cmdStr = fmt.Sprintf("service %s stop", serviceName)
-	case "openrc":
-		cmdStr = fmt.Sprintf("rc-service %s stop", serviceName)
-	case "launchctl":
-		cmdStr = fmt.Sprintf("launchctl stop %s", serviceName)
-	case "windows":
-		cmdStr = fmt.Sprintf("sc stop %s", serviceName)
-	default:
-		return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+func (s *ServiceModule) stopService(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
+	cmdStr, err := s.buildCommand(serviceManager, "stop", cfg.Name, cfg.RunAs)
+	if err != nil {
+		return false, err
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" {
+	if serviceManager != "windows" && cfg.RunAs == "" {
 		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
 	}
 
-	s.logger.Debug("Stopping service", "service", serviceName, "manager", serviceManager)
+	s.logger.Debug("Stopping service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
 	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
 	if err != nil {
-		return false, fmt.Errorf("failed to stop service %s: %w", serviceName, err)
+		return false, fmt.Errorf("failed to stop service %s: %w", cfg.Name, err)
 	}
 
 	if result.ExitCode != 0 {
-		return false, fmt.Errorf("failed to stop service %s: exit code %d, stderr: %s", serviceName, result.ExitCode, result.Stderr)
+		return false, fmt.Errorf("failed to stop service %s: exit code %d, stderr: %s", cfg.Name, result.ExitCode, result.Stderr)
 	}
 
 	return true, nil
 }
 
-func (s *ServiceModule) restartService(ctx context.Context, conn connector.Connection, serviceManager, serviceName string, escConfig connector.EscalationConfig) (bool, error) {
+func (s *ServiceModule) restartService(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
 	var cmdStr string
+	var err error
 
-	switch serviceManager {
-	case "systemd":
-		cmdStr = fmt.Sprintf("systemctl restart %s", serviceName)
-	case "sysv":
-		cmdStr = fmt.Sprintf("service %s restart", serviceName)
-	case "openrc":
-		cmdStr = fmt.Sprintf("rc-service %s restart", serviceName)
-	case "launchctl":
-		// For launchctl, we need to stop and start
-		cmdStr = fmt.Sprintf("launchctl stop %s; launchctl start %s", serviceName, serviceName)
-	case "windows":
-		// For Windows, restart via stop and start
-		cmdStr = fmt.Sprintf("sc stop %s & sc start %s", serviceName, serviceName)
-	default:
-		return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+	if cfg.RunAs != "" {
+		cmdStr, err = s.buildCommand(serviceManager, "restart", cfg.Name, cfg.RunAs)
+	} else {
+		switch serviceManager {
+		case "systemd":
+			cmdStr = fmt.Sprintf("systemctl restart %s", cfg.Name)
+		case "sysv":
+			cmdStr = fmt.Sprintf("service %s restart", cfg.Name)
+		case "openrc":
+			cmdStr = fmt.Sprintf("rc-service %s restart", cfg.Name)
+		case "launchctl":
+			// For launchctl, we need to stop and start
+			cmdStr = fmt.Sprintf("launchctl stop %s; launchctl start %s", cfg.Name, cfg.Name)
+		case "windows":
+			// For Windows, restart via stop and start
+			cmdStr = fmt.Sprintf("sc stop %s & sc start %s", cfg.Name, cfg.Name)
+		default:
+			return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+		}
+	}
+
+	if err != nil {
+		return false, err
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" {
+	if serviceManager != "windows" && cfg.RunAs == "" {
 		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
 	}
 
-	s.logger.Debug("Restarting service", "service", serviceName, "manager", serviceManager)
+	s.logger.Debug("Restarting service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
 	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
 	if err != nil {
-		return false, fmt.Errorf("failed to restart service %s: %w", serviceName, err)
+		return false, fmt.Errorf("failed to restart service %s: %w", cfg.Name, err)
 	}
 
 	if result.ExitCode != 0 {
-		return false, fmt.Errorf("failed to restart service %s: exit code %d, stderr: %s", serviceName, result.ExitCode, result.Stderr)
+		return false, fmt.Errorf("failed to restart service %s: exit code %d, stderr: %s", cfg.Name, result.ExitCode, result.Stderr)
 	}
 
 	return true, nil
 }
 
-func (s *ServiceModule) reloadService(ctx context.Context, conn connector.Connection, serviceManager, serviceName string, escConfig connector.EscalationConfig) (bool, error) {
+func (s *ServiceModule) reloadService(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
 	var cmdStr string
+	var err error
 
-	switch serviceManager {
-	case "systemd":
-		cmdStr = fmt.Sprintf("systemctl reload %s", serviceName)
-	case "sysv":
-		cmdStr = fmt.Sprintf("service %s reload", serviceName)
-	case "openrc":
-		cmdStr = fmt.Sprintf("rc-service %s reload", serviceName)
-	case "launchctl":
-		// launchctl doesn't have reload, use restart
-		return s.restartService(ctx, conn, serviceManager, serviceName, escConfig)
-	case "windows":
-		// Windows doesn't have reload, use restart
-		return s.restartService(ctx, conn, serviceManager, serviceName, escConfig)
-	default:
-		return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+	if cfg.RunAs != "" {
+		cmdStr, err = s.buildCommand(serviceManager, "reload", cfg.Name, cfg.RunAs)
+	} else {
+		switch serviceManager {
+		case "systemd":
+			cmdStr = fmt.Sprintf("systemctl reload %s", cfg.Name)
+		case "sysv":
+			cmdStr = fmt.Sprintf("service %s reload", cfg.Name)
+		case "openrc":
+			cmdStr = fmt.Sprintf("rc-service %s reload", cfg.Name)
+		case "launchctl":
+			// launchctl doesn't have reload, use restart
+			return s.restartService(ctx, conn, serviceManager, cfg, escConfig)
+		case "windows":
+			// Windows doesn't have reload, use restart
+			return s.restartService(ctx, conn, serviceManager, cfg, escConfig)
+		default:
+			return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+		}
+	}
+
+	if err != nil {
+		return false, err
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" {
+	if serviceManager != "windows" && cfg.RunAs == "" {
 		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
 	}
 
-	s.logger.Debug("Reloading service", "service", serviceName, "manager", serviceManager)
+	s.logger.Debug("Reloading service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
 	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
 	if err != nil {
 		// If reload fails, try restart as fallback
-		s.logger.Debug("Reload failed, trying restart", "service", serviceName, "error", err)
-		return s.restartService(ctx, conn, serviceManager, serviceName, escConfig)
+		s.logger.Debug("Reload failed, trying restart", "service", cfg.Name, "error", err)
+		return s.restartService(ctx, conn, serviceManager, cfg, escConfig)
 	}
 
 	if result.ExitCode != 0 {
 		// If reload fails, try restart as fallback
-		s.logger.Debug("Reload failed with non-zero exit code, trying restart", "service", serviceName, "exitCode", result.ExitCode)
-		return s.restartService(ctx, conn, serviceManager, serviceName, escConfig)
+		s.logger.Debug("Reload failed with non-zero exit code, trying restart", "service", cfg.Name, "exitCode", result.ExitCode)
+		return s.restartService(ctx, conn, serviceManager, cfg, escConfig)
 	}
 
 	return true, nil
 }
 
-func (s *ServiceModule) enableService(ctx context.Context, conn connector.Connection, serviceManager, serviceName string, escConfig connector.EscalationConfig) (bool, error) {
+func (s *ServiceModule) enableService(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
 	var cmdStr string
+	var err error
 
-	switch serviceManager {
-	case "systemd":
-		cmdStr = fmt.Sprintf("systemctl enable %s", serviceName)
-	case "sysv":
-		// For SysV, try chkconfig first, then update-rc.d
-		cmdStr = fmt.Sprintf("(command -v chkconfig >/dev/null 2>&1 && chkconfig %s on) || (command -v update-rc.d >/dev/null 2>&1 && update-rc.d %s enable) || (echo 'No tool found to enable SysV service' >&2 && exit 1)", serviceName, serviceName)
-	case "openrc":
-		cmdStr = fmt.Sprintf("rc-update add %s", serviceName)
-	case "launchctl":
-		cmdStr = fmt.Sprintf("launchctl enable %s", serviceName)
-	case "windows":
-		cmdStr = fmt.Sprintf("sc config %s start= auto", serviceName)
-	default:
-		return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+	if cfg.RunAs != "" {
+		cmdStr, err = s.buildCommand(serviceManager, "enable", cfg.Name, cfg.RunAs)
+	} else {
+		switch serviceManager {
+		case "systemd":
+			cmdStr = fmt.Sprintf("systemctl enable %s", cfg.Name)
+		case "sysv":
+			// For SysV, try chkconfig first, then update-rc.d
+			cmdStr = fmt.Sprintf("(command -v chkconfig >/dev/null 2>&1 && chkconfig %s on) || (command -v update-rc.d >/dev/null 2>&1 && update-rc.d %s enable) || (echo 'No tool found to enable SysV service' >&2 && exit 1)", cfg.Name, cfg.Name)
+		case "openrc":
+			cmdStr = fmt.Sprintf("rc-update add %s", cfg.Name)
+		case "launchctl":
+			cmdStr = fmt.Sprintf("launchctl enable %s", cfg.Name)
+		case "windows":
+			cmdStr = fmt.Sprintf("sc config %s start= auto", cfg.Name)
+		default:
+			return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+		}
+	}
+
+	if err != nil {
+		return false, err
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" {
+	if serviceManager != "windows" && cfg.RunAs == "" {
 		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
 	}
 
-	s.logger.Debug("Enabling service", "service", serviceName, "manager", serviceManager)
+	s.logger.Debug("Enabling service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
 	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
 	if err != nil {
-		return false, fmt.Errorf("failed to enable service %s: %w", serviceName, err)
+		return false, fmt.Errorf("failed to enable service %s: %w", cfg.Name, err)
 	}
 
 	if result.ExitCode != 0 {
-		return false, fmt.Errorf("failed to enable service %s: exit code %d, stderr: %s", serviceName, result.ExitCode, result.Stderr)
+		return false, fmt.Errorf("failed to enable service %s: exit code %d, stderr: %s", cfg.Name, result.ExitCode, result.Stderr)
 	}
 
 	return true, nil
 }
 
-func (s *ServiceModule) disableService(ctx context.Context, conn connector.Connection, serviceManager, serviceName string, escConfig connector.EscalationConfig) (bool, error) {
+func (s *ServiceModule) disableService(ctx context.Context, conn connector.Connection, serviceManager string, cfg *ServiceConfig, escConfig connector.EscalationConfig) (bool, error) {
 	var cmdStr string
+	var err error
 
-	switch serviceManager {
-	case "systemd":
-		cmdStr = fmt.Sprintf("systemctl disable %s", serviceName)
-	case "sysv":
-		// For SysV, try chkconfig first, then update-rc.d
-		cmdStr = fmt.Sprintf("(command -v chkconfig >/dev/null 2>&1 && chkconfig %s off) || (command -v update-rc.d >/dev/null 2>&1 && update-rc.d %s disable) || (echo 'No tool found to disable SysV service' >&2 && exit 1)", serviceName, serviceName)
-	case "openrc":
-		cmdStr = fmt.Sprintf("rc-update del %s", serviceName)
-	case "launchctl":
-		cmdStr = fmt.Sprintf("launchctl disable %s", serviceName)
-	case "windows":
-		cmdStr = fmt.Sprintf("sc config %s start= disabled", serviceName)
-	default:
-		return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+	if cfg.RunAs != "" {
+		cmdStr, err = s.buildCommand(serviceManager, "disable", cfg.Name, cfg.RunAs)
+	} else {
+		switch serviceManager {
+		case "systemd":
+			cmdStr = fmt.Sprintf("systemctl disable %s", cfg.Name)
+		case "sysv":
+			// For SysV, try chkconfig first, then update-rc.d
+			cmdStr = fmt.Sprintf("(command -v chkconfig >/dev/null 2>&1 && chkconfig %s off) || (command -v update-rc.d >/dev/null 2>&1 && update-rc.d %s disable) || (echo 'No tool found to disable SysV service' >&2 && exit 1)", cfg.Name, cfg.Name)
+		case "openrc":
+			cmdStr = fmt.Sprintf("rc-update del %s", cfg.Name)
+		case "launchctl":
+			cmdStr = fmt.Sprintf("launchctl disable %s", cfg.Name)
+		case "windows":
+			cmdStr = fmt.Sprintf("sc config %s start= disabled", cfg.Name)
+		default:
+			return false, fmt.Errorf("unsupported service manager: %s", serviceManager)
+		}
+	}
+
+	if err != nil {
+		return false, err
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" {
+	if serviceManager != "windows" && cfg.RunAs == "" {
 		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
 	}
 
-	s.logger.Debug("Disabling service", "service", serviceName, "manager", serviceManager)
+	s.logger.Debug("Disabling service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
 	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
 	if err != nil {
-		return false, fmt.Errorf("failed to disable service %s: %w", serviceName, err)
+		return false, fmt.Errorf("failed to disable service %s: %w", cfg.Name, err)
 	}
 
 	if result.ExitCode != 0 {
-		return false, fmt.Errorf("failed to disable service %s: exit code %d, stderr: %s", serviceName, result.ExitCode, result.Stderr)
+		return false, fmt.Errorf("failed to disable service %s: exit code %d, stderr: %s", cfg.Name, result.ExitCode, result.Stderr)
 	}
 
 	return true, nil
