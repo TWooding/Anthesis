@@ -485,9 +485,10 @@ func (f *FirewallModule) createFirewalldRule(ctx context.Context, cfg *FirewallR
 
 	target := "ACCEPT"
 	action := strings.ToLower(cfg.Action)
-	if action == "deny" {
+	switch action {
+	case "deny":
 		target = "DROP"
-	} else if action == "reject" {
+	case "reject":
 		target = "REJECT"
 	}
 
@@ -554,9 +555,10 @@ func (f *FirewallModule) createIptablesRule(ctx context.Context, cfg *FirewallRu
 
 	target := "ACCEPT"
 	action := strings.ToLower(cfg.Action)
-	if action == "deny" {
+	switch action {
+	case "deny":
 		target = "DROP"
-	} else if action == "reject" {
+	case "reject":
 		target = "REJECT"
 	}
 
