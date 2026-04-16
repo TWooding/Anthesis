@@ -28,6 +28,7 @@ Through the web dashboard, you can automate playbook executions leveraging **Cro
 The built-in SQLite database tracks user authentication and roles to ensure secure operations. Features include:
 - **User Management**: Add, remove, and manage valid user sessions.
 - **Roles & Permissions**: Fine-grained access control ensuring users only see/act on authorized segments.
+- **Shared Playbooks**: Playbooks can be marked `shared` so only selected users or roles can access them, while `global` playbooks remain available to all authenticated users.
 - **Authentication**: Supports session-based authentication that persists across logins, handling credentials securely. 
 
 ### 4. Credential Management (Vault Integration)

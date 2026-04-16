@@ -640,10 +640,29 @@
             <h2>{{.Title}}</h2>
             {{if eq .Title "Playbook Management"}}
             {{if .CanWritePlaybooks}}
-            <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
-            <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from
-                YAML</button>
+            <div class="inv-toolbar">
+                <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
+                <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from
+                    YAML</button>
+            </div>
             {{end}}
+            <div class="inv-search-bar">
+                <span class="inv-search-icon">&#128269;</span>
+                <input type="text" id="pb-search" placeholder="Search playbooks by name, description, owner, or visibility..." oninput="debounceSearch()">
+                <button class="inv-clear-btn" onclick="clearSearch()" title="Clear search">&times;</button>
+            </div>
+            <div class="inv-filters" style="margin-top: 0.5rem;">
+                <select id="pb-filter-visibility" class="inv-filter-select" onchange="applyFilters()">
+                    <option value="">All visibilities</option>
+                    <option value="private">Private</option>
+                    <option value="shared">Shared</option>
+                    <option value="global">Global</option>
+                </select>
+                <select id="pb-filter-owner" class="inv-filter-select" onchange="applyFilters()">
+                    <option value="">All owners</option>
+                </select>
+            </div>
+            <div id="pb-summary" class="inv-summary" style="margin-top: 0.75rem;"></div>
             <div class="playbook-list" id="playbook-list">
                 <!-- Playbooks will be loaded here -->
             </div>
@@ -856,6 +875,24 @@
                 <div class="form-group">
                     <label for="playbook-description">Description:</label>
                     <input type="text" id="playbook-description">
+                </div>
+                <div class="form-group">
+                    <label for="playbook-visibility">Visibility:</label>
+                    <select id="playbook-visibility">
+                        <option value="private">Private</option>
+                        <option value="shared">Shared</option>
+                        <option value="global">Global</option>
+                    </select>
+                </div>
+                <div id="playbook-shared-settings" class="form-group" style="display: none;">
+                    <label for="playbook-shared-users">Shared users:</label>
+                    <input type="text" id="playbook-shared-users" placeholder="comma-separated usernames">
+                    <small>Allow specific usernames to access this playbook when shared.</small>
+                </div>
+                <div id="playbook-shared-roles-settings" class="form-group" style="display: none;">
+                    <label for="playbook-shared-roles">Shared roles:</label>
+                    <input type="text" id="playbook-shared-roles" placeholder="comma-separated roles">
+                    <small>Allow specific roles to access this playbook when shared.</small>
                 </div>
                 <div class="form-group" style="margin-top: 1rem;">
                     <label for="playbook-content">YAML Content:</label>
@@ -1262,10 +1299,23 @@
             initCodeEditor('range-tags', 'range-tags-gutter');
         });
 
+        function updateSharedFieldsVisibility() {
+            const visibility = document.getElementById('playbook-visibility').value;
+            const shouldShow = visibility === 'shared';
+            document.getElementById('playbook-shared-settings').style.display = shouldShow ? 'block' : 'none';
+            document.getElementById('playbook-shared-roles-settings').style.display = shouldShow ? 'block' : 'none';
+        }
+
+        document.getElementById('playbook-visibility').addEventListener('change', updateSharedFieldsVisibility);
+
         function showCreatePlaybookModal() {
             editingPlaybookId = null;
             document.getElementById('modal-title').textContent = 'Create Playbook';
             document.getElementById('playbook-form').reset();
+            document.getElementById('playbook-visibility').value = 'private';
+            document.getElementById('playbook-shared-users').value = '';
+            document.getElementById('playbook-shared-roles').value = '';
+            updateSharedFieldsVisibility();
 
             // Set default template for new playbook
             document.getElementById('playbook-content').value = `apiVersion: anthesis/v1
@@ -1353,6 +1403,10 @@ steps:
                 .then(data => {
                     document.getElementById('playbook-name').value = data.name;
                     document.getElementById('playbook-description').value = data.description;
+                    document.getElementById('playbook-visibility').value = data.visibility || 'private';
+                    document.getElementById('playbook-shared-users').value = Array.isArray(data.shared_users) ? data.shared_users.join(', ') : '';
+                    document.getElementById('playbook-shared-roles').value = Array.isArray(data.shared_roles) ? data.shared_roles.join(', ') : '';
+                    updateSharedFieldsVisibility();
                     document.getElementById('playbook-content').value = data.content;
                     document.getElementById('playbook-modal').style.display = 'block';
                     updateLineNumbers('playbook-content', 'playbook-gutter');
@@ -1979,11 +2033,16 @@ steps:
             document.getElementById('import-inventory-modal').style.display = 'none';
         }
 
+        function parseCommaList(value) {
+            return value.split(',').map(item => item.trim()).filter(Boolean);
+        }
+
         document.getElementById('playbook-form').addEventListener('submit', function (e) {
             e.preventDefault();
             const data = {
                 name: document.getElementById('playbook-name').value,
                 description: document.getElementById('playbook-description').value,
+                visibility: document.getElementById('playbook-visibility').value,
                 content: document.getElementById('playbook-content').value
             };
             const method = editingPlaybookId ? 'PUT' : 'POST';
@@ -2047,17 +2106,22 @@ steps:
 
                 const data = await response.json();
                 const list = document.getElementById('playbook-list');
+                const ownerFilter = document.getElementById('pb-filter-owner');
+                const summary = document.getElementById('pb-summary');
                 if (!list) return;
 
-                list.innerHTML = '';
                 const playbooks = Array.isArray(data) ? data : [];
+                populatePlaybookOwnerFilter(playbooks, ownerFilter);
+                const filteredPlaybooks = filterPlaybooks(playbooks);
+                renderPlaybookSummary(filteredPlaybooks, playbooks, summary);
 
-                if (playbooks.length === 0) {
+                list.innerHTML = '';
+                if (filteredPlaybooks.length === 0) {
                     list.innerHTML = '<p>No playbooks found.</p>';
                     return;
                 }
 
-                playbooks.forEach(pb => {
+                filteredPlaybooks.forEach(pb => {
                     const item = document.createElement('div');
                     item.className = 'playbook-item';
 
@@ -2074,6 +2138,7 @@ steps:
                     item.innerHTML = `
                         <h3>${pb.name}</h3>
                         <p>${pb.description}</p>
+                        <p><strong>Visibility:</strong> ${pb.visibility || 'private'} • <strong>Owner:</strong> ${pb.owner_name || 'Unknown'}</p>
                         ${writeButtons}
                         ${execButtons}
                     `;
@@ -2084,6 +2149,53 @@ steps:
                 const list = document.getElementById('playbook-list');
                 if (list) list.innerHTML = '<p>Error loading playbooks.</p>';
             }
+        }
+
+        function filterPlaybooks(playbooks) {
+            const searchVal = document.getElementById('pb-search') ? document.getElementById('pb-search').value.trim().toLowerCase() : '';
+            const visibilityVal = document.getElementById('pb-filter-visibility') ? document.getElementById('pb-filter-visibility').value : '';
+            const ownerVal = document.getElementById('pb-filter-owner') ? document.getElementById('pb-filter-owner').value : '';
+
+            return playbooks.filter(pb => {
+                if (visibilityVal && pb.visibility !== visibilityVal) {
+                    return false;
+                }
+                if (ownerVal && pb.owner_name !== ownerVal) {
+                    return false;
+                }
+                if (!searchVal) {
+                    return true;
+                }
+                const nameMatch = (pb.name || '').toLowerCase().includes(searchVal);
+                const descMatch = (pb.description || '').toLowerCase().includes(searchVal);
+                const ownerMatch = (pb.owner_name || '').toLowerCase().includes(searchVal);
+                const visibilityMatch = (pb.visibility || '').toLowerCase().includes(searchVal);
+                return nameMatch || descMatch || ownerMatch || visibilityMatch;
+            });
+        }
+
+        function populatePlaybookOwnerFilter(playbooks, select) {
+            if (!select) return;
+            const currentVal = select.value;
+            const owners = [...new Set(playbooks.map(pb => pb.owner_name || 'Unknown'))].filter(Boolean).sort();
+            select.innerHTML = '<option value="">All owners</option>';
+            owners.forEach(owner => {
+                const opt = document.createElement('option');
+                opt.value = owner;
+                opt.textContent = owner;
+                select.appendChild(opt);
+            });
+            if (currentVal) {
+                select.value = currentVal;
+            }
+        }
+
+        function renderPlaybookSummary(filteredPlaybooks, allPlaybooks, summary) {
+            if (!summary) return;
+            summary.innerHTML = `
+                <span class="inv-stat"><span class="inv-stat-value">${filteredPlaybooks.length}</span> matching</span>
+                <span class="inv-stat"><span class="inv-stat-value">${allPlaybooks.length}</span> total</span>
+            `;
         }
 
         async function loadInventory(selector = '') {
@@ -2366,16 +2478,42 @@ steps:
         }
 
         function applyFilters() {
-            loadInventory();
+            if (document.getElementById('pb-search')) {
+                loadPlaybooks();
+            } else {
+                loadInventory();
+            }
         }
 
         function clearSearch() {
+            if (document.getElementById('pb-search')) {
+                clearPlaybookFilters();
+            } else {
+                clearInventorySearch();
+            }
+        }
+
+        function clearPlaybookFilters() {
+            const input = document.getElementById('pb-search');
+            if (input) input.value = '';
+            const visibility = document.getElementById('pb-filter-visibility');
+            if (visibility) visibility.value = '';
+            const owner = document.getElementById('pb-filter-owner');
+            if (owner) owner.value = '';
+            loadPlaybooks();
+        }
+
+        function clearInventorySearch() {
             const input = document.getElementById('inv-search');
             if (input) input.value = '';
-            document.getElementById('selector-filter').value = '';
-            document.getElementById('inv-filter-group').value = '';
-            document.getElementById('inv-filter-status').value = '';
-            document.getElementById('inv-filter-source').value = '';
+            const selector = document.getElementById('selector-filter');
+            if (selector) selector.value = '';
+            const group = document.getElementById('inv-filter-group');
+            if (group) group.value = '';
+            const status = document.getElementById('inv-filter-status');
+            if (status) status.value = '';
+            const source = document.getElementById('inv-filter-source');
+            if (source) source.value = '';
             loadInventory();
         }
 

@@ -112,12 +112,16 @@ Retrieve a list of all playbooks.
   {
     "id": 1,
     "name": "webserver-setup",
-    "description": "Setup web servers with NGINX"
+    "description": "Setup web servers with NGINX",
+    "visibility": "global",
+    "owner_name": "admin"
   },
   {
     "id": 2,
     "name": "database-backup",
-    "description": "Automated database backup"
+    "description": "Automated database backup",
+    "visibility": "shared",
+    "owner_name": "operator"
   }
 ]
 ```
@@ -147,6 +151,11 @@ Retrieve a specific playbook by ID.
   "name": "webserver-setup",
   "description": "Setup web servers with NGINX",
   "content": "apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: webserver-setup\n...",
+  "visibility": "shared",
+  "owner_id": 3,
+  "owner_name": "admin",
+  "shared_users": ["alice", "bob"],
+  "shared_roles": ["operator"],
   "created_at": "2026-01-10 10:30:00",
   "updated_at": "2026-01-12 15:45:00"
 }
@@ -175,7 +184,10 @@ Create a new playbook.
 {
   "name": "webserver-setup",
   "description": "Setup web servers with NGINX",
-  "content": "apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: webserver-setup\n..."
+  "content": "apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: webserver-setup\n...",
+  "visibility": "shared",
+  "shared_users": ["alice","bob"],
+  "shared_roles": ["operator"]
 }
 ```
 
@@ -185,6 +197,11 @@ Create a new playbook.
 
 **Optional Fields:**
 - `description` (string) - Playbook description
+- `visibility` (string) - Playbook visibility, one of `private`, `shared`, or `global` (default: `private`)
+- `shared_users` (array of strings) - Specific usernames allowed when `visibility` is `shared`
+- `shared_roles` (array of strings) - Specific roles allowed when `visibility` is `shared`
+
+> When `visibility` is `shared`, at least one of `shared_users` or `shared_roles` must be provided.
 
 **Response:**
 ```json
@@ -219,7 +236,10 @@ Update an existing playbook.
 {
   "name": "webserver-setup-v2",
   "description": "Updated web server setup",
-  "content": "apiVersion: anthesis/v1\nkind: Playbook\n..."
+  "content": "apiVersion: anthesis/v1\nkind: Playbook\n...",
+  "visibility": "shared",
+  "shared_users": ["alice"],
+  "shared_roles": ["operator"]
 }
 ```
 
@@ -229,6 +249,11 @@ Update an existing playbook.
 
 **Optional Fields:**
 - `description` (string) - Playbook description
+- `visibility` (string) - Playbook visibility, one of `private`, `shared`, or `global`
+- `shared_users` (array of strings) - Specific usernames allowed when `visibility` is `shared`
+- `shared_roles` (array of strings) - Specific roles allowed when `visibility` is `shared`
+
+> When `visibility` is `shared`, at least one of `shared_users` or `shared_roles` must be provided.
 
 **Response:**
 ```json

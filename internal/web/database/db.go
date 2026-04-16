@@ -21,11 +21,18 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		username TEXT UNIQUE NOT NULL,
 		password_hash TEXT NOT NULL,
 		role TEXT NOT NULL,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		last_login DATETIME
 	);`
 	_, err = db.Exec(createUsersTableSQL)
 	if err != nil {
 		return err
+	}
+
+	// Migration: Add last_login column to users if it doesn't exist
+	_, err = db.Exec(`ALTER TABLE users ADD COLUMN last_login DATETIME`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add last_login column", "error", err)
 	}
 
 	// Create playbooks table
@@ -35,6 +42,8 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		name TEXT NOT NULL,
 		description TEXT,
 		content TEXT NOT NULL,
+		owner_id INTEGER DEFAULT 1,
+		visibility TEXT DEFAULT 'global',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);`
@@ -43,12 +52,15 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		return err
 	}
 
-	// Create hosts table
+	// Add visibility columns if they don't exist (Migration)
+	_, _ = db.Exec("ALTER TABLE playbooks ADD COLUMN owner_id INTEGER DEFAULT 1")
+	_, _ = db.Exec("ALTER TABLE playbooks ADD COLUMN visibility TEXT DEFAULT 'global'")
+
 	createHostsTableSQL := `
 	CREATE TABLE IF NOT EXISTS hosts (
 		id TEXT PRIMARY KEY,
 		address TEXT NOT NULL,
-		port INTEGER DEFAULT 22,
+		port INTEGER NOT NULL,
 		user TEXT,
 		ssh_password_enc TEXT,
 		ssh_password_hash TEXT,
@@ -60,6 +72,7 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		metadata TEXT,
 		tags TEXT,
 		connector_type TEXT,
+		ssh_jump TEXT,
 		status TEXT DEFAULT 'unknown',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -73,24 +86,6 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN tags TEXT`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		logger.Debug("Failed to add tags column", "error", err)
-	}
-
-	// Migration: Add connector_type column if it doesn't exist
-	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN connector_type TEXT`)
-	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
-		logger.Debug("Failed to add connector_type column", "error", err)
-	}
-
-	// Migration: Add ssh_jump column if it doesn't exist
-	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN ssh_jump TEXT`)
-	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
-		logger.Debug("Failed to add ssh_jump column", "error", err)
-	}
-
-	// Migration: Add last_login column to users if it doesn't exist
-	_, err = db.Exec(`ALTER TABLE users ADD COLUMN last_login DATETIME`)
-	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
-		logger.Debug("Failed to add last_login column", "error", err)
 	}
 
 	// Create executions table
@@ -158,6 +153,23 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		PRIMARY KEY (role_name, permission)
 	);`
 	_, err = db.Exec(createRolePermissionsTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create playbook_shares table for controlled shared visibility
+	createPlaybookSharesTableSQL := `
+	CREATE TABLE IF NOT EXISTS playbook_shares (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		playbook_id INTEGER NOT NULL,
+		user_id INTEGER,
+		role TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (playbook_id) REFERENCES playbooks(id),
+		FOREIGN KEY (user_id) REFERENCES users(id),
+		UNIQUE(playbook_id, user_id, role)
+	);`
+	_, err = db.Exec(createPlaybookSharesTableSQL)
 	if err != nil {
 		return err
 	}

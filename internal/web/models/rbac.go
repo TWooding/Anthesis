@@ -18,9 +18,14 @@ const (
 	PermDatabaseReset  Permission = "database.reset"
 
 	// Playbook operations
-	PermPlaybookRead    Permission = "playbook.read"
-	PermPlaybookWrite   Permission = "playbook.write"
-	PermPlaybookExecute Permission = "playbook.execute"
+	PermPlaybookRead          Permission = "playbook.read"
+	PermPlaybookWrite         Permission = "playbook.write"
+	PermPlaybookExecute       Permission = "playbook.execute"
+	PermPlaybookUpdateAny     Permission = "playbook.update.any"
+	PermPlaybookUpdateOwn     Permission = "playbook.update.own"
+	PermPlaybookDeleteAny     Permission = "playbook.delete.any"
+	PermPlaybookDeleteOwn     Permission = "playbook.delete.own"
+	PermPlaybookSetVisibility Permission = "playbook.set_visibility"
 
 	// Inventory operations
 	PermInventoryRead  Permission = "inventory.read"
@@ -51,6 +56,11 @@ func AllPermissions() []Permission {
 		PermPlaybookRead,
 		PermPlaybookWrite,
 		PermPlaybookExecute,
+		PermPlaybookUpdateAny,
+		PermPlaybookUpdateOwn,
+		PermPlaybookDeleteAny,
+		PermPlaybookDeleteOwn,
+		PermPlaybookSetVisibility,
 		PermPlaybookLocalExec,
 		PermInventoryRead,
 		PermInventoryWrite,
@@ -75,21 +85,26 @@ func IsValidPermission(p string) bool {
 // PermissionDescription returns a human-readable label for a permission.
 func PermissionDescription(p Permission) string {
 	descriptions := map[Permission]string{
-		PermUsersManage:        "Manage users",
-		PermRolesManage:        "Manage custom roles",
-		PermSettingsManage:     "Manage system settings",
-		PermDatabaseReset:      "Reset database",
-		PermPlaybookRead:      "View playbooks",
-		PermPlaybookWrite:     "Create/edit/delete playbooks",
-		PermPlaybookExecute:   "Execute playbooks",
-		PermInventoryRead:      "View inventory",
-		PermInventoryWrite:     "Create/edit/delete hosts",
-		PermExecutionsRead:     "View executions",
-		PermExecutionsManage:   "Stop/clear executions",
-		PermScheduledJobsRead:  "View scheduled jobs",
-		PermScheduledJobsWrite: "Create/edit/delete scheduled jobs",
-		PermDashboardRead:      "View dashboard",
-		PermPlaybookLocalExec:  "Execute playbooks on the local machine",
+		PermUsersManage:           "Manage users",
+		PermRolesManage:           "Manage custom roles",
+		PermSettingsManage:        "Manage system settings",
+		PermDatabaseReset:         "Reset database",
+		PermPlaybookRead:          "View playbooks",
+		PermPlaybookWrite:         "Create/edit/delete playbooks",
+		PermPlaybookExecute:       "Execute playbooks",
+		PermPlaybookUpdateAny:     "Update any playbook",
+		PermPlaybookUpdateOwn:     "Update own playbooks",
+		PermPlaybookDeleteAny:     "Delete any playbook",
+		PermPlaybookDeleteOwn:     "Delete own playbooks",
+		PermPlaybookSetVisibility: "Set playbook visibility",
+		PermInventoryRead:         "View inventory",
+		PermInventoryWrite:        "Create/edit/delete hosts",
+		PermExecutionsRead:        "View executions",
+		PermExecutionsManage:      "Stop/clear executions",
+		PermScheduledJobsRead:     "View scheduled jobs",
+		PermScheduledJobsWrite:    "Create/edit/delete scheduled jobs",
+		PermDashboardRead:         "View dashboard",
+		PermPlaybookLocalExec:     "Execute playbooks on the local machine",
 	}
 	if d, ok := descriptions[p]; ok {
 		return d
@@ -133,6 +148,11 @@ var builtinPermissions = map[Role][]Permission{
 		PermPlaybookRead,
 		PermPlaybookWrite,
 		PermPlaybookExecute,
+		PermPlaybookUpdateAny,
+		PermPlaybookUpdateOwn,
+		PermPlaybookDeleteAny,
+		PermPlaybookDeleteOwn,
+		PermPlaybookSetVisibility,
 		PermInventoryRead,
 		PermInventoryWrite,
 		PermExecutionsRead,
@@ -146,6 +166,9 @@ var builtinPermissions = map[Role][]Permission{
 		PermPlaybookRead,
 		PermPlaybookWrite,
 		PermPlaybookExecute,
+		PermPlaybookUpdateOwn,
+		PermPlaybookDeleteOwn,
+		PermPlaybookSetVisibility,
 		PermInventoryRead,
 		PermInventoryWrite,
 		PermExecutionsRead,
@@ -307,20 +330,25 @@ func (rs *RoleStore) AllRoles() []*RoleInfo {
 // Keys are camelCase booleans like "CanWritePlaybooks", "CanManageUsers", etc.
 func (rs *RoleStore) TemplateContext(roleName string) map[string]bool {
 	return map[string]bool{
-		"CanManageUsers":        rs.HasPermission(roleName, PermUsersManage),
-		"CanManageRoles":        rs.HasPermission(roleName, PermRolesManage),
-		"CanManageSettings":     rs.HasPermission(roleName, PermSettingsManage),
-		"CanResetDatabase":      rs.HasPermission(roleName, PermDatabaseReset),
-		"CanReadPlaybooks":      rs.HasPermission(roleName, PermPlaybookRead),
-		"CanWritePlaybooks":     rs.HasPermission(roleName, PermPlaybookWrite),
-		"CanExecutePlaybooks":   rs.HasPermission(roleName, PermPlaybookExecute),
-		"CanReadInventory":      rs.HasPermission(roleName, PermInventoryRead),
-		"CanWriteInventory":     rs.HasPermission(roleName, PermInventoryWrite),
-		"CanReadExecutions":     rs.HasPermission(roleName, PermExecutionsRead),
-		"CanManageExecutions":   rs.HasPermission(roleName, PermExecutionsManage),
-		"CanReadScheduledJobs":  rs.HasPermission(roleName, PermScheduledJobsRead),
-		"CanWriteScheduledJobs": rs.HasPermission(roleName, PermScheduledJobsWrite),
-		"CanReadDashboard":      rs.HasPermission(roleName, PermDashboardRead),
+		"CanManageUsers":           rs.HasPermission(roleName, PermUsersManage),
+		"CanManageRoles":           rs.HasPermission(roleName, PermRolesManage),
+		"CanManageSettings":        rs.HasPermission(roleName, PermSettingsManage),
+		"CanResetDatabase":         rs.HasPermission(roleName, PermDatabaseReset),
+		"CanReadPlaybooks":         rs.HasPermission(roleName, PermPlaybookRead),
+		"CanWritePlaybooks":        rs.HasPermission(roleName, PermPlaybookWrite),
+		"CanExecutePlaybooks":      rs.HasPermission(roleName, PermPlaybookExecute),
+		"CanUpdateAnyPlaybook":     rs.HasPermission(roleName, PermPlaybookUpdateAny),
+		"CanUpdateOwnPlaybook":     rs.HasPermission(roleName, PermPlaybookUpdateOwn),
+		"CanDeleteAnyPlaybook":     rs.HasPermission(roleName, PermPlaybookDeleteAny),
+		"CanDeleteOwnPlaybook":     rs.HasPermission(roleName, PermPlaybookDeleteOwn),
+		"CanSetPlaybookVisibility": rs.HasPermission(roleName, PermPlaybookSetVisibility),
+		"CanReadInventory":         rs.HasPermission(roleName, PermInventoryRead),
+		"CanWriteInventory":        rs.HasPermission(roleName, PermInventoryWrite),
+		"CanReadExecutions":        rs.HasPermission(roleName, PermExecutionsRead),
+		"CanManageExecutions":      rs.HasPermission(roleName, PermExecutionsManage),
+		"CanReadScheduledJobs":     rs.HasPermission(roleName, PermScheduledJobsRead),
+		"CanWriteScheduledJobs":    rs.HasPermission(roleName, PermScheduledJobsWrite),
+		"CanReadDashboard":         rs.HasPermission(roleName, PermDashboardRead),
 	}
 }
 

@@ -643,9 +643,124 @@ func (s *Server) HealthCheck(c *gin.Context) {
 	})
 }
 
+// getCurrentUserID returns the current authenticated user's database ID.
+func (s *Server) getCurrentUserID(c *gin.Context) int64 {
+	username := c.GetString("currentUser")
+	var id int64
+	err := s.db.QueryRow("SELECT id FROM users WHERE username = ?", username).Scan(&id)
+	if err != nil {
+		s.logger.Error("Could not find user ID for username", "username", username, "error", err)
+		return 1 // fallback
+	}
+	return id
+}
+
+func (s *Server) isAdminPlaybookUser(c *gin.Context) bool {
+	roleVal, _ := c.Get("currentRole")
+	role, _ := roleVal.(string)
+	return models.RoleHasPermission(models.Role(role), models.PermPlaybookUpdateAny) ||
+		models.RoleHasPermission(models.Role(role), models.PermPlaybookDeleteAny)
+}
+
+func (s *Server) playbookSharedWithUser(playbookID int, userID int64, role string) (bool, error) {
+	var count int
+	err := s.db.QueryRow(`
+		SELECT COUNT(*)
+		FROM playbook_shares
+		WHERE playbook_id = ? AND (user_id = ? OR role = ?)
+	`, playbookID, userID, role).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (s *Server) savePlaybookShares(playbookID int64, sharedUsers, sharedRoles []string, visibility string) error {
+	_, err := s.db.Exec("DELETE FROM playbook_shares WHERE playbook_id = ?", playbookID)
+	if err != nil {
+		return err
+	}
+	if visibility != "shared" {
+		return nil
+	}
+	if len(sharedUsers) == 0 && len(sharedRoles) == 0 {
+		return fmt.Errorf("shared playbook must specify at least one user or role")
+	}
+
+	seenUsers := map[int64]bool{}
+	seenRoles := map[string]bool{}
+	for _, username := range sharedUsers {
+		username = strings.TrimSpace(username)
+		if username == "" {
+			continue
+		}
+		var userID int64
+		if err := s.db.QueryRow("SELECT id FROM users WHERE username = ?", username).Scan(&userID); err != nil {
+			if err == sql.ErrNoRows {
+				return fmt.Errorf("unknown shared user: %s", username)
+			}
+			return err
+		}
+		if seenUsers[userID] {
+			continue
+		}
+		seenUsers[userID] = true
+		if _, err := s.db.Exec("INSERT INTO playbook_shares (playbook_id, user_id) VALUES (?, ?)", playbookID, userID); err != nil {
+			return err
+		}
+	}
+
+	for _, roleName := range sharedRoles {
+		roleName = strings.TrimSpace(roleName)
+		if roleName == "" {
+			continue
+		}
+		if !models.IsValidRole(roleName) {
+			return fmt.Errorf("unknown shared role: %s", roleName)
+		}
+		if seenRoles[roleName] {
+			continue
+		}
+		seenRoles[roleName] = true
+		if _, err := s.db.Exec("INSERT INTO playbook_shares (playbook_id, role) VALUES (?, ?)", playbookID, roleName); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // listPlaybooks returns a list of available playbooks
 func (s *Server) ListPlaybooks(c *gin.Context) {
-	rows, err := s.db.Query("SELECT id, name, description FROM playbooks ORDER BY created_at DESC")
+	currentUserID := s.getCurrentUserID(c)
+	adminAccess := s.isAdminPlaybookUser(c)
+	roleVal, _ := c.Get("currentRole")
+	currentRole, _ := roleVal.(string)
+
+	query := `
+		SELECT DISTINCT p.id, p.name, p.description, p.owner_id, p.visibility, COALESCE(u.username, '') AS owner_name, p.created_at, p.updated_at
+		FROM playbooks p
+		LEFT JOIN users u ON p.owner_id = u.id
+		LEFT JOIN playbook_shares ps ON ps.playbook_id = p.id
+		WHERE p.visibility = 'global'
+		   OR p.owner_id = ?
+		   OR (p.visibility = 'shared' AND (ps.user_id = ? OR ps.role = ?))
+		ORDER BY p.created_at DESC`
+	if adminAccess {
+		query = `
+		SELECT p.id, p.name, p.description, p.owner_id, p.visibility, COALESCE(u.username, '') AS owner_name, p.created_at, p.updated_at
+		FROM playbooks p
+		LEFT JOIN users u ON p.owner_id = u.id
+		ORDER BY p.created_at DESC`
+	}
+
+	var rows *sql.Rows
+	var err error
+	if adminAccess {
+		rows, err = s.db.Query(query)
+	} else {
+		rows, err = s.db.Query(query, currentUserID, currentUserID, currentRole)
+	}
 	if err != nil {
 		s.logger.Error("Failed to query playbooks", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbooks"})
@@ -656,8 +771,9 @@ func (s *Server) ListPlaybooks(c *gin.Context) {
 	playbooks := []gin.H{}
 	for rows.Next() {
 		var id int
-		var name, description string
-		err := rows.Scan(&id, &name, &description)
+		var name, description, visibility, ownerName, createdAt, updatedAt string
+		var ownerID int64
+		err := rows.Scan(&id, &name, &description, &ownerID, &visibility, &ownerName, &createdAt, &updatedAt)
 		if err != nil {
 			s.logger.Error("Failed to scan playbook row", "error", err)
 			continue
@@ -666,6 +782,11 @@ func (s *Server) ListPlaybooks(c *gin.Context) {
 			"id":          id,
 			"name":        name,
 			"description": description,
+			"visibility":  visibility,
+			"owner_id":    ownerID,
+			"owner_name":  ownerName,
+			"created_at":  createdAt,
+			"updated_at":  updatedAt,
 		})
 	}
 
@@ -681,13 +802,35 @@ func (s *Server) ListPlaybooks(c *gin.Context) {
 // createPlaybook creates a new playbook
 func (s *Server) CreatePlaybook(c *gin.Context) {
 	var req struct {
-		Name        string `json:"name" binding:"required"`
-		Description string `json:"description"`
-		Content     string `json:"content" binding:"required"`
+		Name        string   `json:"name" binding:"required"`
+		Description string   `json:"description"`
+		Content     string   `json:"content" binding:"required"`
+		Visibility  string   `json:"visibility"`
+		SharedUsers []string `json:"shared_users"`
+		SharedRoles []string `json:"shared_roles"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	roleVal, _ := c.Get("currentRole")
+	role, _ := roleVal.(string)
+	visibility := strings.TrimSpace(strings.ToLower(req.Visibility))
+	if visibility == "" {
+		visibility = "private"
+	}
+	if visibility != "private" && visibility != "shared" && visibility != "global" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "visibility must be one of private, shared, or global"})
+		return
+	}
+	if visibility != "private" && !models.RoleHasPermission(models.Role(role), models.PermPlaybookSetVisibility) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot change playbook visibility"})
+		return
+	}
+	if visibility == "shared" && len(req.SharedUsers) == 0 && len(req.SharedRoles) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "shared playbook must include at least one user or role"})
 		return
 	}
 
@@ -714,18 +857,30 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 		return
 	}
 
+	ownerID := s.getCurrentUserID(c)
+
 	// Check if playbook with same name already exists (idempotency)
 	var existingID int64
-	var existingContent string
-	err = s.db.QueryRow("SELECT id, content FROM playbooks WHERE name = ?", req.Name).Scan(&existingID, &existingContent)
+	var existingContent, existingDescription, existingVisibility string
+	var existingOwnerID int64
+	err = s.db.QueryRow("SELECT id, content, description, owner_id, visibility FROM playbooks WHERE name = ?", req.Name).Scan(&existingID, &existingContent, &existingDescription, &existingOwnerID, &existingVisibility)
 	if err == nil {
-		// Playbook exists - update if content differs, otherwise return existing
-		if existingContent != req.Content {
-			_, err := s.db.Exec("UPDATE playbooks SET description = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-				req.Description, req.Content, existingID)
+		if existingOwnerID != ownerID && !s.isAdminPlaybookUser(c) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's playbook"})
+			return
+		}
+
+		if existingContent != req.Content || existingVisibility != visibility || existingDescription != req.Description {
+			_, err := s.db.Exec("UPDATE playbooks SET description = ?, content = ?, visibility = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+				req.Description, req.Content, visibility, existingID)
 			if err != nil {
 				s.logger.Error("Failed to update playbook", "error", err)
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update playbook"})
+				return
+			}
+			if err := s.savePlaybookShares(existingID, req.SharedUsers, req.SharedRoles, visibility); err != nil {
+				s.logger.Error("Failed to save playbook share settings", "error", err)
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
 			s.logger.Info("Playbook updated (idempotent operation)", "name", req.Name, "id", existingID)
@@ -738,8 +893,8 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	}
 
 	// Playbook doesn't exist, create new one
-	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content) VALUES (?, ?, ?)",
-		req.Name, req.Description, req.Content)
+	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES (?, ?, ?, ?, ?)",
+		req.Name, req.Description, req.Content, ownerID, visibility)
 	if err != nil {
 		s.logger.Error("Failed to create playbook", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create playbook"})
@@ -747,7 +902,12 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	}
 
 	id, _ := result.LastInsertId()
-	s.logger.Info("Playbook created successfully", "name", req.Name, "id", id)
+	if err := s.savePlaybookShares(id, req.SharedUsers, req.SharedRoles, visibility); err != nil {
+		s.logger.Error("Failed to save playbook share settings", "error", err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	s.logger.Info("Playbook created successfully", "name", req.Name, "id", id, "visibility", visibility, "owner_id", ownerID)
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }
 
@@ -811,11 +971,20 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	name := pb.Metadata.Name
 	description := pb.Metadata.Description
 
+	ownerID := s.getCurrentUserID(c)
+	adminAccess := s.isAdminPlaybookUser(c)
+
 	// Check if playbook with same name already exists (idempotency)
 	var existingID int64
 	var existingContent string
-	err = s.db.QueryRow("SELECT id, content FROM playbooks WHERE name = ?", name).Scan(&existingID, &existingContent)
+	var existingOwnerID int64
+	err = s.db.QueryRow("SELECT id, content, owner_id FROM playbooks WHERE name = ?", name).Scan(&existingID, &existingContent, &existingOwnerID)
 	if err == nil {
+		if existingOwnerID != ownerID && !adminAccess {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's playbook"})
+			return
+		}
+
 		// Playbook exists - update if content differs
 		if existingContent != content {
 			_, err := s.db.Exec("UPDATE playbooks SET description = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -835,8 +1004,8 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	}
 
 	// Playbook doesn't exist, create new one
-	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content) VALUES (?, ?, ?)",
-		name, description, content)
+	result, err := s.db.Exec("INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES (?, ?, ?, ?, ?)",
+		name, description, content, ownerID, "private")
 	if err != nil {
 		s.logger.Error("Failed to create playbook from YAML import", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create playbook"})
@@ -997,9 +1166,14 @@ func (s *Server) ImportInventory(c *gin.Context) {
 func (s *Server) GetPlaybook(c *gin.Context) {
 	id := c.Param("id")
 
-	var name, description, content string
-	var createdAt, updatedAt string
-	err := s.db.QueryRow("SELECT name, description, content, created_at, updated_at FROM playbooks WHERE id = ?", id).Scan(&name, &description, &content, &createdAt, &updatedAt)
+	var name, description, content, visibility, ownerName, createdAt, updatedAt string
+	var ownerID int64
+	err := s.db.QueryRow(`
+		SELECT p.name, p.description, p.content, p.owner_id, p.visibility, COALESCE(u.username, ''), p.created_at, p.updated_at
+		FROM playbooks p
+		LEFT JOIN users u ON p.owner_id = u.id
+		WHERE p.id = ?
+	`, id).Scan(&name, &description, &content, &ownerID, &visibility, &ownerName, &createdAt, &updatedAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
@@ -1010,28 +1184,129 @@ func (s *Server) GetPlaybook(c *gin.Context) {
 		return
 	}
 
+	currentUserID := s.getCurrentUserID(c)
+	currentRoleVal, _ := c.Get("currentRole")
+	currentRole, _ := currentRoleVal.(string)
+	adminAccess := s.isAdminPlaybookUser(c)
+	if visibility == "private" && ownerID != currentUserID && !adminAccess {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
+		return
+	}
+	if visibility == "shared" && ownerID != currentUserID && !adminAccess {
+		playbookID, convErr := strconv.Atoi(id)
+		if convErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
+			return
+		}
+		allowed, err := s.playbookSharedWithUser(playbookID, currentUserID, currentRole)
+		if err != nil {
+			s.logger.Error("Failed to check shared playbook access", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+			return
+		}
+		if !allowed {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: shared playbook"})
+			return
+		}
+	}
+
+	sharedUsers := []string{}
+	sharedRoles := []string{}
+	shareRows, err := s.db.Query("SELECT COALESCE(u.username, ''), ps.role FROM playbook_shares ps LEFT JOIN users u ON ps.user_id = u.id WHERE ps.playbook_id = ?", id)
+	if err != nil {
+		s.logger.Error("Failed to query playbook share targets", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+		return
+	}
+	defer shareRows.Close()
+	for shareRows.Next() {
+		var sharedUser, sharedRole string
+		if err := shareRows.Scan(&sharedUser, &sharedRole); err != nil {
+			s.logger.Error("Failed to scan playbook share row", "error", err)
+			continue
+		}
+		if sharedUser != "" {
+			sharedUsers = append(sharedUsers, sharedUser)
+		}
+		if sharedRole != "" {
+			sharedRoles = append(sharedRoles, sharedRole)
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"id":          id,
-		"name":        name,
-		"description": description,
-		"content":     content,
-		"created_at":  createdAt,
-		"updated_at":  updatedAt,
+		"id":           id,
+		"name":         name,
+		"description":  description,
+		"content":      content,
+		"visibility":   visibility,
+		"owner_id":     ownerID,
+		"owner_name":   ownerName,
+		"shared_users": sharedUsers,
+		"shared_roles": sharedRoles,
+		"created_at":   createdAt,
+		"updated_at":   updatedAt,
 	})
 }
 
 // updatePlaybook updates an existing playbook
 func (s *Server) UpdatePlaybook(c *gin.Context) {
-	id := c.Param("id")
+	idStr := c.Param("id")
+	playbookID, convErr := strconv.ParseInt(idStr, 10, 64)
+	if convErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
+		return
+	}
 
 	var req struct {
-		Name        string `json:"name" binding:"required"`
-		Description string `json:"description"`
-		Content     string `json:"content" binding:"required"`
+		Name        string   `json:"name" binding:"required"`
+		Description string   `json:"description"`
+		Content     string   `json:"content" binding:"required"`
+		Visibility  string   `json:"visibility"`
+		SharedUsers []string `json:"shared_users"`
+		SharedRoles []string `json:"shared_roles"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	roleVal, _ := c.Get("currentRole")
+	role, _ := roleVal.(string)
+	visibility := strings.TrimSpace(strings.ToLower(req.Visibility))
+	if visibility != "" && visibility != "private" && visibility != "shared" && visibility != "global" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "visibility must be one of private, shared, or global"})
+		return
+	}
+	if visibility != "" && visibility != "private" && !models.RoleHasPermission(models.Role(role), models.PermPlaybookSetVisibility) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot change playbook visibility"})
+		return
+	}
+
+	var ownerID int64
+	var existingVisibility string
+	err := s.db.QueryRow("SELECT owner_id, visibility FROM playbooks WHERE id = ?", playbookID).Scan(&ownerID, &existingVisibility)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
+			return
+		}
+		s.logger.Error("Failed to query existing playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update playbook"})
+		return
+	}
+
+	currentUserID := s.getCurrentUserID(c)
+	if ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's playbook"})
+		return
+	}
+
+	if visibility == "" {
+		visibility = existingVisibility
+	}
+	if visibility == "shared" && len(req.SharedUsers) == 0 && len(req.SharedRoles) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "shared playbook must include at least one user or role"})
 		return
 	}
 
@@ -1058,11 +1333,16 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 		return
 	}
 
-	_, err = s.db.Exec("UPDATE playbooks SET name = ?, description = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-		req.Name, req.Description, req.Content, id)
+	_, err = s.db.Exec("UPDATE playbooks SET name = ?, description = ?, content = ?, visibility = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		req.Name, req.Description, req.Content, visibility, playbookID)
 	if err != nil {
 		s.logger.Error("Failed to update playbook", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update playbook"})
+		return
+	}
+	if err := s.savePlaybookShares(playbookID, req.SharedUsers, req.SharedRoles, visibility); err != nil {
+		s.logger.Error("Failed to save playbook share settings", "error", err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -1076,6 +1356,24 @@ func (s *Server) DeletePlaybook(c *gin.Context) {
 	playbookID, convErr := strconv.Atoi(id)
 	if convErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
+		return
+	}
+
+	var ownerID int64
+	err := s.db.QueryRow("SELECT owner_id FROM playbooks WHERE id = ?", playbookID).Scan(&ownerID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
+			return
+		}
+		s.logger.Error("Failed to query playbook owner", "playbook_id", playbookID, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete playbook"})
+		return
+	}
+
+	currentUserID := s.getCurrentUserID(c)
+	if ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot delete another user's playbook"})
 		return
 	}
 
@@ -2394,9 +2692,10 @@ func (s *Server) ClearExecutions(c *gin.Context) {
 func (s *Server) ExecutePlaybook(c *gin.Context) {
 	id := c.Param("id")
 
-	// Get playbook content from database
-	var content string
-	err := s.db.QueryRow("SELECT content FROM playbooks WHERE id = ?", id).Scan(&content)
+	// Get playbook content and visibility from database
+	var content, visibility string
+	var ownerID int64
+	err := s.db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, id).Scan(&content, &ownerID, &visibility)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
@@ -2404,6 +2703,12 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		}
 		s.logger.Error("Failed to retrieve playbook", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+		return
+	}
+
+	currentUserID := s.getCurrentUserID(c)
+	if visibility == "private" && ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
 		return
 	}
 
@@ -2604,9 +2909,10 @@ func (s *Server) StopExecution(c *gin.Context) {
 func (s *Server) PlanPlaybook(c *gin.Context) {
 	id := c.Param("id")
 
-	// Get playbook content from database
-	var content string
-	err := s.db.QueryRow("SELECT content FROM playbooks WHERE id = ?", id).Scan(&content)
+	// Get playbook content and visibility from database
+	var content, visibility string
+	var ownerID int64
+	err := s.db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, id).Scan(&content, &ownerID, &visibility)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
@@ -2614,6 +2920,12 @@ func (s *Server) PlanPlaybook(c *gin.Context) {
 		}
 		s.logger.Error("Failed to retrieve playbook", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+		return
+	}
+
+	currentUserID := s.getCurrentUserID(c)
+	if visibility == "private" && ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
 		return
 	}
 
