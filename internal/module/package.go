@@ -187,30 +187,9 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
 	}
 
-	// Get host information
-	hostID, hostExists := configMap["_host"].(string)
-	targetOS, _ := configMap["_host_os_family"].(string)
-
-	// Determine if this is a remote operation
-	isRemote := hostExists && hostID != "localhost"
-
-	// Get connection
-	var conn connector.Connection
-	var err error
-
-	if isRemote {
-		if p.connManager == nil {
-			return nil, fmt.Errorf("connection manager not initialized for remote operation")
-		}
-
-		conn, err = p.connManager.GetConnection(hostID)
-	} else {
-		localMgr := connector.NewLocalManager(p.logger)
-		conn, err = localMgr.GetConnection("localhost")
-	}
-
+	hostCtx, err := GetTargetHostCtx(ctx, config, p.connManager, p.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
+		return nil, err
 	}
 
 	// Detect package manager
@@ -221,7 +200,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 
 	var packageManager string
 	if specifiedPM == "auto" {
-		packageManager, err = p.detectPackageManager(ctx, conn, targetOS)
+		packageManager, err = p.detectPackageManager(ctx, hostCtx.Connection, hostCtx.OSFamily)
 		if err != nil {
 			p.logger.Debug("Failed to detect package manager", "error", err)
 			// If we can't detect, assume we need to change
@@ -258,7 +237,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		// Check current installation status
 		installed := false
 		if packageManager != "unknown" {
-			installed, err = p.isPackageInstalled(ctx, conn, packageManager, name)
+			installed, err = p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
 			if err != nil {
 				p.logger.Debug("Failed to check package status", "package", name, "error", err)
 				// If we can't check, assume we need to change
@@ -304,7 +283,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		Changes:    changes,
 		Details: map[string]interface{}{
 			"package_manager": packageManager,
-			"host":            hostID,
+			"host":            hostCtx.HostID,
 		},
 	}, nil
 }
@@ -315,43 +294,12 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
 	}
 
-	// Get host information from config
-	hostID, hostExists := configMap["_host"].(string)
-	hostPassword, _ := configMap["_host_password"].(string) // Get sudo password if available
-	targetOS, _ := configMap["_host_os_family"].(string)
-
-	// Determine if this is a remote operation
-	isRemote := hostExists && hostID != "localhost"
-
-	p.logger.Debug("Applying package module", "remote", isRemote, "host", hostID)
-
-	// Get connection
-	var conn connector.Connection
-	var err error
-
-	if isRemote {
-		if p.connManager == nil {
-			return nil, fmt.Errorf("connection manager not initialized for remote operation in PackageModule.Apply")
-		}
-
-		// Use host ID for connection lookup
-		p.logger.Debug("Looking for connection", "hostID", hostID)
-		conn, err = p.connManager.GetConnection(hostID)
-	} else {
-		// Use local connection
-		localMgr := connector.NewLocalManager(p.logger)
-		conn, err = localMgr.GetConnection("localhost")
-	}
-
+	hostCtx, err := GetTargetHostCtx(ctx, config, p.connManager, p.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
+		return nil, err
 	}
 
-	// Prepare escalation config
-	escConfig := connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
+	p.logger.Debug("Applying package module", "remote", hostCtx.IsRemote, "host", hostCtx.HostID)
 
 	changed := false
 	var results []string
@@ -362,7 +310,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		specifiedPM = "auto"
 	}
 
-	packageManager, err := p.resolvePackageManager(ctx, conn, targetOS, specifiedPM)
+	packageManager, err := p.resolvePackageManager(ctx, hostCtx.Connection, hostCtx.OSFamily, specifiedPM)
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +337,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 			state = stateVal
 		}
 
-		pkgChanged, err := p.handlePackage(ctx, conn, packageManager, name, state, escConfig)
+		pkgChanged, err := p.handlePackage(ctx, hostCtx.Connection, packageManager, name, state, hostCtx.Escalation)
 		if err != nil {
 			return nil, err
 		}
@@ -411,7 +359,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		Changes: results,
 		Details: map[string]interface{}{
 			"package_manager": packageManager,
-			"host":            hostID,
+			"host":            hostCtx.HostID,
 			"results":         results,
 		},
 	}, nil

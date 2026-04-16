@@ -73,33 +73,12 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		return nil, err
 	}
 
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
-	}
-
-	hostID, ok := configMap["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	hostPassword, _ := configMap["_host_password"].(string)
-
-	if s.connManager == nil {
-		return nil, fmt.Errorf("connection manager not initialized")
-	}
-
-	conn, err := s.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
+		return nil, err
 	}
 
-	escConfig := connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
-
-	serviceManager, err := s.detectServiceManager(ctx, conn, cfg.Handler)
+	serviceManager, err := s.detectServiceManager(ctx, hostCtx.Connection, cfg.Handler)
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect service manager: %w", err)
 	}
@@ -109,13 +88,13 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 
 	switch cfg.State {
 	case "started":
-		isActive, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-active")
+		isActive, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-active")
 		if !isActive {
 			changes = append(changes, fmt.Sprintf("Service %s will be started", cfg.Name))
 			willChange = true
 		}
 	case "stopped":
-		isActive, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-active")
+		isActive, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-active")
 		if isActive {
 			changes = append(changes, fmt.Sprintf("Service %s will be stopped", cfg.Name))
 			willChange = true
@@ -129,7 +108,7 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 	}
 
 	if cfg.Enabled != nil {
-		isEnabled, _ := s.checkServiceState(ctx, conn, serviceManager, cfg, escConfig, "is-enabled")
+		isEnabled, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-enabled")
 		if *cfg.Enabled && !isEnabled {
 			changes = append(changes, fmt.Sprintf("Service %s will be enabled", cfg.Name))
 			willChange = true
@@ -155,35 +134,12 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		return nil, err
 	}
 
-	// Get host information from config
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
-	}
-
-	hostID, ok := configMap["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	hostPassword, _ := configMap["_host_password"].(string)
-
-	// Get connection
-	if s.connManager == nil {
-		return nil, fmt.Errorf("connection manager not initialized")
-	}
-
-	conn, err := s.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
+		return nil, err
 	}
 
-	escConfig := connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
-
-	serviceManager, err := s.detectServiceManager(ctx, conn, cfg.Handler)
+	serviceManager, err := s.detectServiceManager(ctx, hostCtx.Connection, cfg.Handler)
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect service manager: %w", err)
 	}
@@ -192,7 +148,7 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 	var messages []string
 
 	// Handle service state
-	stateChanged, err := s.handleServiceState(ctx, conn, serviceManager, cfg, escConfig)
+	stateChanged, err := s.handleServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +159,7 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 
 	// Handle enable/disable
 	if cfg.Enabled != nil {
-		enableChanged, err := s.handleServiceEnable(ctx, conn, serviceManager, cfg, escConfig)
+		enableChanged, err := s.handleServiceEnable(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation)
 		if err != nil {
 			return nil, err
 		}

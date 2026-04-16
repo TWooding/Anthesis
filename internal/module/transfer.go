@@ -101,20 +101,9 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		return nil, err
 	}
 
-	// Get host information
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
-	}
-
-	hostID, ok := configMap["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	conn, err := t.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, t.connManager, t.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+		return nil, err
 	}
 
 	matches, err := filepath.Glob(cfg.Src)
@@ -151,7 +140,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
 
 		// Get remote metadata for idempotency check
-		remoteMetadata, _ := t.getRemoteMetadata(ctx, conn, effectiveDest)
+		remoteMetadata, _ := t.getRemoteMetadata(ctx, hostCtx.Connection, effectiveDest)
 
 		upToDate := false
 		var localEntries map[string]int64
@@ -163,7 +152,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 				willChange = true // Assume we need to transfer if we can't check
 			} else {
 				// Get remote hash
-				remoteHash, err := t.getRemoteHash(ctx, conn, effectiveDest)
+				remoteHash, err := t.getRemoteHash(ctx, hostCtx.Connection, effectiveDest)
 				if err != nil {
 					t.logger.Debug("Failed to get remote hash", "dest", effectiveDest, "error", err)
 					willChange = true // Assume we need to transfer if we can't check
@@ -179,7 +168,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 				t.logger.Debug("Failed to get local dir entries", "src", match, "error", err)
 				willChange = true
 			} else {
-				remoteEntries, err := t.getRemoteDirEntries(ctx, conn, effectiveDest)
+				remoteEntries, err := t.getRemoteDirEntries(ctx, hostCtx.Connection, effectiveDest)
 				if err != nil {
 					// Likely directory doesn't exist or error
 					t.logger.Debug("Failed to get remote dir entries", "dest", effectiveDest, "error", err)
@@ -289,14 +278,9 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		return nil, err
 	}
 
-	hostID, ok := config.(map[string]interface{})["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	conn, err := t.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, t.connManager, t.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+		return nil, err
 	}
 
 	matches, err := filepath.Glob(cfg.Src)
@@ -330,7 +314,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		// Normalize path separators for remote systems
 		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
 
-		t.logger.Debug("Starting file transfer", "host", hostID, "src", match, "dest", effectiveDest)
+		t.logger.Debug("Starting file transfer", "host", hostCtx.HostID, "src", match, "dest", effectiveDest)
 
 		upToDate := false
 		var localEntries map[string]int64
@@ -343,7 +327,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 			}
 
 			// Try to get remote hash
-			remoteHash, _ := t.getRemoteHash(ctx, conn, effectiveDest)
+			remoteHash, _ := t.getRemoteHash(ctx, hostCtx.Connection, effectiveDest)
 
 			if localHash != "" && localHash == remoteHash {
 				upToDate = true
@@ -353,7 +337,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 			var err error
 			localEntries, err = t.getLocalDirEntries(match)
 			if err == nil {
-				remoteEntries, err := t.getRemoteDirEntries(ctx, conn, effectiveDest)
+				remoteEntries, err := t.getRemoteDirEntries(ctx, hostCtx.Connection, effectiveDest)
 				if err == nil {
 					allMatch := true
 					for name, size := range localEntries {
@@ -380,16 +364,16 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 				}
 			}
 
-			if err := conn.CopyFile(ctx, match, effectiveDest, mode); err != nil {
+			if err := hostCtx.Connection.CopyFile(ctx, match, effectiveDest, mode); err != nil {
 				return nil, fmt.Errorf("failed to transfer file: %w", err)
 			}
 			transferred = true
 		}
 
 		// Set permissions and ownership if specified (Unix only)
-		if _, isWinRM := conn.(*winrm.Connection); !isWinRM {
+		if _, isWinRM := hostCtx.Connection.(*winrm.Connection); !isWinRM {
 			if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" || cfg.Recursive {
-				changed, err := t.setPermissionsAndOwnership(ctx, conn, &TransferConfig{
+				changed, err := t.setPermissionsAndOwnership(ctx, hostCtx.Connection, &TransferConfig{
 					Dest:      effectiveDest,
 					Mode:      cfg.Mode,
 					Owner:     cfg.Owner,

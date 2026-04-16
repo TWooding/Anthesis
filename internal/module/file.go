@@ -140,26 +140,14 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		return nil, err
 	}
 
-	// Get host information
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
-	}
-
-	hostID, ok := configMap["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	// Get connection
-	conn, err := f.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+		return nil, err
 	}
 
 	handler := f.getHandler(config)
 
-	paths, err := handler.resolveGlobs(ctx, conn, cfg.Path)
+	paths, err := handler.resolveGlobs(ctx, hostCtx.Connection, cfg.Path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve path glob: %w", err)
 	}
@@ -190,7 +178,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		cfgCopy.Path = resolvedPath
 
 		// Check current state
-		exists, isDir, currentMode, currentOwner, currentGroup, err := handler.checkCurrentState(ctx, conn, cfgCopy.Path)
+		exists, isDir, currentMode, currentOwner, currentGroup, err := handler.checkCurrentState(ctx, hostCtx.Connection, cfgCopy.Path)
 		if err != nil {
 			f.logger.Debug("Failed to check current state", "path", cfgCopy.Path, "error", err)
 			// If we can't check, assume we need to change
@@ -218,7 +206,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 					willChange = true
 				}
 				if cfgCopy.Content != "" {
-					contentDifferent, cmpErr := handler.isContentDifferent(ctx, conn, cfgCopy.Path, cfgCopy.Content)
+					contentDifferent, cmpErr := handler.isContentDifferent(ctx, hostCtx.Connection, cfgCopy.Path, cfgCopy.Content)
 					if cmpErr != nil {
 						f.logger.Debug("Failed to compare file content", "path", cfgCopy.Path, "error", cmpErr)
 						changes = append(changes, fmt.Sprintf("Set file content for %s", cfgCopy.Path))
@@ -285,19 +273,14 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		return nil, err
 	}
 
-	hostID, ok := config.(map[string]interface{})["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	conn, err := f.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+		return nil, err
 	}
 
 	handler := f.getHandler(config)
 
-	paths, err := handler.resolveGlobs(ctx, conn, cfg.Path)
+	paths, err := handler.resolveGlobs(ctx, hostCtx.Connection, cfg.Path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve path glob: %w", err)
 	}
@@ -325,35 +308,35 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 		switch cfgCopy.State {
 		case "file":
-			changed, err = handler.ensureFilePresent(ctx, conn, &cfgCopy)
+			changed, err = handler.ensureFilePresent(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
 			message.WriteString(fmt.Sprintf("File %s ensured present", cfgCopy.Path))
 
 		case "link":
-			changed, err = handler.ensureSoftLinkPresent(ctx, conn, &cfgCopy)
+			changed, err = handler.ensureSoftLinkPresent(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
 			message.WriteString(fmt.Sprintf("Symlink %s -> %s ensured present", cfgCopy.Path, cfgCopy.Src))
 
 		case "hard":
-			changed, err = handler.ensureHardLinkPresent(ctx, conn, &cfgCopy)
+			changed, err = handler.ensureHardLinkPresent(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
 			message.WriteString(fmt.Sprintf("Hard link %s => %s ensured present", cfgCopy.Path, cfgCopy.Src))
 
 		case "directory":
-			changed, err = handler.ensureDirectoryPresent(ctx, conn, &cfgCopy)
+			changed, err = handler.ensureDirectoryPresent(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
 			message.WriteString(fmt.Sprintf("Directory %s ensured present", cfgCopy.Path))
 
 		case "absent":
-			changed, err = handler.ensureAbsent(ctx, conn, &cfgCopy)
+			changed, err = handler.ensureAbsent(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
@@ -362,7 +345,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 
 		// Set permissions and ownership
 		if cfgCopy.Mode != "" || cfgCopy.Owner != "" || cfgCopy.Group != "" {
-			permChanged, err := handler.setPermissions(ctx, conn, &cfgCopy)
+			permChanged, err := handler.setPermissions(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
 			}
@@ -736,35 +719,97 @@ func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Conn
 func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	changed := false
 
+	currentMode := ""
+	currentOwner := ""
+	currentGroup := ""
+	if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" {
+		_, _, currentMode, currentOwner, currentGroup, _ = h.checkCurrentState(ctx, conn, cfg.Path)
+	}
+
 	// Set file mode (permissions)
 	if cfg.Mode != "" {
-		chmodArgs := ""
-		if cfg.Recursive {
-			chmodArgs = "-R "
+		modeNeedsUpdate := true
+		desiredMode, desiredErr := normalizeModeForCompare(cfg.Mode)
+		if desiredErr != nil {
+			return false, fmt.Errorf("invalid mode %s: %w", cfg.Mode, desiredErr)
 		}
-		cmd := fmt.Sprintf("chmod %s%s '%s'", chmodArgs, cfg.Mode, cfg.Path)
-		res, err := h.execute(ctx, conn, cmd)
-		if err == nil && res != nil && res.ExitCode == 0 {
-			changed = true
-		} else {
-			h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
+
+		if !cfg.Recursive && currentMode != "" {
+			currentNormalized, currentErr := normalizeModeForCompare(currentMode)
+			if currentErr == nil && currentNormalized == desiredMode {
+				modeNeedsUpdate = false
+			}
+		}
+
+		if modeNeedsUpdate {
+			chmodArgs := ""
+			if cfg.Recursive {
+				chmodArgs = "-R "
+			}
+			if cfg.Recursive {
+				cmd := fmt.Sprintf("chmod %s-c %s '%s'", chmodArgs, cfg.Mode, cfg.Path)
+				res, err := h.execute(ctx, conn, cmd)
+				if err != nil || res == nil || res.ExitCode != 0 {
+					h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
+					return false, fmt.Errorf("failed to set permissions on %s: %s", cfg.Path, getErrorMsg(res, err))
+				}
+				if strings.TrimSpace(res.Stdout) != "" {
+					changed = true
+				}
+			} else {
+				cmd := fmt.Sprintf("chmod %s '%s'", cfg.Mode, cfg.Path)
+				res, err := h.execute(ctx, conn, cmd)
+				if err != nil || res == nil || res.ExitCode != 0 {
+					h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
+					return false, fmt.Errorf("failed to set permissions on %s: %s", cfg.Path, getErrorMsg(res, err))
+				}
+				changed = true
+			}
 		}
 	}
 
 	// Set ownership (Unix only)
 	if cfg.Owner != "" || cfg.Group != "" {
-		chownArgs := ""
-		if cfg.Recursive {
-			chownArgs = "-R "
+		ownerNeedsUpdate := true
+		if !cfg.Recursive && (currentOwner != "" || currentGroup != "") {
+			ownerMatch := cfg.Owner == "" || currentOwner == cfg.Owner
+			groupMatch := cfg.Group == "" || currentGroup == cfg.Group
+			if ownerMatch && groupMatch {
+				ownerNeedsUpdate = false
+			}
 		}
-		ownerDetail := cfg.Owner
-		if cfg.Group != "" {
-			ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
-		}
-		cmd := fmt.Sprintf("chown %s%s '%s'", chownArgs, ownerDetail, cfg.Path)
-		res, err := h.execute(ctx, conn, cmd)
-		if err == nil && res != nil && res.ExitCode == 0 {
-			changed = true
+
+		if ownerNeedsUpdate {
+			chownArgs := ""
+			if cfg.Recursive {
+				chownArgs = "-R "
+			}
+			ownerDetail := cfg.Owner
+			if cfg.Group != "" {
+				if cfg.Owner != "" {
+					ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
+				} else {
+					ownerDetail = fmt.Sprintf(":%s", cfg.Group)
+				}
+			}
+
+			if cfg.Recursive {
+				cmd := fmt.Sprintf("chown %s-c %s '%s'", chownArgs, ownerDetail, cfg.Path)
+				res, err := h.execute(ctx, conn, cmd)
+				if err != nil || res == nil || res.ExitCode != 0 {
+					return false, fmt.Errorf("failed to set ownership on %s: %s", cfg.Path, getErrorMsg(res, err))
+				}
+				if strings.TrimSpace(res.Stdout) != "" {
+					changed = true
+				}
+			} else {
+				cmd := fmt.Sprintf("chown %s '%s'", ownerDetail, cfg.Path)
+				res, err := h.execute(ctx, conn, cmd)
+				if err != nil || res == nil || res.ExitCode != 0 {
+					return false, fmt.Errorf("failed to set ownership on %s: %s", cfg.Path, getErrorMsg(res, err))
+				}
+				changed = true
+			}
 		}
 	}
 

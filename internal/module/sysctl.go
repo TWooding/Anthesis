@@ -110,21 +110,12 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 		return nil, err
 	}
 
-	hostID, ok := cfgMap["_host"].(string)
-	if !ok || strings.TrimSpace(hostID) == "" {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	if s.connManager == nil {
-		return nil, fmt.Errorf("connection manager not initialized")
-	}
-
-	conn, err := s.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+		return nil, err
 	}
 
-	isLinux, err := s.isLinuxTarget(ctx, conn, cfgMap)
+	isLinux, err := s.isLinuxTarget(ctx, hostCtx.Connection, cfgMap)
 	if err != nil {
 		return nil, err
 	}
@@ -144,13 +135,13 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 	persistentReadErr := error(nil)
 
 	if cfg.Persist {
-		persistentFileContent, persistentReadErr = s.readRemoteFile(ctx, conn, cfg.ConfigFile)
+		persistentFileContent, persistentReadErr = s.readRemoteFile(ctx, hostCtx.Connection, cfg.ConfigFile)
 	}
 
 	for _, key := range keys {
 		desired := cfg.Params[key]
 
-		currentRuntime, exists, err := s.getRuntimeValue(ctx, conn, key)
+		currentRuntime, exists, err := s.getRuntimeValue(ctx, hostCtx.Connection, key)
 		if err != nil {
 			willChange = true
 			changes = append(changes, fmt.Sprintf("Set runtime sysctl %s=%s", key, desired))
@@ -207,23 +198,12 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		return nil, err
 	}
 
-	hostID, ok := cfgMap["_host"].(string)
-	if !ok || strings.TrimSpace(hostID) == "" {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	hostPassword, _ := cfgMap["_host_password"].(string)
-
-	if s.connManager == nil {
-		return nil, fmt.Errorf("connection manager not initialized")
-	}
-
-	conn, err := s.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection for host %s: %w", hostID, err)
+		return nil, err
 	}
 
-	isLinux, err := s.isLinuxTarget(ctx, conn, cfgMap)
+	isLinux, err := s.isLinuxTarget(ctx, hostCtx.Connection, cfgMap)
 	if err != nil {
 		return nil, err
 	}
@@ -236,11 +216,6 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		}, nil
 	}
 
-	esc := connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
-
 	keys := sortedSysctlKeys(cfg.Params)
 	changed := false
 	changes := make([]string, 0, len(keys)*2)
@@ -248,7 +223,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 	for _, key := range keys {
 		desired := cfg.Params[key]
 
-		currentRuntime, exists, err := s.getRuntimeValue(ctx, conn, key)
+		currentRuntime, exists, err := s.getRuntimeValue(ctx, hostCtx.Connection, key)
 		if err != nil {
 			if s.logger != nil {
 				s.logger.Debug("failed to read runtime sysctl value", "key", key, "error", err)
@@ -257,7 +232,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 
 		if err != nil || !exists || normalizeSysctlValue(currentRuntime) != normalizeSysctlValue(desired) {
 			cmd := fmt.Sprintf("sysctl -w %s=%s", key, shellQuote(desired))
-			result, execErr := conn.ExecuteEscalatedCommand(ctx, cmd, esc)
+			result, execErr := hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, hostCtx.Escalation)
 			if execErr != nil {
 				return nil, fmt.Errorf("failed to set runtime sysctl %s: %w", key, execErr)
 			}
@@ -272,14 +247,14 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 
 	persistentChanged := false
 	if cfg.Persist {
-		content, err := s.readRemoteFile(ctx, conn, cfg.ConfigFile)
+		content, err := s.readRemoteFile(ctx, hostCtx.Connection, cfg.ConfigFile)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read sysctl config file %s: %w", cfg.ConfigFile, err)
 		}
 
 		updatedContent, fileChanged := upsertSysctlValues(content, cfg.Params)
 		if fileChanged {
-			if err := s.writeRemoteFile(ctx, conn, cfg.ConfigFile, updatedContent, esc); err != nil {
+			if err := s.writeRemoteFile(ctx, hostCtx.Connection, cfg.ConfigFile, updatedContent, hostCtx.Escalation); err != nil {
 				return nil, fmt.Errorf("failed to update sysctl config file %s: %w", cfg.ConfigFile, err)
 			}
 
@@ -299,7 +274,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 			reloadCmd = "sysctl --system"
 		}
 
-		reloadResult, reloadErr := conn.ExecuteEscalatedCommand(ctx, reloadCmd, esc)
+		reloadResult, reloadErr := hostCtx.Connection.ExecuteEscalatedCommand(ctx, reloadCmd, hostCtx.Escalation)
 		if reloadErr != nil {
 			return nil, fmt.Errorf("failed to reload sysctl settings: %w", reloadErr)
 		}
@@ -307,7 +282,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 			// fallback to -p if --system isn't supported on very old distros
 			if reloadCmd == "sysctl --system" {
 				reloadCmd = "sysctl -p"
-				reloadResult, reloadErr = conn.ExecuteEscalatedCommand(ctx, reloadCmd, esc)
+				reloadResult, reloadErr = hostCtx.Connection.ExecuteEscalatedCommand(ctx, reloadCmd, hostCtx.Escalation)
 				if reloadErr != nil || reloadResult.ExitCode != 0 {
 					return nil, fmt.Errorf("failed to reload sysctl settings: %s", strings.TrimSpace(reloadResult.Stderr))
 				}

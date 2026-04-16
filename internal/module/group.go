@@ -88,13 +88,12 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 		return nil, err
 	}
 
-	configMap, _ := config.(map[string]interface{})
-	hostID, hostExists := configMap["_host"].(string)
-	targetOS := getTargetOS(configMap)
+	hostCtx, err := GetTargetHostCtx(ctx, config, g.connManager, g.logger)
+	if err != nil {
+		return nil, err
+	}
 
-	isRemote := hostExists && hostID != "localhost"
-
-	exists, currentGID, currentMembers, err := g.fetchGroupState(ctx, cfg.Name, targetOS, isRemote, hostID)
+	exists, currentGID, currentMembers, err := g.fetchGroupState(ctx, cfg.Name, hostCtx.OSFamily, hostCtx.IsRemote, hostCtx.HostID)
 	if err != nil {
 		return nil, err
 	}
@@ -148,34 +147,18 @@ func (g *GroupModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 		return nil, err
 	}
 
-	configMap, _ := config.(map[string]interface{})
-	hostID, hostExists := configMap["_host"].(string)
-	hostPassword, _ := configMap["_host_password"].(string)
-	targetOS := getTargetOS(configMap)
-
-	isRemote := hostExists && hostID != "localhost"
-
-	exists, currentGID, currentMembers, err := g.fetchGroupState(ctx, cfg.Name, targetOS, isRemote, hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, g.connManager, g.logger)
 	if err != nil {
 		return nil, err
 	}
 
-	if isRemote {
-		if g.connManager == nil {
-			return nil, fmt.Errorf("connection manager not initialized for remote operation")
-		}
+	exists, currentGID, currentMembers, err := g.fetchGroupState(ctx, cfg.Name, hostCtx.OSFamily, hostCtx.IsRemote, hostCtx.HostID)
+	if err != nil {
+		return nil, err
+	}
 
-		conn, err := g.connManager.GetConnection(hostID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get connection: %w", err)
-		}
-
-		escConfig := connector.EscalationConfig{
-			Method:   "sudo",
-			Password: hostPassword,
-		}
-
-		return g.applyRemoteGroup(ctx, conn, cfg, targetOS, exists, currentGID, currentMembers, escConfig)
+	if hostCtx.IsRemote {
+		return g.applyRemoteGroup(ctx, hostCtx.Connection, cfg, hostCtx.OSFamily, exists, currentGID, currentMembers, hostCtx.Escalation)
 	}
 
 	return g.applyLocalGroup(ctx, cfg, exists, currentGID, currentMembers)

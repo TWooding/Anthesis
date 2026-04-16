@@ -106,31 +106,18 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		return nil, err
 	}
 
-	// Extract host ID from config map if present
-	hostID := "local"
-	hostPassword := ""
-	if configMap, ok := config.(map[string]interface{}); ok {
-		if h, ok := configMap["_host"].(string); ok && h != "" {
-			hostID = h
-		}
-		if p, ok := configMap["_host_password"].(string); ok {
-			hostPassword = p
-		}
-	}
-	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostPassword)
-
-	isRemote := hostID != "local"
-	targetOS, err := f.getTargetOS(ctx, config, isRemote, hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostCtx.Escalation.Password)
 
 	willChange := false
 	rulePlans := make([]map[string]interface{}, 0)
 	changes := []string{}
 
 	for _, rule := range cfg.Rules {
-		exists, currentAction, err := f.fetchRuleState(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID)
+		exists, currentAction, err := f.fetchRuleState(ctx, &rule, hostCtx.OSFamily, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID)
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +155,7 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		Changes:    changes,
 		Details: map[string]interface{}{
 			"rules":  rulePlans,
-			"target": targetOS,
+			"target": hostCtx.OSFamily,
 		},
 	}, nil
 }
@@ -179,30 +166,19 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		return nil, err
 	}
 
-	// Extract host ID from config map if present
-	hostID := "local"
-	hostPassword := ""
-	if configMap, ok := config.(map[string]interface{}); ok {
-		if h, ok := configMap["_host"].(string); ok && h != "" {
-			hostID = h
-		}
-		if p, ok := configMap["_host_password"].(string); ok {
-			hostPassword = p
-		}
-	}
-	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostPassword)
-
-	isRemote := hostID != "local"
-	targetOS, err := f.getTargetOS(ctx, config, isRemote, hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostCtx.Escalation.Password)
+
+	targetOS := hostCtx.OSFamily
 
 	changed := false
 	messages := []string{}
 
 	for _, rule := range cfg.Rules {
-		exists, currentAction, err := f.fetchRuleState(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID)
+		exists, currentAction, err := f.fetchRuleState(ctx, &rule, targetOS, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID)
 		if err != nil {
 			return nil, err
 		}
@@ -210,16 +186,16 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		switch rule.State {
 		case "present":
 			if !exists {
-				if err := f.createRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
+				if err := f.createRule(ctx, &rule, targetOS, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID); err != nil {
 					return nil, err
 				}
 				changed = true
 				messages = append(messages, fmt.Sprintf("Created firewall rule: %s", rule.Name))
 			} else if rule.Action != "" && !strings.EqualFold(currentAction, rule.Action) {
-				if err := f.deleteRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
+				if err := f.deleteRule(ctx, &rule, targetOS, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID); err != nil {
 					return nil, err
 				}
-				if err := f.createRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
+				if err := f.createRule(ctx, &rule, targetOS, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID); err != nil {
 					return nil, err
 				}
 				changed = true
@@ -227,7 +203,7 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 			}
 		case "absent":
 			if exists {
-				if err := f.deleteRule(ctx, &rule, targetOS, cfg.Provider, isRemote, hostID); err != nil {
+				if err := f.deleteRule(ctx, &rule, targetOS, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID); err != nil {
 					return nil, err
 				}
 				changed = true

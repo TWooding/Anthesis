@@ -86,25 +86,20 @@ func (u *UserModule) Validate(config any) error {
 }
 
 func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("expected config to be a map, got %T", config)
-	}
-
 	cfg, err := u.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	// Get host information
-	hostID, hostExists := configMap["_host"].(string)
-	targetOS, _ := configMap["_host_os_family"].(string)
+	hostCtx, err := GetTargetHostCtx(ctx, config, u.connManager, u.logger)
+	if err != nil {
+		return nil, err
+	}
+
+	targetOS := hostCtx.OSFamily
 	if targetOS == "" {
 		targetOS = runtime.GOOS
 	}
-
-	// Determine if this is a remote operation
-	isRemote := hostExists && hostID != "localhost"
 
 	changes := []string{}
 	willChange := false
@@ -114,20 +109,10 @@ func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 	var currentUID, currentGID int
 	var currentGroup, currentHome, currentShell, currentComment string
 
-	if isRemote {
-		if u.connManager == nil {
-			return nil, fmt.Errorf("connection manager not initialized for remote operation")
-		}
-
-		var conn connector.Connection
-		conn, err = u.connManager.GetConnection(hostID)
+	if hostCtx.IsRemote {
+		exists, currentUID, currentGID, currentGroup, currentHome, currentShell, currentComment, err = u.checkRemoteUserState(ctx, hostCtx.Connection, cfg.Name, targetOS)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get connection: %w", err)
-		}
-
-		exists, currentUID, currentGID, currentGroup, currentHome, currentShell, currentComment, err = u.checkRemoteUserState(ctx, conn, cfg.Name, targetOS)
-		if err != nil {
-			u.logger.Debug("Failed to check remote user state", "user", cfg.Name, "host", hostID, "error", err)
+			u.logger.Debug("Failed to check remote user state", "user", cfg.Name, "host", hostCtx.HostID, "error", err)
 			// If we can't check, assume we need to change
 			willChange = true
 		}
@@ -203,57 +188,35 @@ func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		Details: map[string]interface{}{
 			"user":  cfg.Name,
 			"state": cfg.State,
-			"host":  hostID,
+			"host":  hostCtx.HostID,
 		},
 	}, nil
 }
 
 func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("expected config to be a map, got %T", config)
-	}
-
 	cfg, err := u.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	// Get host information from config
-	hostID, hostExists := configMap["_host"].(string)
-	hostPassword, _ := configMap["_host_password"].(string)
-	targetOS, _ := configMap["_host_os_family"].(string)
+	hostCtx, err := GetTargetHostCtx(ctx, config, u.connManager, u.logger)
+	if err != nil {
+		return nil, err
+	}
+
+	targetOS := hostCtx.OSFamily
 	if targetOS == "" {
 		targetOS = runtime.GOOS
 	}
 
-	// Determine if this is a remote operation
-	isRemote := hostExists && hostID != "localhost"
-
-	u.logger.Debug("Applying user module", "remote", isRemote, "host", hostID, "user", cfg.Name, "targetOS", targetOS)
+	u.logger.Debug("Applying user module", "remote", hostCtx.IsRemote, "host", hostCtx.HostID, "user", cfg.Name, "targetOS", targetOS)
 
 	var changed bool
 	var message string
 	var results []string
 
-	if isRemote {
-		if u.connManager == nil {
-			return nil, fmt.Errorf("connection manager not initialized for remote operation")
-		}
-
-		// Get connection
-		var conn connector.Connection
-		conn, err = u.connManager.GetConnection(hostID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get connection: %w", err)
-		}
-
-		escConfig := connector.EscalationConfig{
-			Method:   "sudo",
-			Password: hostPassword,
-		}
-
-		changed, message, results, err = u.handleRemoteUser(ctx, conn, cfg, hostID, targetOS, escConfig)
+	if hostCtx.IsRemote {
+		changed, message, results, err = u.handleRemoteUser(ctx, hostCtx.Connection, cfg, hostCtx.HostID, targetOS, hostCtx.Escalation)
 	} else {
 		changed, message, results, err = u.handleLocalUser(ctx, cfg, targetOS)
 	}
@@ -269,7 +232,7 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		Details: map[string]interface{}{
 			"user":  cfg.Name,
 			"state": cfg.State,
-			"host":  hostID,
+			"host":  hostCtx.HostID,
 		},
 	}, nil
 }

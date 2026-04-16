@@ -148,37 +148,15 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		return nil, err
 	}
 
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
-	}
-
-	hostID, ok := configMap["_host"].(string)
-	if !ok || hostID == "" {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	hostPassword, _ := configMap["_host_password"].(string)
-	hostOSFamily, _ := configMap["_host_os_family"].(string)
-
-	if r.connManager == nil {
-		return nil, fmt.Errorf("connection manager not initialized")
-	}
-
-	conn, err := r.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, r.connManager, r.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get connection: %w", err)
+		return nil, err
 	}
 
-	escConfig := connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
-
-	osFamily := strings.ToLower(strings.TrimSpace(hostOSFamily))
+	osFamily := strings.ToLower(strings.TrimSpace(hostCtx.OSFamily))
 	if osFamily == "" {
 		// Auto-detect OS if not provided.
-		result, err := conn.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
+		result, err := hostCtx.Connection.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
 		if err == nil {
 			osFamily = strings.ToLower(strings.TrimSpace(result.Stdout))
 		}
@@ -225,9 +203,9 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 
 	var result *connector.CommandResult
 	if strings.Contains(osFamily, "windows") || strings.Contains(osFamily, "mingw") || strings.Contains(osFamily, "cygwin") {
-		result, err = conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+		result, err = hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, hostCtx.Escalation)
 	} else {
-		result, err = conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+		result, err = hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, hostCtx.Escalation)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute reboot command: %w", err)
@@ -244,7 +222,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		bootIDCmd = "powershell -Command \"(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString()\""
 	}
 
-	idRes, idErr := conn.ExecuteCommand(ctx, bootIDCmd)
+	idRes, idErr := hostCtx.Connection.ExecuteCommand(ctx, bootIDCmd)
 	if idErr == nil && idRes.ExitCode == 0 {
 		initialBootID = strings.TrimSpace(idRes.Stdout)
 	}
@@ -259,7 +237,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 	pollInterval := 5 * time.Second
 
 	// Close old connection to force reconnection attempts
-	_ = r.connManager.CloseConnection(hostID)
+	_ = r.connManager.CloseConnection(hostCtx.HostID)
 
 	// Wait a small bit for the OS to actually start shutting down
 	select {
@@ -284,7 +262,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		default:
 		}
 
-		checkConn, err := r.connManager.GetConnection(hostID)
+		checkConn, err := r.connManager.GetConnection(hostCtx.HostID)
 		if err == nil {
 			if checkConn.IsAlive() {
 				// Verify host is available and has a DIFFERENT boot ID/uptime

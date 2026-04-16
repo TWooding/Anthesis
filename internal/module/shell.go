@@ -151,23 +151,12 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 		return nil, err
 	}
 
-	hostID, ok := config.(map[string]interface{})["_host"].(string)
-	if !ok {
-		return nil, fmt.Errorf("host information not available in config")
-	}
-
-	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostID)
-
-	if s.connManager == nil {
-		return nil, fmt.Errorf("connection manager not initialized for remote operation in ShellModule.Apply")
-	}
-
-	// Get connection
-	conn, err := s.connManager.GetConnection(hostID)
+	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
-		s.logger.Error("Failed to get connection", "host", hostID, "error", err)
-		return nil, fmt.Errorf("failed to get connection: %w", err)
+		return nil, err
 	}
+
+	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostCtx.HostID)
 
 	// Build the command with environment variables and chdir
 	cmd := cfg.Command
@@ -188,7 +177,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	if cfg.RunAs != "" {
 		// Detect OS to handle cross-platform user switching
 		osCheckCmd := "uname -s"
-		osResult, err := conn.ExecuteCommand(ctx, osCheckCmd)
+		osResult, err := hostCtx.Connection.ExecuteCommand(ctx, osCheckCmd)
 		if err != nil {
 			s.logger.Error("Failed to detect OS for user switching", "error", err)
 			return nil, fmt.Errorf("failed to detect OS for run_as: %w", err)
@@ -232,7 +221,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	}
 	s.logger.Debug("Executing command", "command", logCommand)
 
-	result, err := conn.ExecuteCommand(ctx, cmd)
+	result, err := hostCtx.Connection.ExecuteCommand(ctx, cmd)
 	if err != nil {
 		s.logger.Error("Command execution failed", "command", logCommand, "error", err)
 		return nil, fmt.Errorf("failed to execute command: %w", err)

@@ -88,15 +88,14 @@ func (c *CronModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		return nil, err
 	}
 
-	configMap, _ := config.(map[string]interface{})
-	hostID, hostExists := configMap["_host"].(string)
-	hostPassword, _ := configMap["_host_password"].(string)
-	targetOS := getTargetOS(configMap)
+	hostCtx, err := GetTargetHostCtx(ctx, config, c.connManager, c.logger)
+	if err != nil {
+		return nil, err
+	}
 
-	isRemote := hostExists && hostID != "localhost"
-	isWindows := strings.Contains(strings.ToLower(targetOS), "windows")
+	isWindows := strings.Contains(strings.ToLower(hostCtx.OSFamily), "windows")
 
-	currentExists, currentEntry, err := c.getCronState(ctx, cfg, isRemote, hostID, isWindows, hostPassword)
+	currentExists, currentEntry, err := c.getCronState(ctx, cfg, hostCtx.IsRemote, hostCtx.HostID, isWindows, hostCtx.Escalation.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -137,15 +136,14 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		return nil, err
 	}
 
-	configMap, _ := config.(map[string]interface{})
-	hostID, hostExists := configMap["_host"].(string)
-	hostPassword, _ := configMap["_host_password"].(string)
-	targetOS := getTargetOS(configMap)
+	hostCtx, err := GetTargetHostCtx(ctx, config, c.connManager, c.logger)
+	if err != nil {
+		return nil, err
+	}
 
-	isRemote := hostExists && hostID != "localhost"
-	isWindows := strings.Contains(strings.ToLower(targetOS), "windows")
+	isWindows := strings.Contains(strings.ToLower(hostCtx.OSFamily), "windows")
 
-	currentExists, currentEntry, err := c.getCronState(ctx, cfg, isRemote, hostID, isWindows, hostPassword)
+	currentExists, currentEntry, err := c.getCronState(ctx, cfg, hostCtx.IsRemote, hostCtx.HostID, isWindows, hostCtx.Escalation.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -156,13 +154,13 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 	if cfg.State == "present" {
 		wantEntry := c.buildCronLine(cfg)
 		if !currentExists {
-			if err := c.configureCron(ctx, isRemote, hostID, cfg.User, cfg.Name, wantEntry, hostPassword); err != nil {
+			if err := c.configureCron(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, wantEntry, hostCtx.Escalation.Password); err != nil {
 				return nil, err
 			}
 			changed = true
 			messages = append(messages, fmt.Sprintf("Created cron job %s", cfg.Name))
 		} else if currentEntry != wantEntry {
-			if err := c.configureCron(ctx, isRemote, hostID, cfg.User, cfg.Name, wantEntry, hostPassword); err != nil {
+			if err := c.configureCron(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, wantEntry, hostCtx.Escalation.Password); err != nil {
 				return nil, err
 			}
 			changed = true
@@ -173,11 +171,11 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 	} else {
 		if currentExists {
 			if isWindows {
-				if err := c.removeWindowsTask(ctx, isRemote, hostID, cfg.Name); err != nil {
+				if err := c.removeWindowsTask(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.Name); err != nil {
 					return nil, err
 				}
 			} else {
-				if err := c.removeUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name, hostPassword); err != nil {
+				if err := c.removeUnixCronEntry(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, hostCtx.Escalation.Password); err != nil {
 					return nil, err
 				}
 			}
