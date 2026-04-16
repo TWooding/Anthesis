@@ -1046,15 +1046,17 @@
                             onchange="document.getElementById('range-key-file').value = this.value" style="flex: 1;">
                             <option value="">Select a key...</option>
                         </select>
-                        <button type="button" class="btn" style="padding: 0.5rem;" onclick="loadSSHKeysForRange()"
+                        <button type="button" class="btn" style="padding: 0.5rem;" onclick="populateSSHKeySelect('range-key-file-select')"
                             title="Refresh Keys">&#x1f504;</button>
                     </div>
                     <input type="text" id="range-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
                 </div>
                 <div class="form-group" id="range-ssh-jump-group">
-                    <label for="range-ssh-jump">SSH Jump JSON (optional):</label>
-                    <textarea id="range-ssh-jump" placeholder='[{"host": "bastion.example.com", "user": "jumpuser"}]'></textarea>
+                    <label>SSH Jump Hosts (optional):</label>
+                    <div id="range-ssh-jump-list" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <button type="button" class="btn btn-sm" onclick="addRangeSshHop()" style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Jump Host</button>
+                    <input type="hidden" id="range-ssh-jump" value="">
                 </div>
                 <div class="form-group">
                     <label for="range-groups">Groups:</label>
@@ -1156,6 +1158,7 @@
         let editingPlaybookId = null;
         let editingHostId = null;
         let sshHops = [];
+        let sshRangeHops = [];
         const userRole = '{{.Role}}';
         const canWritePlaybooks = {{if .CanWritePlaybooks}}true{{else}}false{{end}};
         const canExecutePlaybooks = {{if .CanExecutePlaybooks}}true{{else}}false{{end}};
@@ -1615,6 +1618,78 @@ steps:
             document.getElementById('host-ssh-jump').value = JSON.stringify(sshHops);
         }
 
+        function renderRangeSshHops() {
+            const container = document.getElementById('range-ssh-jump-list');
+            if (sshRangeHops.length === 0) {
+                container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No jump hosts configured. The connection will be direct.</span>';
+                document.getElementById('range-ssh-jump').value = '';
+                return;
+            }
+
+            let html = '';
+            sshRangeHops.forEach((hop, index) => {
+                html += `
+                <div style="background: #f8f9fa; padding: 0.75rem; border: 1px solid #dee2e6; border-radius: 6px; display: grid; gap: 0.5rem; position: relative;">
+                    <button type="button" onclick="removeRangeSshHop(${index})" style="position: absolute; top: 0.5rem; right: 0.5rem; background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Hop">&times;</button>
+                    <div style="font-weight: bold; margin-bottom: 0.2rem; color: #495057;">Jump Host ${index + 1}</div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host</label>
+                            <input type="text" value="${hop.host || ''}" oninput="updateRangeSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Port</label>
+                            <input type="number" value="${hop.port || 22}" oninput="updateRangeSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">User</label>
+                            <input type="text" value="${hop.user || ''}" oninput="updateRangeSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Auth Method</label>
+                            <select onchange="updateRangeSshHop(${index}, 'auth_method', this.value); renderRangeSshHops();" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                                <option value="password" ${hop.auth_method === 'password' ? 'selected' : ''}>Password</option>
+                                <option value="key" ${hop.auth_method === 'key' ? 'selected' : ''}>Key</option>
+                                <option value="agent" ${hop.auth_method === 'agent' ? 'selected' : ''}>Agent (Default)</option>
+                            </select>
+                        </div>
+                    </div>`;
+
+                if (hop.auth_method === 'password') {
+                    html += `
+                    <div style="margin-top: 0.2rem;">
+                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
+                        <input type="password" value="${hop.password || ''}" oninput="updateRangeSshHop(${index}, 'password', this.value)" placeholder="Jump Host Password" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    </div>`;
+                } else if (hop.auth_method === 'key') {
+                    html += `
+                    <div style="margin-top: 0.2rem;">
+                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File Path</label>
+                        <input type="text" value="${hop.key_file || ''}" oninput="updateRangeSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    </div>`;
+                }
+
+                html += `</div>`;
+            });
+            container.innerHTML = html;
+            document.getElementById('range-ssh-jump').value = JSON.stringify(sshRangeHops);
+        }
+
+        function addRangeSshHop() {
+            sshRangeHops.push({ host: '', port: 22, user: '', auth_method: 'agent' });
+            renderRangeSshHops();
+        }
+
+        function removeRangeSshHop(index) {
+            sshRangeHops.splice(index, 1);
+            renderRangeSshHops();
+        }
+
+        function updateRangeSshHop(index, field, value) {
+            sshRangeHops[index][field] = value;
+            document.getElementById('range-ssh-jump').value = JSON.stringify(sshRangeHops);
+        }
+
         function toggleHostRangeFields() {
             const connectorType = document.getElementById('range-connector-type').value;
             const prefixGroup = document.getElementById('range-prefix-group');
@@ -1704,6 +1779,8 @@ steps:
             document.getElementById('range-prefix').readOnly = false;
             document.getElementById('range-start').readOnly = false;
             document.getElementById('range-end').readOnly = false;
+            sshRangeHops = [];
+            renderRangeSshHops();
             toggleHostRangeFields();
             document.getElementById('host-range-modal').style.display = 'block';
             updateLineNumbers('range-metadata', 'range-metadata-gutter');
@@ -1744,9 +1821,16 @@ steps:
                 document.getElementById('range-auth-method').value = range.auth_method || 'password';
                 document.getElementById('range-groups').value = range.groups || '';
                 document.getElementById('range-connector-type').value = range.connector_type || '';
-                document.getElementById('range-ssh-jump').value = range.ssh_jump || '';
                 document.getElementById('range-metadata').value = range.metadata || '';
                 document.getElementById('range-tags').value = range.tags || '';
+
+                try {
+                    sshRangeHops = JSON.parse(range.ssh_jump || '[]');
+                    if (!Array.isArray(sshRangeHops)) sshRangeHops = [];
+                } catch (e) {
+                    sshRangeHops = [];
+                }
+                renderRangeSshHops();
                 
                 toggleHostRangeFields();
                 document.getElementById('host-range-modal').style.display = 'block';
