@@ -264,6 +264,54 @@ func (s *Server) pageContext(c *gin.Context, pairs ...any) gin.H {
 	return ctx
 }
 
+func (s *Server) jsonError(c *gin.Context, status int, message string) {
+	c.JSON(status, gin.H{"error": message})
+}
+
+func (s *Server) bindJSON(c *gin.Context, dst interface{}) bool {
+	if err := c.ShouldBindJSON(dst); err != nil {
+		s.jsonError(c, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
+}
+
+func (s *Server) defaultPort(connectorType string) int {
+	switch strings.ToLower(connectorType) {
+	case "winrm":
+		return 5985
+	case "local":
+		return 0
+	default:
+		return 22
+	}
+}
+
+func (s *Server) uniqueInventoryHosts() []*inventory.Host {
+	hosts := s.inventoryManager.GetAllHosts()
+	seen := make(map[string]struct{}, len(hosts))
+	unique := make([]*inventory.Host, 0, len(hosts))
+	for _, host := range hosts {
+		if _, ok := seen[host.ID]; ok {
+			continue
+		}
+		seen[host.ID] = struct{}{}
+		unique = append(unique, host)
+	}
+	return unique
+}
+
+func parseJSONMap(input string) (map[string]string, error) {
+	result := make(map[string]string)
+	if strings.TrimSpace(input) == "" {
+		return result, nil
+	}
+	if err := json.Unmarshal([]byte(input), &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // Implement ServerInterface methods by delegating to handlers
 
 func (s *Server) LoginPage(c *gin.Context) {
@@ -1415,58 +1463,40 @@ func (s *Server) GetInventory(c *gin.Context) {
 	// Hosts are already loaded in memory by the inventory manager
 	// We only reload on write operations (Add/Update/Delete)
 
-	var allHosts []*inventory.Host
-	seenHosts := make(map[string]bool) // Track host IDs to avoid duplicates
+	allHosts := s.uniqueInventoryHosts()
 
-	// Get all hosts from all inventories
-	for _, invName := range s.inventoryManager.ListInventories() {
-		inv, exists := s.inventoryManager.GetInventory(invName)
-		if !exists {
+	filteredHosts := make([]*inventory.Host, 0, len(allHosts))
+	for _, host := range allHosts {
+		if selector != nil && !host.MatchesSelector(selector) {
 			continue
 		}
 
-		invHosts := inv.GetHosts()
-		for _, host := range invHosts {
-			// Skip if we've already added this host ID
-			if seenHosts[host.ID] {
-				continue
-			}
-			seenHosts[host.ID] = true
-
-			// Apply selector filter
-			if selector != nil && !host.MatchesSelector(selector) {
-				continue
-			}
-
-			// Apply group filter
-			if groupFilter != "" {
-				if groupFilter == "_ungrouped" {
-					if len(host.Groups) > 0 {
-						continue
-					}
-				} else if !slices.Contains(host.Groups, groupFilter) {
+		if groupFilter != "" {
+			if groupFilter == "_ungrouped" {
+				if len(host.Groups) > 0 {
 					continue
 				}
+			} else if !slices.Contains(host.Groups, groupFilter) {
+				continue
 			}
-
-			// Apply source filter
-			if sourceFilter != "" {
-				hostSource := "yaml"
-				if host.Metadata != nil {
-					if srcVal, ok := host.Metadata["_source"]; ok {
-						hostSource = srcVal
-					}
-				}
-				if hostSource != sourceFilter {
-					continue
-				}
-			}
-
-			allHosts = append(allHosts, host)
 		}
+
+		if sourceFilter != "" {
+			hostSource := "yaml"
+			if host.Metadata != nil {
+				if srcVal, ok := host.Metadata["_source"]; ok {
+					hostSource = srcVal
+				}
+			}
+			if hostSource != sourceFilter {
+				continue
+			}
+		}
+
+		filteredHosts = append(filteredHosts, host)
 	}
 
-	items := s.groupHostsIntoRanges(allHosts)
+	items := s.groupHostsIntoRanges(filteredHosts)
 
 	// Apply status filter on grouped items (must be done after grouping for ranges)
 	if statusFilter != "" {
@@ -1516,32 +1546,18 @@ func (s *Server) GetInventory(c *gin.Context) {
 func (s *Server) buildGroupSummary() []gin.H {
 	groupCounts := make(map[string]int)
 	ungroupedCount := 0
-	seenHosts := make(map[string]bool)
 
-	for _, invName := range s.inventoryManager.ListInventories() {
-		inv, exists := s.inventoryManager.GetInventory(invName)
-		if !exists {
+	for _, host := range s.uniqueInventoryHosts() {
+		if len(host.Groups) == 0 {
+			ungroupedCount++
 			continue
 		}
-		for _, host := range inv.GetHosts() {
-			if seenHosts[host.ID] {
-				continue
-			}
-			seenHosts[host.ID] = true
-
-			if len(host.Groups) == 0 {
-				ungroupedCount++
-			} else {
-				for _, g := range host.Groups {
-					groupCounts[g]++
-				}
-			}
+		for _, g := range host.Groups {
+			groupCounts[g]++
 		}
 	}
 
 	var groups []gin.H
-
-	// Sort group names
 	groupNames := make([]string, 0, len(groupCounts))
 	for name := range groupCounts {
 		groupNames = append(groupNames, name)
@@ -1606,24 +1622,16 @@ func (s *Server) AddHost(c *gin.Context) {
 		SSHJump       string `json:"ssh_jump"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if !s.bindJSON(c, &req) {
 		return
 	}
 
 	if req.Port == 0 {
-		switch strings.ToLower(req.ConnectorType) {
-		case "winrm":
-			req.Port = 5985
-		case "local":
-			req.Port = 0
-		default:
-			req.Port = 22
-		}
+		req.Port = s.defaultPort(req.ConnectorType)
 	}
 
 	// Check if host exists in YAML inventories (before checking database)
-	yamlHosts := s.inventoryManager.GetAllHosts()
+	yamlHosts := s.uniqueInventoryHosts()
 	for _, host := range yamlHosts {
 		if host.ID == req.ID {
 			c.JSON(http.StatusConflict, gin.H{
@@ -1718,20 +1726,12 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		Status        string `json:"status"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if !s.bindJSON(c, &req) {
 		return
 	}
 
 	if req.Port == 0 {
-		switch strings.ToLower(req.ConnectorType) {
-		case "winrm":
-			req.Port = 5985
-		case "local":
-			req.Port = 0
-		default:
-			req.Port = 22
-		}
+		req.Port = s.defaultPort(req.ConnectorType)
 	}
 
 	// Use the new ID if provided, otherwise keep the old one
@@ -1910,8 +1910,7 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		ConnectorType string `json:"connector_type"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if !s.bindJSON(c, &req) {
 		return
 	}
 
@@ -1943,11 +1942,12 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		return
 	}
 
-	// Automatic padding based on the end string length
-	paddingStr := strings.TrimSpace(req.End)
+	// Automatic padding based on start/end values and leading zeros
+	startStr := strings.TrimSpace(req.Start)
+	endStr := strings.TrimSpace(req.End)
 	padLen := 0
-	if hasLeadingZero(paddingStr) {
-		padLen = len(paddingStr)
+	if hasLeadingZero(startStr) || hasLeadingZero(endStr) {
+		padLen = max(len(startStr), len(endStr))
 	}
 
 	if req.Port == 0 {
@@ -1964,26 +1964,20 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	// Build the range definition for metadata.
 	rangeDef := formatRangeDef(req.Prefix, startInt, endInt, req.Step, padLen)
 
-	// Inject _range_def into metadata JSON (validate user JSON)
-	metaMap := make(map[string]string)
-	if req.Metadata != "" {
-		if err := json.Unmarshal([]byte(req.Metadata), &metaMap); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid metadata JSON: " + err.Error()})
-			return
-		}
+	metaMap, err := parseJSONMap(req.Metadata)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid metadata JSON: " + err.Error()})
+		return
 	}
 	metaMap["_range_def"] = rangeDef
 	metaMap["_source"] = "database"
 	metaBytes, _ := json.Marshal(metaMap)
 	metadataJSON := string(metaBytes)
 
-	// Normalize tags JSON into an object string, rejecting invalid input
-	tagMap := make(map[string]string)
-	if req.Tags != "" {
-		if err := json.Unmarshal([]byte(req.Tags), &tagMap); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON: " + err.Error()})
-			return
-		}
+	tagMap, err := parseJSONMap(req.Tags)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON: " + err.Error()})
+		return
 	}
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)
@@ -2066,20 +2060,12 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		ConnectorType string  `json:"connector_type"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if !s.bindJSON(c, &req) {
 		return
 	}
 
 	if req.Port == 0 {
-		switch strings.ToLower(req.ConnectorType) {
-		case "winrm":
-			req.Port = 5985
-		case "local":
-			req.Port = 0
-		default:
-			req.Port = 22
-		}
+		req.Port = s.defaultPort(req.ConnectorType)
 	}
 
 	prefix, start, end, oldStep, oldPadLen, err := parseRangeDef(rangeID)
@@ -2104,6 +2090,10 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 			return
 		}
 		newStart = startInt
+		startStr := strings.TrimSpace(*req.Start)
+		if hasLeadingZero(startStr) {
+			newPadLen = max(newPadLen, len(startStr))
+		}
 	}
 	if req.End != nil {
 		endInt, err := strconv.Atoi(*req.End)
@@ -2113,11 +2103,9 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		}
 		newEnd = endInt
 
-		paddingStr := strings.TrimSpace(*req.End)
-		if hasLeadingZero(paddingStr) {
-			newPadLen = len(paddingStr)
-		} else {
-			newPadLen = 0
+		endStr := strings.TrimSpace(*req.End)
+		if hasLeadingZero(endStr) {
+			newPadLen = max(newPadLen, len(endStr))
 		}
 	}
 	if req.Step != nil {
@@ -2138,13 +2126,10 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		return
 	}
 
-	// Build metadata with _range_def preserved, validating JSON
-	metaMap := make(map[string]string)
-	if req.Metadata != "" {
-		if err := json.Unmarshal([]byte(req.Metadata), &metaMap); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid metadata JSON: " + err.Error()})
-			return
-		}
+	metaMap, err := parseJSONMap(req.Metadata)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid metadata JSON: " + err.Error()})
+		return
 	}
 	rangeDef := formatRangeDef(prefix, newStart, newEnd, newStep, newPadLen)
 	metaMap["_range_def"] = rangeDef
@@ -2152,13 +2137,10 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	metaBytes, _ := json.Marshal(metaMap)
 	metadataJSON := string(metaBytes)
 
-	// Normalize tags JSON
-	tagMap := make(map[string]string)
-	if req.Tags != "" {
-		if err := json.Unmarshal([]byte(req.Tags), &tagMap); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON: " + err.Error()})
-			return
-		}
+	tagMap, err := parseJSONMap(req.Tags)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tags JSON: " + err.Error()})
+		return
 	}
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)

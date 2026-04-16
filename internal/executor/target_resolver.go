@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -15,9 +16,13 @@ import (
 
 // TargetResolver handles resolution of playbook targets to hosts
 type TargetResolver struct {
-	invMgr       *inventory.MultiInventoryManager
-	logger       logger.Logger
+	invMgr        *inventory.MultiInventoryManager
+	logger        logger.Logger
 	disallowLocal bool
+
+	localHostName    string
+	localIPs         map[string]struct{}
+	localNetworkOnce sync.Once
 }
 
 // NewTargetResolver creates a new target resolver
@@ -26,6 +31,7 @@ func NewTargetResolver(invMgr *inventory.MultiInventoryManager, logger logger.Lo
 		invMgr:        invMgr,
 		logger:        logger,
 		disallowLocal: disallowLocal,
+		localIPs:      make(map[string]struct{}),
 	}
 }
 
@@ -202,16 +208,60 @@ func (tr *TargetResolver) isHostLocal(host *inventory.Host) bool {
 	return false
 }
 
+func (tr *TargetResolver) ensureLocalNetworkInfo() {
+	tr.localNetworkOnce.Do(func() {
+		tr.localIPs = make(map[string]struct{})
+
+		localName, err := os.Hostname()
+		if err == nil {
+			tr.localHostName = localName
+			tr.localIPs[strings.ToLower(localName)] = struct{}{}
+			tr.localIPs[strings.ToLower(localName+".")] = struct{}{}
+		}
+
+		ifaces, err := net.Interfaces()
+		if err != nil {
+			return
+		}
+
+		for _, iface := range ifaces {
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, addr := range addrs {
+				switch v := addr.(type) {
+				case *net.IPNet:
+					if v.IP != nil {
+						tr.localIPs[v.IP.String()] = struct{}{}
+					}
+				case *net.IPAddr:
+					if v.IP != nil {
+						tr.localIPs[v.IP.String()] = struct{}{}
+					}
+				}
+			}
+		}
+	})
+}
+
 func (tr *TargetResolver) isLocalAddress(addr string) bool {
 	if addr == "" {
 		return false
 	}
 
+	tr.ensureLocalNetworkInfo()
+
 	if ip := net.ParseIP(addr); ip != nil {
 		if ip.IsLoopback() {
 			return true
 		}
-		return tr.isLocalInterfaceIP(ip)
+		_, found := tr.localIPs[ip.String()]
+		return found
+	}
+
+	if _, found := tr.localIPs[strings.ToLower(addr)]; found {
+		return true
 	}
 
 	ips, err := net.LookupIP(addr)
@@ -219,7 +269,10 @@ func (tr *TargetResolver) isLocalAddress(addr string) bool {
 		return false
 	}
 	for _, ip := range ips {
-		if ip.IsLoopback() || tr.isLocalInterfaceIP(ip) {
+		if ip.IsLoopback() {
+			return true
+		}
+		if _, found := tr.localIPs[ip.String()]; found {
 			return true
 		}
 	}
@@ -235,12 +288,10 @@ func (tr *TargetResolver) isLocalHostName(name string) bool {
 		return true
 	}
 
-	localName, err := os.Hostname()
-	if err == nil {
-		if strings.EqualFold(name, localName) {
-			return true
-		}
-		if strings.EqualFold(name, localName+".") {
+	tr.ensureLocalNetworkInfo()
+
+	if tr.localHostName != "" {
+		if strings.EqualFold(name, tr.localHostName) || strings.EqualFold(name, tr.localHostName+".") {
 			return true
 		}
 	}
@@ -249,29 +300,7 @@ func (tr *TargetResolver) isLocalHostName(name string) bool {
 }
 
 func (tr *TargetResolver) isLocalInterfaceIP(ip net.IP) bool {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return false
-	}
-
-	for _, iface := range ifaces {
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			var currentIP net.IP
-			switch v := addr.(type) {
-			case *net.IPNet:
-				currentIP = v.IP
-			case *net.IPAddr:
-				currentIP = v.IP
-			}
-			if currentIP != nil && currentIP.Equal(ip) {
-				return true
-			}
-		}
-	}
-
-	return false
+	tr.ensureLocalNetworkInfo()
+	_, found := tr.localIPs[ip.String()]
+	return found
 }
