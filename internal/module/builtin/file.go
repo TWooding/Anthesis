@@ -1,6 +1,8 @@
-package module
+package builtin
 
 import (
+	module "github.com/twooding/anthesis/internal/module"
+
 	"context"
 	"encoding/base64"
 	"errors"
@@ -106,7 +108,6 @@ func (f *FileModule) Validate(config any) error {
 		return diagnostic.ModuleMissingFieldError("file", "state", "file operation")
 	}
 
-
 	validStates := []string{"absent", "directory", "file", "link", "hard"}
 
 	// Check if state is not in valid states
@@ -114,7 +115,7 @@ func (f *FileModule) Validate(config any) error {
 		return diagnostic.ModuleInvalidStateError("file", state, validStates)
 	}
 
-	if (state == "link" || state == "hard") {
+	if state == "link" || state == "hard" {
 		src, ok := cfg["src"].(string)
 		if !ok || strings.TrimSpace(src) == "" {
 			return diagnostic.ModuleMissingFieldError("file", "src", fmt.Sprintf("state '%s'", state))
@@ -134,13 +135,13 @@ func (f *FileModule) Validate(config any) error {
 	return nil
 }
 
-func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, f.connManager, f.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +153,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		return nil, fmt.Errorf("failed to resolve path glob: %w", err)
 	}
 	if len(paths) == 0 {
-		return &PlanResult{
+		return &module.PlanResult{
 			WillChange: false,
 			Changes:    []string{fmt.Sprintf("Path %s didn't match any files", cfg.Path)},
 			Details: map[string]interface{}{
@@ -257,7 +258,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		}
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -267,13 +268,13 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 	}, nil
 }
 
-func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, f.connManager, f.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +287,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 	}
 
 	if len(paths) == 0 {
-		return &ApplyResult{
+		return &module.ApplyResult{
 			Changed: false,
 			Message: fmt.Sprintf("Path %s didn't match any files", cfg.Path),
 			Details: map[string]interface{}{
@@ -366,7 +367,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		finalMessage = strings.Join(messages, "\n")
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: anyChanged,
 		Message: finalMessage,
 		Details: map[string]interface{}{

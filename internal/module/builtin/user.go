@@ -1,6 +1,8 @@
-package module
+package builtin
 
 import (
+	module "github.com/twooding/anthesis/internal/module"
+
 	"context"
 	"fmt"
 	"os/exec"
@@ -85,13 +87,13 @@ func (u *UserModule) Validate(config any) error {
 	return nil
 }
 
-func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (u *UserModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := u.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, u.connManager, u.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, u.connManager, u.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +184,7 @@ func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		}
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -193,13 +195,13 @@ func (u *UserModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 	}, nil
 }
 
-func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (u *UserModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := u.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, u.connManager, u.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, u.connManager, u.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +227,7 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		return nil, err
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: changed,
 		Message: message,
 		Changes: results,

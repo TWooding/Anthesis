@@ -1,4 +1,4 @@
-package module
+package builtin
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/twooding/anthesis/internal/connector"
 	_ "github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
+	module "github.com/twooding/anthesis/internal/module"
 )
 
 // ServiceModule handles service management across different operating systems
@@ -67,13 +68,13 @@ func (s *ServiceModule) Validate(config any) error {
 	return nil
 }
 
-func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (s *ServiceModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -122,19 +123,19 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		changes = append(changes, "No changes required")
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
 	}, nil
 }
 
-func (s *ServiceModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (s *ServiceModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +179,7 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		message = strings.Join(messages, "; ")
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: changed,
 		Message: message,
 		Details: map[string]interface{}{

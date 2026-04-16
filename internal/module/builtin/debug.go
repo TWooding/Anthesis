@@ -1,4 +1,4 @@
-package module
+package builtin
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
+	module "github.com/twooding/anthesis/internal/module"
 )
 
 // DebugModule is a simple module for testing and debugging
@@ -30,7 +31,7 @@ func (d *DebugModule) Version() string {
 	return "1.0.0"
 }
 
-func (d *DebugModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (d *DebugModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("invalid configuration type")
@@ -46,7 +47,7 @@ func (d *DebugModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 		d.logger.Debug("Debug module execution", "message", message)
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: false,
 		Message: "Debug message printed to log",
 		Changes: []string{},
@@ -54,8 +55,8 @@ func (d *DebugModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	}, nil
 }
 
-func (d *DebugModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
-	return &PlanResult{
+func (d *DebugModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
+	return &module.PlanResult{
 		WillChange: false,
 		Changes:    []string{"Debug module will output message"},
 	}, nil

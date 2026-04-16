@@ -1,6 +1,8 @@
-package module
+package builtin
 
 import (
+	module "github.com/twooding/anthesis/internal/module"
+
 	"bufio"
 	"context"
 	"crypto/sha256"
@@ -95,13 +97,13 @@ func (t *TransferModule) Validate(config any) error {
 	return nil
 }
 
-func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (t *TransferModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := t.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, t.connManager, t.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, t.connManager, t.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +260,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 		changes = append(changes, msg)
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -272,13 +274,13 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*PlanResult, err
 	}, nil
 }
 
-func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := t.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, t.connManager, t.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, t.connManager, t.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +399,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*ApplyResult, e
 		message = fmt.Sprintf("Updated permissions/ownership for files matching %s", cfg.Src)
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: transferred || metadataChanged,
 		Message: message,
 		Details: map[string]interface{}{

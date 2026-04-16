@@ -1,4 +1,4 @@
-package module
+package builtin
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
+	module "github.com/twooding/anthesis/internal/module"
 )
 
 // PackageModule handles package management across different operating systems
@@ -181,13 +182,13 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 	return nil
 }
 
-func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, p.connManager, p.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, p.connManager, p.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +279,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 		}
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -288,13 +289,13 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*PlanResult, erro
 	}, nil
 }
 
-func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	configMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, p.connManager, p.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, p.connManager, p.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +354,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*ApplyResult, er
 		message = strings.Join(results, "; ")
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: changed,
 		Message: message,
 		Changes: results,

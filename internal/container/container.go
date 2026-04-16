@@ -10,6 +10,7 @@ import (
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
+	builtin "github.com/twooding/anthesis/internal/module/builtin"
 	"github.com/twooding/anthesis/internal/ssh"
 	"github.com/twooding/anthesis/internal/winrm"
 )
@@ -112,18 +113,18 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 
 	// Register Modules
 	registry := module.NewRegistry()
-	_ = registry.Register("debug", module.NewDebugModule(compositeManager, c.logger))
-	_ = registry.Register("file", module.NewFileModule(compositeManager, c.logger))
-	_ = registry.Register("package", module.NewPackageModule(compositeManager, c.logger))
-	_ = registry.Register("service", module.NewServiceModule(compositeManager, c.logger))
-	_ = registry.Register("shell", module.NewShellModule(compositeManager, c.logger))
-	_ = registry.Register("transfer", module.NewTransferModule(compositeManager, c.logger))
-	_ = registry.Register("user", module.NewUserModule(compositeManager, c.logger))
-	_ = registry.Register("group", module.NewGroupModule(compositeManager, c.logger))
-	_ = registry.Register("cron", module.NewCronModule(compositeManager, c.logger))
-	_ = registry.Register("firewall", module.NewFirewallModule(compositeManager, c.logger))
-	_ = registry.Register("sysctl", module.NewSysctlModule(compositeManager, c.logger))
-	_ = registry.Register("reboot", module.NewRebootModule(compositeManager, c.logger))
+	_ = registry.Register("debug", builtin.NewDebugModule(compositeManager, c.logger))
+	_ = registry.Register("file", builtin.NewFileModule(compositeManager, c.logger))
+	_ = registry.Register("package", builtin.NewPackageModule(compositeManager, c.logger))
+	_ = registry.Register("service", builtin.NewServiceModule(compositeManager, c.logger))
+	_ = registry.Register("shell", builtin.NewShellModule(compositeManager, c.logger))
+	_ = registry.Register("transfer", builtin.NewTransferModule(compositeManager, c.logger))
+	_ = registry.Register("user", builtin.NewUserModule(compositeManager, c.logger))
+	_ = registry.Register("group", builtin.NewGroupModule(compositeManager, c.logger))
+	_ = registry.Register("cron", builtin.NewCronModule(compositeManager, c.logger))
+	_ = registry.Register("firewall", builtin.NewFirewallModule(compositeManager, c.logger))
+	_ = registry.Register("sysctl", builtin.NewSysctlModule(compositeManager, c.logger))
+	_ = registry.Register("reboot", builtin.NewRebootModule(compositeManager, c.logger))
 
 	return executor.New(
 		c.logger,

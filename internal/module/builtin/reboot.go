@@ -1,6 +1,8 @@
-package module
+package builtin
 
 import (
+	module "github.com/twooding/anthesis/internal/module"
+
 	"context"
 	"fmt"
 	"strings"
@@ -105,7 +107,7 @@ func (r *RebootModule) Validate(config any) error {
 	return nil
 }
 
-func (r *RebootModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (r *RebootModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := r.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -129,7 +131,7 @@ func (r *RebootModule) Plan(ctx context.Context, config any) (*PlanResult, error
 		changes = append(changes, fmt.Sprintf("Wait timeout: %d second(s)", cfg.WaitTimeout))
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: true,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -142,13 +144,13 @@ func (r *RebootModule) Plan(ctx context.Context, config any) (*PlanResult, error
 	}, nil
 }
 
-func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := r.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, r.connManager, r.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, r.connManager, r.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +245,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 	select {
 	case <-time.After(2 * time.Second):
 	case <-ctx.Done():
-		return &ApplyResult{
+		return &module.ApplyResult{
 			Changed: true,
 			Message: "Context cancelled while waiting for shutdown",
 			Details: map[string]interface{}{"wait_time": "0s"},
@@ -254,7 +256,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		// Check for context cancellation
 		select {
 		case <-ctx.Done():
-			return &ApplyResult{
+			return &module.ApplyResult{
 				Changed: true,
 				Message: "Context cancelled during reboot poll",
 				Details: map[string]interface{}{"wait_time": "0s"},
@@ -289,7 +291,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		case <-time.After(pollInterval):
 			// Proceed with next check
 		case <-ctx.Done():
-			return &ApplyResult{
+			return &module.ApplyResult{
 				Changed: true,
 				Message: "Context cancelled during reboot poll wait",
 				Details: map[string]interface{}{"wait_time": "0s"},
@@ -301,7 +303,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		waitStatus = "timed out waiting for host recovery"
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: true,
 		Message: fmt.Sprintf("Reboot initiated (%s)", waitStatus),
 		Changes: []string{fmt.Sprintf("Reboot command run: %s", cmd)},

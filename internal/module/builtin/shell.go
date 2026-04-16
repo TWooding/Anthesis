@@ -1,6 +1,8 @@
-package module
+package builtin
 
 import (
+	module "github.com/twooding/anthesis/internal/module"
+
 	"context"
 	"fmt"
 	"sort"
@@ -103,7 +105,7 @@ func (s *ShellModule) Validate(config any) error {
 	return nil
 }
 
-func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (s *ShellModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
@@ -132,7 +134,7 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 		changes = append(changes, fmt.Sprintf("Environment: %s", strings.Join(envStrs, ", ")))
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: true,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -145,13 +147,13 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 	}, nil
 }
 
-func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := s.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +247,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*ApplyResult, erro
 	}
 
 	s.logger.Debug("Command executed successfully", "exitCode", result.ExitCode, "duration", result.Duration)
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: changed,
 		Message: message,
 		Changes: changes,

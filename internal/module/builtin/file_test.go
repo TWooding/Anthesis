@@ -1,4 +1,4 @@
-package module
+package builtin
 
 import (
 	"context"
@@ -37,10 +37,10 @@ func (c *fakeConn) ExecuteEscalatedCommand(ctx context.Context, command string, 
 	return c.responseFor(command)
 }
 
-func (c *fakeConn) Close() error { return nil }
-func (c *fakeConn) Host() string   { return "fake" }
-func (c *fakeConn) User() string   { return "fakeuser" }
-func (c *fakeConn) IsAlive() bool  { return true }
+func (c *fakeConn) Close() error  { return nil }
+func (c *fakeConn) Host() string  { return "fake" }
+func (c *fakeConn) User() string  { return "fakeuser" }
+func (c *fakeConn) IsAlive() bool { return true }
 func (c *fakeConn) CopyFile(ctx context.Context, localPath string, remotePath string, mode os.FileMode) error {
 	return nil
 }

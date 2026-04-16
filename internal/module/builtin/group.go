@@ -1,6 +1,8 @@
-package module
+package builtin
 
 import (
+	module "github.com/twooding/anthesis/internal/module"
+
 	"context"
 	"fmt"
 	"os/exec"
@@ -82,13 +84,13 @@ func (g *GroupModule) Validate(config any) error {
 	return nil
 }
 
-func (g *GroupModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (g *GroupModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := g.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, g.connManager, g.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, g.connManager, g.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -138,16 +140,16 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*PlanResult, error)
 		}
 	}
 
-	return &PlanResult{WillChange: willChange, Changes: changes, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State, "current": map[string]interface{}{"gid": currentGID, "members": currentMembers}}}, nil
+	return &module.PlanResult{WillChange: willChange, Changes: changes, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State, "current": map[string]interface{}{"gid": currentGID, "members": currentMembers}}}, nil
 }
 
-func (g *GroupModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (g *GroupModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := g.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, g.connManager, g.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, g.connManager, g.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +380,7 @@ func (g *GroupModule) checkRemoteWindowsGroupState(ctx context.Context, conn con
 	return true, 0, members, nil
 }
 
-func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exists bool, currentGID int, currentMembers []string) (*ApplyResult, error) {
+func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exists bool, currentGID int, currentMembers []string) (*module.ApplyResult, error) {
 	changed := false
 	messages := []string{}
 
@@ -433,10 +435,10 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 		message = strings.Join(messages, "; ")
 	}
 
-	return &ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
+	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
 }
 
-func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, exists bool, currentGID int, currentMembers []string, escConfig connector.EscalationConfig) (*ApplyResult, error) {
+func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, exists bool, currentGID int, currentMembers []string, escConfig connector.EscalationConfig) (*module.ApplyResult, error) {
 	changed := false
 	messages := []string{}
 
@@ -501,7 +503,7 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 		message = strings.Join(messages, "; ")
 	}
 
-	return &ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
+	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
 }
 
 func (g *GroupModule) checkMacOSGroupState(ctx context.Context, name string) (bool, int, []string, error) {

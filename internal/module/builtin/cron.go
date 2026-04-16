@@ -1,4 +1,4 @@
-package module
+package builtin
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
+	module "github.com/twooding/anthesis/internal/module"
 )
 
 // CronModule handles cron job scheduling across platforms
@@ -82,13 +83,13 @@ func (c *CronModule) Validate(config any) error {
 	return nil
 }
 
-func (c *CronModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (c *CronModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := c.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, c.connManager, c.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, c.connManager, c.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -127,16 +128,16 @@ func (c *CronModule) Plan(ctx context.Context, config any) (*PlanResult, error) 
 		}
 	}
 
-	return &PlanResult{WillChange: willChange, Changes: changes, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State, "current": currentEntry, "desired": wantEntry}}, nil
+	return &module.PlanResult{WillChange: willChange, Changes: changes, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State, "current": currentEntry, "desired": wantEntry}}, nil
 }
 
-func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (c *CronModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfg, err := c.parseConfig(config)
 	if err != nil {
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, c.connManager, c.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, c.connManager, c.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +192,7 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*ApplyResult, error
 		message = strings.Join(messages, "; ")
 	}
 
-	return &ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State}}, nil
+	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State}}, nil
 }
 func (c *CronModule) parseConfig(cfgData any) (*CronConfig, error) {
 	configMap, ok := cfgData.(map[string]interface{})

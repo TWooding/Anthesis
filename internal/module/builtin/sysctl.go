@@ -1,9 +1,10 @@
-package module
+package builtin
 
 import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	module "github.com/twooding/anthesis/internal/module"
 	"path"
 	"sort"
 	"strings"
@@ -99,7 +100,7 @@ func (s *SysctlModule) Validate(config any) error {
 	return nil
 }
 
-func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error) {
+func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfgMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("configuration must be a map")
@@ -110,7 +111,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +121,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 		return nil, err
 	}
 	if !isLinux {
-		return &PlanResult{
+		return &module.PlanResult{
 			WillChange: false,
 			Changes:    []string{"Skip sysctl configuration (unsupported on this OS)"},
 			Details:    map[string]interface{}{"skipped": true},
@@ -175,7 +176,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 		}
 	}
 
-	return &PlanResult{
+	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
 		Details: map[string]interface{}{
@@ -187,7 +188,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*PlanResult, error
 	}, nil
 }
 
-func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, error) {
+func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	cfgMap, ok := config.(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("configuration must be a map")
@@ -198,7 +199,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		return nil, err
 	}
 
-	hostCtx, err := GetTargetHostCtx(ctx, config, s.connManager, s.logger)
+	hostCtx, err := module.GetTargetHostCtx(ctx, config, s.connManager, s.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +209,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		return nil, err
 	}
 	if !isLinux {
-		return &ApplyResult{
+		return &module.ApplyResult{
 			Changed: false,
 			Message: "Skipped: sysctl module supports Linux targets only",
 			Changes: []string{"Skip sysctl configuration (unsupported on this OS)"},
@@ -303,7 +304,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*ApplyResult, err
 		message = fmt.Sprintf("Applied %d sysctl setting(s)", len(cfg.Params))
 	}
 
-	return &ApplyResult{
+	return &module.ApplyResult{
 		Changed: changed,
 		Message: message,
 		Changes: changes,

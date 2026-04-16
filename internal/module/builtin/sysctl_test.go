@@ -1,4 +1,4 @@
-package module
+package builtin
 
 import (
 	"testing"
@@ -6,8 +6,8 @@ import (
 
 func TestParseSysctlConfigWithSingleEntry(t *testing.T) {
 	cfgMap := map[string]interface{}{
-		"name":   "vm.swappiness",
-		"value":  10,
+		"name":    "vm.swappiness",
+		"value":   10,
 		"persist": false,
 	}
 
