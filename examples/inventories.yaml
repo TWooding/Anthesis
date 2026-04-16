@@ -33,15 +33,15 @@ metadata:
 
 groups:
   webservers:
-    selector: 
-    - "role=web"
+    selector:
+      - "role=web"
     vars:
       nginx_port: 80
       ssl_enabled: false
 
   databases:
-    selector: 
-    - "role=db"
+    selector:
+      - "role=db"
     vars:
       mysql_port: 3306
       backup_enabled: false
