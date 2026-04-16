@@ -285,28 +285,6 @@ func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
 	return cfg, nil
 }
 
-func (f *FirewallModule) getTargetOS(ctx context.Context, config any, isRemote bool, hostID string) (string, error) {
-	if !isRemote {
-		return runtime.GOOS, nil
-	}
-	// Try to get from config context first (Anthesis usually passes this)
-	if configMap, ok := config.(map[string]interface{}); ok {
-		if osFamily, ok := configMap["_host_os_family"].(string); ok && osFamily != "" {
-			return osFamily, nil
-		}
-	}
-	// Fallback to connection manager if available (module has access to it)
-	if f.connManager != nil {
-		conn, err := f.connManager.GetConnection(hostID)
-		if err == nil && conn != nil {
-			// If Connection doesn't have GetOS, we might need a different way
-			// or just assume linux for now if it's remote and not specified.
-			return "linux", nil
-		}
-	}
-	return "linux", nil
-}
-
 func (f *FirewallModule) fetchRuleState(ctx context.Context, rule *FirewallRule, targetOS, provider string, isRemote bool, hostID string) (bool, string, error) {
 	lowerOS := strings.ToLower(targetOS)
 	if strings.Contains(lowerOS, "windows") {

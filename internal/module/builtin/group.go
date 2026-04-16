@@ -749,16 +749,6 @@ func membersEqual(a, b []string) bool {
 	return true
 }
 
-func getTargetOS(configMap map[string]interface{}) string {
-	if configMap == nil {
-		return runtime.GOOS
-	}
-	if targetOS, ok := configMap["_host_os_family"].(string); ok && targetOS != "" {
-		return targetOS
-	}
-	return runtime.GOOS
-}
-
 func executeLocalCommand(ctx context.Context, command string) error {
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	if strings.EqualFold(runtime.GOOS, "windows") {

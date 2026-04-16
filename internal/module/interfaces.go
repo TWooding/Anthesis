@@ -16,30 +16,6 @@ type ModuleWithTypedConfig interface {
 	ConfigParser
 }
 
-// BaseModule provides common functionality for modules
-type BaseModule struct {
-	name    string
-	version string
-}
-
-// NewBaseModule creates a new base module
-func NewBaseModule(name, version string) *BaseModule {
-	return &BaseModule{
-		name:    name,
-		version: version,
-	}
-}
-
-// Name returns the module name
-func (b *BaseModule) Name() string {
-	return b.name
-}
-
-// Version returns the module version
-func (b *BaseModule) Version() string {
-	return b.version
-}
-
 // ModuleExecutor defines a simplified interface for module execution
 type ModuleExecutor interface {
 	// Execute runs the module with the given context and configuration
