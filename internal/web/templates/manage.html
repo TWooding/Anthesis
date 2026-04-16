@@ -1221,10 +1221,10 @@
         let sshHops = [];
         let sshRangeHops = [];
         const userRole = '{{.Role}}';
-        const canWritePlaybooks = {{ if .CanWritePlaybooks }}true{ {else } } false{ { end } };
-        const canExecutePlaybooks = {{ if .CanExecutePlaybooks }}true{ {else } } false{ { end } };
-        const canWriteInventory = {{ if .CanWriteInventory }}true{ {else } } false{ { end } };
-        const canManageExecutions = {{ if .CanManageExecutions }}true{ {else } } false{ { end } };
+        const canWritePlaybooks = {{if .CanWritePlaybooks}}true{{else}}false{{end}};
+        const canExecutePlaybooks = {{if .CanExecutePlaybooks}}true{{else}}false{{end}};
+        const canWriteInventory = {{if .CanWriteInventory}}true{{else}}false{{end}};
+        const canManageExecutions = {{if .CanManageExecutions}}true{{else}}false{{end}};
 
         // Code Editor Line Numbers Logic
         function updateLineNumbers(textareaId, gutterId) {
@@ -1307,13 +1307,13 @@
         }
 
         document.addEventListener('DOMContentLoaded', function () {
-            { { if eq.Title "Playbook Management" } }
+            {{if eq .Title "Playbook Management"}}
             loadPlaybooks();
-            { { else if eq.Title "Inventory Management" } }
+            {{else if eq .Title "Inventory Management"}}
             loadInventory();
-            { { else if eq.Title "Execution History" } }
+            {{else if eq .Title "Execution History"}}
             loadExecutions();
-            { { end } }
+            {{end}}
 
             // Initialize code editors
             initCodeEditor('playbook-content', 'playbook-gutter');
@@ -1528,12 +1528,21 @@ steps:
                 const response = await fetch('/api/v1/ssh-keys');
                 const data = await response.json();
 
+                if (!response.ok) {
+                    throw new Error(data.error || `Failed to fetch SSH keys (${response.status})`);
+                }
+
                 const select = document.getElementById(selectId);
                 if (!select) return;
 
                 select.innerHTML = '<option value="">Select a key...</option>';
 
-                data.keys.forEach(key => {
+                const keys = Array.isArray(data.keys) ? data.keys : [];
+                if (keys.length === 0) {
+                    return;
+                }
+
+                keys.forEach(key => {
                     const opt = document.createElement('option');
                     opt.value = key;
                     // Show only filename for brevity, but value is full path
