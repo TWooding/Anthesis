@@ -88,6 +88,21 @@ hosts:
     key_file: ~/.ssh/id_rsa
 ```
 
+**SSH Hop (Jump Host) Connection:**
+```yaml
+hosts:
+  - hostname: internal-db
+    address: 10.0.2.50
+    user: dbadmin
+    auth_method: ssh_key
+    key_file: ~/.ssh/id_rsa
+    ssh_jump:
+      - host: bastion.example.com
+        user: jumpuser
+        auth_method: ssh_key
+        key_file: ~/.ssh/jump_rsa
+```
+
 If `connector_type` is omitted, SSH is used by default.
 
 **Password Authentication:**

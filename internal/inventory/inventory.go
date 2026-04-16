@@ -42,6 +42,16 @@ func (i *Inventory) SetMetadata(metadata *Metadata) {
 	i.metadata = metadata
 }
 
+// SSHHop represents an intermediate jump host for SSH connection
+type SSHHop struct {
+	Host       string `json:"host" yaml:"host"`
+	Port       int    `json:"port,omitempty" yaml:"port,omitempty"`
+	User       string `json:"user,omitempty" yaml:"user,omitempty"`
+	AuthMethod string `json:"auth_method,omitempty" yaml:"auth_method,omitempty"`
+	KeyFile    string `json:"key_file,omitempty" yaml:"key_file,omitempty"`
+	Password   string `json:"password,omitempty" yaml:"password,omitempty"`
+}
+
 // Host represents a target host in the inventory
 type Host struct {
 	ID            string            `json:"hostname" yaml:"hostname"`
@@ -53,6 +63,7 @@ type Host struct {
 	KeyFile       string            `json:"key_file,omitempty" yaml:"key_file,omitempty"`
 	AuthMethod    string            `json:"auth_method,omitempty" yaml:"auth_method,omitempty"`       // ssh_key, password, agent
 	ConnectorType string            `json:"connector_type,omitempty" yaml:"connector_type,omitempty"` // ssh, winrm, local
+	SSHJump       []SSHHop          `json:"ssh_jump,omitempty" yaml:"ssh_jump,omitempty"`             // List of jump hosts to traverse
 	Groups        []string          `json:"groups" yaml:"groups"`
 	Metadata      map[string]string `json:"metadata" yaml:"metadata"`
 	Tags          map[string]string `json:"tags" yaml:"tags"`
@@ -109,6 +120,68 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	if h.ConnectorType == "" {
 		h.ConnectorType = string(connector.ConnectionTypeSSH)
 	}
+
+	// Handle ssh_jump
+	if sshJump, ok := raw["ssh_jump"]; ok {
+		switch jumps := sshJump.(type) {
+		case []interface{}:
+			for _, j := range jumps {
+				if jmap, ok := j.(map[string]interface{}); ok {
+					hop := SSHHop{}
+					if host, ok := jmap["host"].(string); ok {
+						hop.Host = host
+					}
+					if port, ok := jmap["port"].(int); ok {
+						hop.Port = port
+					}
+					if user, ok := jmap["username"].(string); ok {
+						hop.User = user
+					} else if user, ok := jmap["user"].(string); ok {
+						hop.User = user
+					}
+					if auth, ok := jmap["auth_method"].(string); ok {
+						hop.AuthMethod = auth
+					}
+					if key, ok := jmap["key_file"].(string); ok {
+						hop.KeyFile = key
+					} else if key, ok := jmap["private_key"].(string); ok {
+						hop.KeyFile = key
+					}
+					if pass, ok := jmap["password"].(string); ok {
+						hop.Password = pass
+					}
+					h.SSHJump = append(h.SSHJump, hop)
+				}
+			}
+		case map[string]interface{}:
+			// Single jump host format
+			hop := SSHHop{}
+			if host, ok := jumps["host"].(string); ok {
+				hop.Host = host
+			}
+			if port, ok := jumps["port"].(int); ok {
+				hop.Port = port
+			}
+			if user, ok := jumps["username"].(string); ok {
+				hop.User = user
+			} else if user, ok := jumps["user"].(string); ok {
+				hop.User = user
+			}
+			if auth, ok := jumps["auth_method"].(string); ok {
+				hop.AuthMethod = auth
+			}
+			if key, ok := jumps["key_file"].(string); ok {
+				hop.KeyFile = key
+			} else if key, ok := jumps["private_key"].(string); ok {
+				hop.KeyFile = key
+			}
+			if pass, ok := jumps["password"].(string); ok {
+				hop.Password = pass
+			}
+			h.SSHJump = append(h.SSHJump, hop)
+		}
+	}
+
 	switch h.ConnectorType {
 	case string(connector.ConnectionTypeSSH), string(connector.ConnectionTypeWinRM), string(connector.ConnectionTypeLocal):
 	default:
@@ -336,10 +409,33 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 				newHost := host
 				newHost.ID = id
 				newHost.Except = nil
-				if newHost.Metadata == nil {
-					newHost.Metadata = make(map[string]string)
+
+				// Deep copy Maps to avoid sharing references
+				newMetadata := make(map[string]string, len(host.Metadata))
+				for k, v := range host.Metadata {
+					newMetadata[k] = v
 				}
-				newHost.Metadata["_range_def"] = host.ID
+				newMetadata["_range_def"] = host.ID
+				newHost.Metadata = newMetadata
+
+				newTags := make(map[string]string, len(host.Tags))
+				for k, v := range host.Tags {
+					newTags[k] = v
+				}
+				newHost.Tags = newTags
+
+				// Deep copy slices
+				if host.Groups != nil {
+					newGroups := make([]string, len(host.Groups))
+					copy(newGroups, host.Groups)
+					newHost.Groups = newGroups
+				}
+
+				if host.SSHJump != nil {
+					newSSHJump := make([]SSHHop, len(host.SSHJump))
+					copy(newSSHJump, host.SSHJump)
+					newHost.SSHJump = newSSHJump
+				}
 
 				// PRECEDENCE: only append if NOT explicitly defined
 				if _, explicit := explicitHosts[id]; !explicit {

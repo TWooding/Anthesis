@@ -53,6 +53,7 @@ var _ connector.Manager = (*ConnectionManager)(nil)
 
 // ConnectionConfig holds SSH connection configuration
 type ConnectionConfig struct {
+	HostID          string
 	Host            string
 	Port            int
 	User            string
@@ -62,6 +63,7 @@ type ConnectionConfig struct {
 	Timeout         time.Duration
 	HostKeyCallback ssh.HostKeyCallback
 	UseAgent        bool
+	SSHJump         []connector.SSHHopConfig
 }
 
 // CommandResult holds the result of a command execution
@@ -208,9 +210,17 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 
 	sshConfig.Auth = authMethods
 
-	// Establish connection
-	address := fmt.Sprintf("%s:%d", config.Host, config.Port)
-	client, err := ssh.Dial("tcp", address, sshConfig)
+	var client *ssh.Client
+	var err error
+
+	if len(config.SSHJump) > 0 {
+		client, err = cm.dialWithJump(config, sshConfig)
+	} else {
+		// Establish connection directly
+		address := fmt.Sprintf("%s:%d", config.Host, config.Port)
+		client, err = ssh.Dial("tcp", address, sshConfig)
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("failed to dial SSH: %w", err)
 	}
@@ -228,6 +238,82 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 
 	cm.logger.Debug("SSH connection established", "host", config.Host, "user", config.User)
 	return conn, nil
+}
+
+func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *ssh.ClientConfig) (*ssh.Client, error) {
+	if len(config.SSHJump) == 0 {
+		return nil, fmt.Errorf("no jump hosts provided")
+	}
+
+	var currentClient *ssh.Client
+
+	// Build connection for each jump host
+	for i, jump := range config.SSHJump {
+		jumpSshConfig := &ssh.ClientConfig{
+			User:            jump.User,
+			Timeout:         config.Timeout,
+			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		}
+
+		if jumpSshConfig.Timeout == 0 {
+			jumpSshConfig.Timeout = cm.timeout
+		}
+
+		var jumpAuths []ssh.AuthMethod
+		// If private key is configured
+		if jump.PrivateKeyPath != "" {
+			keyData, err := os.ReadFile(jump.PrivateKeyPath)
+			if err == nil {
+				if signer, parseErr := ssh.ParsePrivateKey(keyData); parseErr == nil {
+					jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
+				}
+			}
+		} else if len(jump.PrivateKeyData) > 0 {
+			if signer, err := ssh.ParsePrivateKey(jump.PrivateKeyData); err == nil {
+				jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
+			}
+		}
+
+		if jump.Password != "" {
+			jumpAuths = append(jumpAuths, ssh.Password(jump.Password))
+		}
+		jumpSshConfig.Auth = jumpAuths
+		jumpAddr := fmt.Sprintf("%s:%d", jump.Host, jump.Port)
+
+		if i == 0 {
+			// First jump connects via internet/LAN
+			c, err := ssh.Dial("tcp", jumpAddr, jumpSshConfig)
+			if err != nil {
+				return nil, fmt.Errorf("failed to dial first jump host %s: %w", jump.Host, err)
+			}
+			currentClient = c
+		} else {
+			// Subsequent jumps dial through previous client
+			conn, err := currentClient.Dial("tcp", jumpAddr)
+			if err != nil {
+				return nil, fmt.Errorf("failed to dial intermediate jump host %s: %w", jump.Host, err)
+			}
+
+			c, chans, reqs, err := ssh.NewClientConn(conn, jumpAddr, jumpSshConfig)
+			if err != nil {
+				return nil, fmt.Errorf("failed to create SSH client for jump host %s: %w", jump.Host, err)
+			}
+			currentClient = ssh.NewClient(c, chans, reqs)
+		}
+	}
+
+	// Finally, dial the actual target through the last jump client
+	targetAddr := fmt.Sprintf("%s:%d", config.Host, config.Port)
+	finalConn, err := currentClient.Dial("tcp", targetAddr)
+	if err != nil {
+		return nil, fmt.Errorf("failed to dial target host %s through jump hosts: %w", targetAddr, err)
+	}
+
+	c, chans, reqs, err := ssh.NewClientConn(finalConn, targetAddr, finalConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to establish ssh connection for target host %s: %w", targetAddr, err)
+	}
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 // ExecuteCommand executes a command on the remote host

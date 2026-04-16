@@ -55,9 +55,22 @@ type Connection interface {
 	IsAlive() bool
 }
 
+// SSHHopConfig holds configuration for one intermediate SSH jump host
+type SSHHopConfig struct {
+	Host           string
+	Port           int
+	User           string
+	Password       string
+	PrivateKeyPath string
+	PrivateKeyData []byte
+	UseAgent       bool
+	AuthMethod     string
+}
+
 // ConnectionConfig holds generic connection configuration
 type ConnectionConfig struct {
 	// Common fields
+	HostID        string
 	Host          string
 	Port          int
 	User          string
@@ -69,6 +82,7 @@ type ConnectionConfig struct {
 	PrivateKeyPath string
 	PrivateKeyData []byte
 	UseAgent       bool
+	SSHJump        []SSHHopConfig
 
 	// WinRM-specific fields
 	UseHTTPS bool

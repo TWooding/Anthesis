@@ -931,6 +931,12 @@
                     <input type="text" id="host-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
                 </div>
+                <div class="form-group" id="host-ssh-jump-group">
+                    <label>SSH Jump Hosts (optional):</label>
+                    <div id="ssh-jump-list" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <button type="button" class="btn btn-sm" onclick="addSshHop()" style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Jump Host</button>
+                    <input type="hidden" id="host-ssh-jump" value="">
+                </div>
                 <div class="form-group">
                     <label for="host-groups">Groups:</label>
                     <input type="text" id="host-groups">
@@ -1046,6 +1052,10 @@
                     <input type="text" id="range-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
                 </div>
+                <div class="form-group" id="range-ssh-jump-group">
+                    <label for="range-ssh-jump">SSH Jump JSON (optional):</label>
+                    <textarea id="range-ssh-jump" placeholder='[{"host": "bastion.example.com", "user": "jumpuser"}]'></textarea>
+                </div>
                 <div class="form-group">
                     <label for="range-groups">Groups:</label>
                     <input type="text" id="range-groups">
@@ -1145,6 +1155,7 @@
 
         let editingPlaybookId = null;
         let editingHostId = null;
+        let sshHops = [];
         const userRole = '{{.Role}}';
         const canWritePlaybooks = {{if .CanWritePlaybooks}}true{{else}}false{{end}};
         const canExecutePlaybooks = {{if .CanExecutePlaybooks}}true{{else}}false{{end}};
@@ -1422,6 +1433,8 @@ steps:
             const hostAddressSelect = document.getElementById('host-address');
             hostIdSelect.readOnly = false;
             hostAddressSelect.readOnly = false;
+            sshHops = [];
+            renderSshHops();
             toggleHostFields();
             document.getElementById('host-modal').style.display = 'block';
             updateLineNumbers('host-metadata', 'host-metadata-gutter');
@@ -1461,6 +1474,7 @@ steps:
             const keyFileGroup = document.getElementById('host-key-file-group');
             const authMethodGroup = document.getElementById('host-auth-method-group');
             const idGroup = document.getElementById('host-id-group');
+            const sshJumpGroup = document.getElementById('host-ssh-jump-group');
             const portInput = document.getElementById('host-port');
             
             if (connectorType === 'local') {
@@ -1472,6 +1486,7 @@ steps:
                 keyFileGroup.style.display = 'none';
                 authMethodGroup.style.display = 'none';
                 idGroup.style.display = 'none';
+                if (sshJumpGroup) sshJumpGroup.style.display = 'none';
                 
                 // Set default values for hidden fields so validation doesn't fail
                 document.getElementById('host-address').value = '127.0.0.1';
@@ -1497,12 +1512,14 @@ steps:
                     keyFileGroup.style.display = 'none';
                     sudoPasswordGroup.style.display = 'none';
                     authMethodGroup.style.display = 'none';
+                    if (sshJumpGroup) sshJumpGroup.style.display = 'none';
                 } else {
                     if (!portInput.value || parseInt(portInput.value, 10) === 0 || parseInt(portInput.value, 10) === 5985) {
                         portInput.value = '22';
                     }
                     document.querySelector('label[for="host-password"]').textContent = 'SSH Password:';
                     document.getElementById('host-password-help').textContent = 'For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.';
+                    if (sshJumpGroup) sshJumpGroup.style.display = 'block';
                     const authMethod = document.getElementById('host-auth-method').value;
                     if (authMethod === 'password') {
                         passwordGroup.style.display = 'block';
@@ -1526,6 +1543,78 @@ steps:
             }
         }
 
+        function renderSshHops() {
+            const container = document.getElementById('ssh-jump-list');
+            if (sshHops.length === 0) {
+                container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No jump hosts configured. The connection will be direct.</span>';
+                document.getElementById('host-ssh-jump').value = '';
+                return;
+            }
+
+            let html = '';
+            sshHops.forEach((hop, index) => {
+                html += `
+                <div style="background: #f8f9fa; padding: 0.75rem; border: 1px solid #dee2e6; border-radius: 6px; display: grid; gap: 0.5rem; position: relative;">
+                    <button type="button" onclick="removeSshHop(${index})" style="position: absolute; top: 0.5rem; right: 0.5rem; background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Hop">&times;</button>
+                    <div style="font-weight: bold; margin-bottom: 0.2rem; color: #495057;">Jump Host ${index + 1}</div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host</label>
+                            <input type="text" value="${hop.host || ''}" oninput="updateSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Port</label>
+                            <input type="number" value="${hop.port || 22}" oninput="updateSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">User</label>
+                            <input type="text" value="${hop.user || ''}" oninput="updateSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Auth Method</label>
+                            <select onchange="updateSshHop(${index}, 'auth_method', this.value); renderSshHops();" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                                <option value="password" ${hop.auth_method === 'password' ? 'selected' : ''}>Password</option>
+                                <option value="key" ${hop.auth_method === 'key' ? 'selected' : ''}>Key</option>
+                                <option value="agent" ${hop.auth_method === 'agent' ? 'selected' : ''}>Agent (Default)</option>
+                            </select>
+                        </div>
+                    </div>`;
+
+                if (hop.auth_method === 'password') {
+                    html += `
+                    <div style="margin-top: 0.2rem;">
+                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
+                        <input type="password" value="${hop.password || ''}" oninput="updateSshHop(${index}, 'password', this.value)" placeholder="Jump Host Password" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    </div>`;
+                } else if (hop.auth_method === 'key') {
+                    html += `
+                    <div style="margin-top: 0.2rem;">
+                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File Path</label>
+                        <input type="text" value="${hop.key_file || ''}" oninput="updateSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    </div>`;
+                }
+
+                html += `</div>`;
+            });
+            container.innerHTML = html;
+            document.getElementById('host-ssh-jump').value = JSON.stringify(sshHops);
+        }
+
+        function addSshHop() {
+            sshHops.push({ host: '', port: 22, user: '', auth_method: 'agent' });
+            renderSshHops();
+        }
+
+        function removeSshHop(index) {
+            sshHops.splice(index, 1);
+            renderSshHops();
+        }
+
+        function updateSshHop(index, field, value) {
+            sshHops[index][field] = value;
+            document.getElementById('host-ssh-jump').value = JSON.stringify(sshHops);
+        }
+
         function toggleHostRangeFields() {
             const connectorType = document.getElementById('range-connector-type').value;
             const prefixGroup = document.getElementById('range-prefix-group');
@@ -1536,6 +1625,7 @@ steps:
             const sudoPasswordGroup = document.getElementById('range-sudo-password-group');
             const keyFileGroup = document.getElementById('range-key-file-group');
             const authMethodGroup = document.getElementById('range-auth-method-group');
+            const sshJumpGroup = document.getElementById('range-ssh-jump-group');
             const portInput = document.getElementById('range-port');
             
             if (connectorType === 'local') {
@@ -1547,6 +1637,7 @@ steps:
                 sudoPasswordGroup.style.display = 'none';
                 keyFileGroup.style.display = 'none';
                 authMethodGroup.style.display = 'none';
+                if (sshJumpGroup) sshJumpGroup.style.display = 'none';
                 
                 // Set default values for hidden fields so validation doesn't fail
                 document.getElementById('range-prefix').value = 'localhost-';
@@ -1571,12 +1662,14 @@ steps:
                     keyFileGroup.style.display = 'none';
                     sudoPasswordGroup.style.display = 'none';
                     authMethodGroup.style.display = 'none';
+                    if (sshJumpGroup) sshJumpGroup.style.display = 'none';
                 } else {
                     if (!portInput.value || parseInt(portInput.value, 10) === 0 || parseInt(portInput.value, 10) === 5985) {
                         portInput.value = '22';
                     }
                     document.querySelector('label[for="range-password"]').textContent = 'SSH Password:';
                     document.getElementById('range-password-help').textContent = 'For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.';
+                    if (sshJumpGroup) sshJumpGroup.style.display = 'block';
                     const authMethod = document.getElementById('range-auth-method').value;
                     if (authMethod === 'password') {
                         passwordGroup.style.display = 'block';
@@ -1651,6 +1744,7 @@ steps:
                 document.getElementById('range-auth-method').value = range.auth_method || 'password';
                 document.getElementById('range-groups').value = range.groups || '';
                 document.getElementById('range-connector-type').value = range.connector_type || '';
+                document.getElementById('range-ssh-jump').value = range.ssh_jump || '';
                 document.getElementById('range-metadata').value = range.metadata || '';
                 document.getElementById('range-tags').value = range.tags || '';
                 
@@ -1678,6 +1772,7 @@ steps:
                 sudo_password: document.getElementById('range-sudo-password').value,
                 key_file: document.getElementById('range-key-file').value,
                 auth_method: document.getElementById('range-auth-method').value,
+                ssh_jump: document.getElementById('range-ssh-jump').value || '',
                 groups: document.getElementById('range-groups').value,
                 connector_type: document.getElementById('range-connector-type').value,
                 metadata: document.getElementById('range-metadata').value,
@@ -1772,6 +1867,14 @@ steps:
                     document.getElementById('host-metadata').value = host.metadata || "";
                     document.getElementById('host-tags').value = host.tags || "";
                     
+                    try {
+                        sshHops = JSON.parse(host.ssh_jump || '[]');
+                        if (!Array.isArray(sshHops)) sshHops = [];
+                    } catch (e) {
+                        sshHops = [];
+                    }
+                    renderSshHops();
+                    
                     toggleHostFields();
                     document.getElementById('host-modal').style.display = 'block';
                     updateLineNumbers('host-metadata', 'host-metadata-gutter');
@@ -1828,6 +1931,7 @@ steps:
                 sudo_password: document.getElementById('host-sudo-password').value,
                 key_file: document.getElementById('host-key-file').value,
                 auth_method: document.getElementById('host-auth-method').value,
+                ssh_jump: document.getElementById('host-ssh-jump').value || '',
                 groups: document.getElementById('host-groups').value,
                 connector_type: document.getElementById('host-connector-type').value,
                 metadata: document.getElementById('host-metadata').value,

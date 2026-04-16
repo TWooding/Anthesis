@@ -60,7 +60,10 @@ func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive tim
 
 // Connect establishes a WinRM connection to a host
 func (cm *ConnectionManager) Connect(ctx context.Context, config connector.ConnectionConfig) (connector.Connection, error) {
-	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
+	key := config.HostID
+	if key == "" {
+		key = fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
+	}
 	cm.logger.Debug("Connecting to WinRM", "key", key, "host", config.Host, "user", config.User)
 
 	cm.mutex.RLock()
@@ -89,7 +92,7 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 		cm.logger.Debug("Reusing existing WinRM connection (created concurrently)", "key", key)
 		// Clean up the connection we just created
 		go conn.Close()
-		
+
 		existingConn.mutex.Lock()
 		existingConn.lastUsed = time.Now()
 		existingConn.mutex.Unlock()
@@ -251,7 +254,7 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 
 	var stdOut, stdErr strings.Builder
 	exitCode, err := c.client.RunWithContext(ctx, command, &stdOut, &stdErr)
-	
+
 	if err != nil && exitCode == 0 {
 		return nil, fmt.Errorf("WinRM command execution failed: %w", err)
 	}

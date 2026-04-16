@@ -437,6 +437,8 @@ Add a new host to the inventory.
 - `auth_method` (string) - Authentication method
 - `groups` (string) - Comma-separated groups
 - `metadata` (string) - JSON-encoded metadata
+- `connector_type` (string) - Protocol driver (e.g. `ssh`, `winrm`, `local`) (default: `ssh`)
+- `ssh_jump` (string) - JSON-encoded array of jump host config objects
 
 **Response:**
 ```json
@@ -505,7 +507,8 @@ Add a range of hosts using CIDR notation or sequential IDs.
   "user": "admin",
   "auth_method": "key",
   "groups": "staging,linux",
-  "connector_type": "ssh"
+  "connector_type": "ssh",
+  "ssh_jump": "[{\"host\": \"bastion.example.com\", \"user\": \"jumpuser\"}]"
 }
 ```
 
@@ -515,7 +518,7 @@ Add a range of hosts using CIDR notation or sequential IDs.
 - `id_pattern` (string) - Template for host IDs (uses Go template syntax)
 
 **Optional Fields:**
-- `port`, `user`, `password`, `key_file`, `auth_method`, `groups`, `connector_type`
+- `port`, `user`, `password`, `key_file`, `auth_method`, `groups`, `connector_type`, `ssh_jump`
 - `metadata` (JSON object as string) – arbitrary key/value metadata for each host in the range
 - `tags` (JSON object as string) – free‑form tags that can be used for filtering/search
 

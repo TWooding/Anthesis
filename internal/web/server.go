@@ -1214,6 +1214,8 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 		// Determine overall status for the range
 		status := s.getRangeStatus(groupHosts)
 
+		sshJumpBytes, _ := json.Marshal(rep.SSHJump)
+
 		result = append(result, gin.H{
 			"type":           "range",
 			"id":             formatRangeDef(prefix, start, end, step, padLen),
@@ -1231,6 +1233,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 			"has_password":   rep.Password != "",
 			"groups":         strings.Join(rep.Groups, ","),
 			"connector_type": rep.ConnectorType,
+			"ssh_jump":       string(sshJumpBytes),
 			"metadata":       string(metadataBytes),
 			"tags":           string(tagsBytes),
 			"source":         source,
@@ -1272,6 +1275,8 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				hStatus := s.getRangeStatus(rangeSubgroup)
 				hAddressPattern := s.detectAddressPattern(rangeSubgroup)
 
+				hSSHJumpBytes, _ := json.Marshal(rep.SSHJump)
+
 				result = append(result, gin.H{
 					"type":           "range",
 					"id":             formatRangeDef(prefix, start, end, 1, padLen),
@@ -1287,6 +1292,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"has_password":   rep.Password != "",
 					"groups":         strings.Join(rep.Groups, ","),
 					"connector_type": rep.ConnectorType,
+					"ssh_jump":       string(hSSHJumpBytes),
 					"metadata":       string(hMetaBytes),
 					"tags":           string(hTagsBytes),
 					"source":         hSource,
@@ -1311,6 +1317,8 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				// Get actual status from in-memory cache or database
 				status := s.getHostStatus(host.ID)
 
+				sshJumpBytes, _ := json.Marshal(host.SSHJump)
+
 				result = append(result, gin.H{
 					"type":           "host",
 					"id":             host.ID,
@@ -1324,6 +1332,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"metadata":       metadataStr,
 					"tags":           tagsStr,
 					"connector_type": host.ConnectorType,
+					"ssh_jump":       string(sshJumpBytes),
 					"status":         status,
 					"source":         source,
 				})
@@ -1594,6 +1603,7 @@ func (s *Server) AddHost(c *gin.Context) {
 		Metadata      string `json:"metadata"`
 		Tags          string `json:"tags"`
 		ConnectorType string `json:"connector_type"`
+		SSHJump       string `json:"ssh_jump"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -1639,8 +1649,8 @@ func (s *Server) AddHost(c *gin.Context) {
 		}
 
 		// Host exists, update it (UPSERT pattern for idempotency)
-		_, err = s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.ID)
+		_, err = s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.ID)
 		if err != nil {
 			s.logger.Error("Failed to update host", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -1665,9 +1675,9 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	// Host doesn't exist, create new one
-	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.ID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType)
+	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.ID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump)
 	if err != nil {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
@@ -1704,6 +1714,7 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		Metadata      string `json:"metadata"`
 		Tags          string `json:"tags"`
 		ConnectorType string `json:"connector_type"`
+		SSHJump       string `json:"ssh_jump"`
 		Status        string `json:"status"`
 	}
 
@@ -1736,12 +1747,17 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		return
 	}
 
-	_, err = s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		updateID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.Status, id)
+	_, err = s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		updateID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
 		return
+	}
+
+	// Close any cached connection for the updated host so the new config is used.
+	if err := s.executor.CloseConnection(id); err != nil {
+		s.logger.Warn("Failed to close cached connection for updated host", "host_id", id, "error", err)
 	}
 
 	// Reload inventory from database to reflect changes
@@ -1765,6 +1781,10 @@ func (s *Server) DeleteHost(c *gin.Context) {
 		s.logger.Error("Failed to delete host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete host"})
 		return
+	}
+
+	if err := s.executor.CloseConnection(id); err != nil {
+		s.logger.Warn("Failed to close cached connection for deleted host", "host_id", id, "error", err)
 	}
 
 	// Reload inventory from database to reflect changes
@@ -3097,7 +3117,7 @@ func (s *Server) Start() error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Server) loadDatabaseHostsIntoInventory() error {
-	rows, err := s.db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type FROM hosts")
+	rows, err := s.db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump FROM hosts")
 	if err != nil {
 		return fmt.Errorf("failed to query hosts from database: %w", err)
 	}
@@ -3145,9 +3165,9 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 
 	for rows.Next() {
 		var id, address, user, password, keyFile, authMethod, groupsStr string
-		var sudoPassword, connectorType, metadataStr, tagsStr sql.NullString
+		var sudoPassword, connectorType, sshJumpStr, metadataStr, tagsStr sql.NullString
 		var port int
-		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr, &tagsStr, &connectorType)
+		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr, &tagsStr, &connectorType, &sshJumpStr)
 		if err != nil {
 			s.logger.Error("Failed to scan host row", "error", err)
 			continue
@@ -3198,6 +3218,13 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			cType = connectorType.String
 		}
 
+		var sshJump []inventory.SSHHop
+		if sshJumpStr.Valid && sshJumpStr.String != "" {
+			if err := json.Unmarshal([]byte(sshJumpStr.String), &sshJump); err != nil {
+				s.logger.Error("Failed to parse ssh_jump", "host_id", id, "error", err)
+			}
+		}
+
 		host := &inventory.Host{
 			ID:            id,
 			Address:       address,
@@ -3211,6 +3238,7 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			Metadata:      metadata,
 			Tags:          tags,
 			ConnectorType: cType,
+			SSHJump:       sshJump,
 			CredentialKey: s.config.Get().SessionSecret,
 		}
 

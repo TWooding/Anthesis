@@ -125,6 +125,27 @@ func New(
 	return exec
 }
 
+// CloseConnection closes any cached connection for the specified host ID and clears cached address resolution.
+func (e *Executor) CloseConnection(hostID string) error {
+	e.resolvedAddrMutex.Lock()
+	delete(e.resolvedAddresses, hostID)
+	e.resolvedAddrMutex.Unlock()
+
+	var lastErr error
+	for connType, mgr := range e.connManagers {
+		if err := mgr.CloseConnection(hostID); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "not found") {
+				e.logger.Warn("Failed to close cached connection", "hostID", hostID, "connector_type", connType, "error", err)
+				lastErr = err
+			}
+		} else {
+			e.logger.Debug("Cleared cached connection for host", "hostID", hostID, "connector_type", connType)
+		}
+	}
+
+	return lastErr
+}
+
 // registerPlaybookVars registers playbook-level vars for both substitution and condition evaluation.
 func (e *Executor) registerPlaybookVars(pb *playbook.Playbook) {
 	if pb == nil || len(pb.Vars) == 0 {
@@ -549,6 +570,7 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 				if host.ID != host.Address {
 					// Quick check if hostname works
 					testConfig := connector.ConnectionConfig{
+						HostID:        host.ID,
 						Host:          host.ID,
 						Port:          host.Port,
 						User:          host.User,
@@ -586,6 +608,7 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 
 	// Create connection config
 	config := connector.ConnectionConfig{
+		HostID:        host.ID,
 		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
@@ -605,6 +628,29 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 			config.PrivateKeyPath = expanded
 		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
 			config.PrivateKeyPath = defaultKey
+		}
+
+		if len(host.SSHJump) > 0 {
+			for _, jump := range host.SSHJump {
+				var hopConfig connector.SSHHopConfig
+				hopConfig.Host = jump.Host
+				hopConfig.Port = jump.Port
+				if hopConfig.Port == 0 {
+					hopConfig.Port = 22
+				}
+				hopConfig.User = jump.User
+				hopConfig.Password = jump.Password
+				hopConfig.AuthMethod = jump.AuthMethod
+				hopConfig.PrivateKeyPath = jump.KeyFile
+				if jump.KeyFile != "" {
+					if strings.HasPrefix(jump.KeyFile, "~") {
+						if exp, err := expandTilde(jump.KeyFile); err == nil {
+							hopConfig.PrivateKeyPath = exp
+						}
+					}
+				}
+				config.SSHJump = append(config.SSHJump, hopConfig)
+			}
 		}
 	}
 
@@ -669,6 +715,7 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 
 	// Create connection config
 	config := connector.ConnectionConfig{
+		HostID:        host.ID,
 		Host:          targetHost,
 		Port:          host.Port,
 		User:          host.User,
@@ -688,6 +735,29 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 			config.PrivateKeyPath = expanded
 		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
 			config.PrivateKeyPath = defaultKey
+		}
+
+		if len(host.SSHJump) > 0 {
+			for _, jump := range host.SSHJump {
+				var hopConfig connector.SSHHopConfig
+				hopConfig.Host = jump.Host
+				hopConfig.Port = jump.Port
+				if hopConfig.Port == 0 {
+					hopConfig.Port = 22
+				}
+				hopConfig.User = jump.User
+				hopConfig.Password = jump.Password
+				hopConfig.AuthMethod = jump.AuthMethod
+				hopConfig.PrivateKeyPath = jump.KeyFile
+				if jump.KeyFile != "" {
+					if strings.HasPrefix(jump.KeyFile, "~") {
+						if exp, err := expandTilde(jump.KeyFile); err == nil {
+							hopConfig.PrivateKeyPath = exp
+						}
+					}
+				}
+				config.SSHJump = append(config.SSHJump, hopConfig)
+			}
 		}
 	}
 

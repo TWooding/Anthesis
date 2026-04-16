@@ -81,6 +81,12 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		logger.Debug("Failed to add connector_type column", "error", err)
 	}
 
+	// Migration: Add ssh_jump column if it doesn't exist
+	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN ssh_jump TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add ssh_jump column", "error", err)
+	}
+
 	// Migration: Add last_login column to users if it doesn't exist
 	_, err = db.Exec(`ALTER TABLE users ADD COLUMN last_login DATETIME`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {

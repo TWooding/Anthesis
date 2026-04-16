@@ -68,6 +68,7 @@ func (cm *ConnectionManager) Type() connector.ConnectionType {
 func (cm *ConnectionManager) Connect(ctx context.Context, cfg connector.ConnectionConfig) (connector.Connection, error) {
 	// Convert generic config to SSH-specific config
 	sshConfig := ConnectionConfig{
+		HostID:          cfg.HostID,
 		Host:            cfg.Host,
 		Port:            cfg.Port,
 		User:            cfg.User,
@@ -77,9 +78,10 @@ func (cm *ConnectionManager) Connect(ctx context.Context, cfg connector.Connecti
 		Timeout:         cfg.Timeout,
 		UseAgent:        cfg.UseAgent,
 		HostKeyCallback: nil, // Will use default
+		SSHJump:         cfg.SSHJump,
 	}
 
-	conn, err := cm.connectSSH(ctx, sshConfig)
+	conn, err := cm.connectSSH(ctx, sshConfig, cfg.HostID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,8 +154,18 @@ func (cm *ConnectionManager) getConnection(hostID string) (*Connection, error) {
 }
 
 // connectSSH is the internal SSH-specific connection method
-func (cm *ConnectionManager) connectSSH(ctx context.Context, config ConnectionConfig) (*Connection, error) {
-	key := fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
+func (cm *ConnectionManager) connectSSH(ctx context.Context, config ConnectionConfig, hostID string) (*Connection, error) {
+	key := hostID
+	if key == "" {
+		key = fmt.Sprintf("%s@%s:%d", config.User, config.Host, config.Port)
+		if len(config.SSHJump) > 0 {
+			var jumps string
+			for _, j := range config.SSHJump {
+				jumps += fmt.Sprintf(",%s@%s:%d", j.User, j.Host, j.Port)
+			}
+			key += ";jump=" + jumps
+		}
+	}
 
 	cm.mutex.Lock()
 	defer cm.mutex.Unlock()
