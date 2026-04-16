@@ -227,7 +227,7 @@
         }
 
         /* Inventory Panel - Modern Styles */
-        .inv-toolbar {
+        .page-toolbar {
             display: flex;
             flex-wrap: wrap;
             gap: 0.5rem;
@@ -640,7 +640,7 @@
             <h2>{{.Title}}</h2>
             {{if eq .Title "Playbook Management"}}
             {{if .CanWritePlaybooks}}
-            <div class="inv-toolbar">
+            <div class="page-toolbar">
                 <button class="btn" onclick="showCreatePlaybookModal()">Create New Playbook</button>
                 <button class="btn" style="background-color: #28a745;" onclick="showImportPlaybookModal()">Import from
                     YAML</button>
@@ -648,7 +648,9 @@
             {{end}}
             <div class="inv-search-bar">
                 <span class="inv-search-icon">&#128269;</span>
-                <input type="text" id="pb-search" placeholder="Search playbooks by name, description, owner, or visibility..." oninput="debounceSearch()">
+                <input type="text" id="pb-search"
+                    placeholder="Search playbooks by name, description, owner, or visibility..."
+                    oninput="debounceSearch()">
                 <button class="inv-clear-btn" onclick="clearSearch()" title="Clear search">&times;</button>
             </div>
             <div class="inv-filters" style="margin-top: 0.5rem;">
@@ -668,7 +670,7 @@
             </div>
             {{else if eq .Title "Inventory Management"}}
             {{if .CanWriteInventory}}
-            <div class="inv-toolbar">
+            <div class="page-toolbar">
                 <button class="btn" onclick="showAddHostModal()">+ Host</button>
                 <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+
                     Range</button>
@@ -774,13 +776,16 @@
                     <label for="setting-disallow-local">Deny Local Execution:</label>
                     <input type="checkbox" id="setting-disallow-local" {{if .Config.DisallowLocal}}checked{{end}}
                         style="width: auto;">
-                    <small style="color: #dc3545; display: block;">⚠️ WARNING: Enabling this blocks all localhost and self-host execution paths, including remote connector attempts that resolve to this machine.</small>
+                    <small style="color: #dc3545; display: block;">⚠️ WARNING: Enabling this blocks all localhost and
+                        self-host execution paths, including remote connector attempts that resolve to this
+                        machine.</small>
                 </div>
                 <!-- SSO / OAuth2 Settings -->
                 <h3>Single Sign-On (SSO)</h3>
                 <div class="form-group">
                     <label for="setting-sso-enabled">Enable SSO (OAuth2):</label>
-                    <input type="checkbox" id="setting-sso-enabled" {{if .Config.SSOEnabled}}checked{{end}} style="width: auto;">
+                    <input type="checkbox" id="setting-sso-enabled" {{if .Config.SSOEnabled}}checked{{end}}
+                        style="width: auto;">
                 </div>
                 <div class="form-group">
                     <label for="setting-sso-client-id">Client ID:</label>
@@ -789,18 +794,22 @@
                 <div class="form-group">
                     <label for="setting-sso-issuer">Issuer / Discovery URL:</label>
                     <div style="display:flex;gap:0.5rem;align-items:center;">
-                        <input type="text" id="setting-sso-issuer" placeholder="https://idp.example.com" style="flex:1;" />
+                        <input type="text" id="setting-sso-issuer" placeholder="https://idp.example.com"
+                            style="flex:1;" />
                         <button type="button" id="sso-discover-btn" class="btn">Auto-discover</button>
                     </div>
-                    <small style="color:#666; display:block; margin-top:0.5rem;">If your provider supports OpenID Connect, click Auto-discover to fill endpoints automatically.</small>
+                    <small style="color:#666; display:block; margin-top:0.5rem;">If your provider supports OpenID
+                        Connect, click Auto-discover to fill endpoints automatically.</small>
                 </div>
                 <div class="form-group">
                     <label>Client Secret:</label>
                     {{if .Config.SSOClientSecret}}
                     <input type="password" value="********" disabled>
-                    <small style="color:#666; display:block;">Client secret is set via config file or environment variable and is not editable from the web UI.</small>
+                    <small style="color:#666; display:block;">Client secret is set via config file or environment
+                        variable and is not editable from the web UI.</small>
                     {{else}}
-                    <p style="color:#666;">Client secret must be set via the config file or environment variable (not editable via UI).</p>
+                    <p style="color:#666;">Client secret must be set via the config file or environment variable (not
+                        editable via UI).</p>
                     {{end}}
                 </div>
                 <div class="form-group">
@@ -947,7 +956,8 @@
                 <div class="form-group" id="host-password-group">
                     <label for="host-password">SSH Password:</label>
                     <input type="password" id="host-password">
-                    <small id="host-password-help" style="color: #666;">For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.</small>
+                    <small id="host-password-help" style="color: #666;">For SSH password authentication. If using SSH
+                        keys, ensure the user has appropriate permissions.</small>
                 </div>
                 <div class="form-group" id="host-sudo-password-group">
                     <label for="host-sudo-password">Sudo Password (optional):</label>
@@ -970,8 +980,10 @@
                 </div>
                 <div class="form-group" id="host-ssh-jump-group">
                     <label>SSH Jump Hosts (optional):</label>
-                    <div id="ssh-jump-list" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
-                    <button type="button" class="btn btn-sm" onclick="addSshHop()" style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Jump Host</button>
+                    <div id="ssh-jump-list"
+                        style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <button type="button" class="btn btn-sm" onclick="addSshHop()"
+                        style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Jump Host</button>
                     <input type="hidden" id="host-ssh-jump" value="">
                 </div>
                 <div class="form-group">
@@ -1026,17 +1038,25 @@
                     <div class="form-group" style="flex: 1;">
                         <label for="range-start">Start:</label>
                         <div style="display: flex;">
-                            <button type="button" onclick="adjustRangeValue('range-start', -1)" style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-right: none; border-radius: 4px 0 0 4px; cursor: pointer;">-</button>
-                            <input type="text" id="range-start" value="1" required inputmode="numeric" onkeydown="handleRangeInputKeydown(event)" style="border-radius: 0; text-align: center; flex: 1; min-width: 0;">
-                            <button type="button" onclick="adjustRangeValue('range-start', 1)" style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-left: none; border-radius: 0 4px 4px 0; cursor: pointer;">+</button>
+                            <button type="button" onclick="adjustRangeValue('range-start', -1)"
+                                style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-right: none; border-radius: 4px 0 0 4px; cursor: pointer;">-</button>
+                            <input type="text" id="range-start" value="1" required inputmode="numeric"
+                                onkeydown="handleRangeInputKeydown(event)"
+                                style="border-radius: 0; text-align: center; flex: 1; min-width: 0;">
+                            <button type="button" onclick="adjustRangeValue('range-start', 1)"
+                                style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-left: none; border-radius: 0 4px 4px 0; cursor: pointer;">+</button>
                         </div>
                     </div>
                     <div class="form-group" style="flex: 1;">
                         <label for="range-end">End:</label>
                         <div style="display: flex;">
-                            <button type="button" onclick="adjustRangeValue('range-end', -1)" style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-right: none; border-radius: 4px 0 0 4px; cursor: pointer;">-</button>
-                            <input type="text" id="range-end" value="10" required inputmode="numeric" onkeydown="handleRangeInputKeydown(event)" style="border-radius: 0; text-align: center; flex: 1; min-width: 0;">
-                            <button type="button" onclick="adjustRangeValue('range-end', 1)" style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-left: none; border-radius: 0 4px 4px 0; cursor: pointer;">+</button>
+                            <button type="button" onclick="adjustRangeValue('range-end', -1)"
+                                style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-right: none; border-radius: 4px 0 0 4px; cursor: pointer;">-</button>
+                            <input type="text" id="range-end" value="10" required inputmode="numeric"
+                                onkeydown="handleRangeInputKeydown(event)"
+                                style="border-radius: 0; text-align: center; flex: 1; min-width: 0;">
+                            <button type="button" onclick="adjustRangeValue('range-end', 1)"
+                                style="padding: 0.5rem 0.75rem; background: #e9ecef; border: 1px solid #ccc; border-left: none; border-radius: 0 4px 4px 0; cursor: pointer;">+</button>
                         </div>
                     </div>
                 </div>
@@ -1070,7 +1090,8 @@
                 <div class="form-group" id="range-password-group">
                     <label for="range-password">SSH Password:</label>
                     <input type="password" id="range-password">
-                    <small id="range-password-help" style="color: #666;">For SSH password authentication. If using SSH keys, ensure the user has appropriate permissions.</small>
+                    <small id="range-password-help" style="color: #666;">For SSH password authentication. If using SSH
+                        keys, ensure the user has appropriate permissions.</small>
                 </div>
                 <div class="form-group" id="range-sudo-password-group">
                     <label for="range-sudo-password">Sudo Password (optional):</label>
@@ -1083,7 +1104,8 @@
                             onchange="document.getElementById('range-key-file').value = this.value" style="flex: 1;">
                             <option value="">Select a key...</option>
                         </select>
-                        <button type="button" class="btn" style="padding: 0.5rem;" onclick="populateSSHKeySelect('range-key-file-select')"
+                        <button type="button" class="btn" style="padding: 0.5rem;"
+                            onclick="populateSSHKeySelect('range-key-file-select')"
                             title="Refresh Keys">&#x1f504;</button>
                     </div>
                     <input type="text" id="range-key-file" placeholder="Or enter path manually"
@@ -1091,8 +1113,10 @@
                 </div>
                 <div class="form-group" id="range-ssh-jump-group">
                     <label>SSH Jump Hosts (optional):</label>
-                    <div id="range-ssh-jump-list" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
-                    <button type="button" class="btn btn-sm" onclick="addRangeSshHop()" style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Jump Host</button>
+                    <div id="range-ssh-jump-list"
+                        style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <button type="button" class="btn btn-sm" onclick="addRangeSshHop()"
+                        style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Jump Host</button>
                     <input type="hidden" id="range-ssh-jump" value="">
                 </div>
                 <div class="form-group">
@@ -1197,10 +1221,10 @@
         let sshHops = [];
         let sshRangeHops = [];
         const userRole = '{{.Role}}';
-        const canWritePlaybooks = {{if .CanWritePlaybooks}}true{{else}}false{{end}};
-        const canExecutePlaybooks = {{if .CanExecutePlaybooks}}true{{else}}false{{end}};
-        const canWriteInventory = {{if .CanWriteInventory}}true{{else}}false{{end}};
-        const canManageExecutions = {{if .CanManageExecutions}}true{{else}}false{{end}};
+        const canWritePlaybooks = {{ if .CanWritePlaybooks }}true{ {else } } false{ { end } };
+        const canExecutePlaybooks = {{ if .CanExecutePlaybooks }}true{ {else } } false{ { end } };
+        const canWriteInventory = {{ if .CanWriteInventory }}true{ {else } } false{ { end } };
+        const canManageExecutions = {{ if .CanManageExecutions }}true{ {else } } false{ { end } };
 
         // Code Editor Line Numbers Logic
         function updateLineNumbers(textareaId, gutterId) {
@@ -1238,9 +1262,9 @@
             let val = input.value;
             let num = parseInt(val, 10);
             if (isNaN(num)) num = 0;
-            
+
             num = Math.max(0, num + delta);
-            
+
             let totalLen = val.length;
             let newValStr = num.toString();
             if (val.length > 1 && val[0] === '0') {
@@ -1283,13 +1307,13 @@
         }
 
         document.addEventListener('DOMContentLoaded', function () {
-            {{ if eq .Title "Playbook Management" }}
+            { { if eq.Title "Playbook Management" } }
             loadPlaybooks();
-            {{ else if eq .Title "Inventory Management" }}
+            { { else if eq.Title "Inventory Management" } }
             loadInventory();
-            {{ else if eq .Title "Execution History" }}
+            { { else if eq.Title "Execution History" } }
             loadExecutions();
-            {{ end }}
+            { { end } }
 
             // Initialize code editors
             initCodeEditor('playbook-content', 'playbook-gutter');
@@ -1533,7 +1557,7 @@ steps:
             const idGroup = document.getElementById('host-id-group');
             const sshJumpGroup = document.getElementById('host-ssh-jump-group');
             const portInput = document.getElementById('host-port');
-            
+
             if (connectorType === 'local') {
                 addressGroup.style.display = 'none';
                 portGroup.style.display = 'none';
@@ -1544,7 +1568,7 @@ steps:
                 authMethodGroup.style.display = 'none';
                 idGroup.style.display = 'none';
                 if (sshJumpGroup) sshJumpGroup.style.display = 'none';
-                
+
                 // Set default values for hidden fields so validation doesn't fail
                 document.getElementById('host-address').value = '127.0.0.1';
                 if (!document.getElementById('host-id').value) {
@@ -1592,7 +1616,7 @@ steps:
                         keyFileGroup.style.display = 'block';
                     }
                 }
-                
+
                 // Clear defaults if they were set by switching to local
                 if (document.getElementById('host-address').value === '127.0.0.1') {
                     document.getElementById('host-address').value = '';
@@ -1756,7 +1780,7 @@ steps:
             const authMethodGroup = document.getElementById('range-auth-method-group');
             const sshJumpGroup = document.getElementById('range-ssh-jump-group');
             const portInput = document.getElementById('range-port');
-            
+
             if (connectorType === 'local') {
                 prefixGroup.style.display = 'none';
                 boundariesGroup.style.display = 'none';
@@ -1767,7 +1791,7 @@ steps:
                 keyFileGroup.style.display = 'none';
                 authMethodGroup.style.display = 'none';
                 if (sshJumpGroup) sshJumpGroup.style.display = 'none';
-                
+
                 // Set default values for hidden fields so validation doesn't fail
                 document.getElementById('range-prefix').value = 'localhost-';
                 document.getElementById('range-start').value = '1';
@@ -1814,7 +1838,7 @@ steps:
                         keyFileGroup.style.display = 'block';
                     }
                 }
-                
+
                 // Clear defaults if they were set by switching to local
                 if (document.getElementById('range-prefix').value === 'localhost-') {
                     document.getElementById('range-prefix').value = '';
@@ -1885,7 +1909,7 @@ steps:
                     sshRangeHops = [];
                 }
                 renderRangeSshHops();
-                
+
                 toggleHostRangeFields();
                 document.getElementById('host-range-modal').style.display = 'block';
                 updateLineNumbers('range-metadata', 'range-metadata-gutter');
@@ -2004,7 +2028,7 @@ steps:
                     document.getElementById('host-connector-type').value = host.connector_type || "";
                     document.getElementById('host-metadata').value = host.metadata || "";
                     document.getElementById('host-tags').value = host.tags || "";
-                    
+
                     try {
                         sshHops = JSON.parse(host.ssh_jump || '[]');
                         if (!Array.isArray(sshHops)) sshHops = [];
@@ -2012,7 +2036,7 @@ steps:
                         sshHops = [];
                     }
                     renderSshHops();
-                    
+
                     toggleHostFields();
                     document.getElementById('host-modal').style.display = 'block';
                     updateLineNumbers('host-metadata', 'host-metadata-gutter');
@@ -2840,9 +2864,9 @@ steps:
 
                 fetch('/api/v1/settings', {
                     method: 'POST',
-                    headers: { 
+                    headers: {
                         'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': getCsrfToken() 
+                        'X-CSRF-TOKEN': getCsrfToken()
                     },
                     body: JSON.stringify(data)
                 })
@@ -2865,7 +2889,7 @@ steps:
 
         function stopExecution(id) {
             if (confirm('Are you sure you want to stop this execution?')) {
-                fetch(`/api/v1/executions/${id}/stop`, { 
+                fetch(`/api/v1/executions/${id}/stop`, {
                     method: 'POST',
                     headers: { 'X-CSRF-TOKEN': getCsrfToken() }
                 })
@@ -2923,7 +2947,7 @@ steps:
 
             fetch('/api/v1/database/reset', {
                 method: 'POST',
-                headers: { 
+                headers: {
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': getCsrfToken()
                 },
@@ -2988,7 +3012,7 @@ steps:
 
         function clearHistory() {
             if (confirm('Are you sure you want to clear all execution history? This action cannot be undone.')) {
-                fetch('/api/v1/executions', { 
+                fetch('/api/v1/executions', {
                     method: 'DELETE',
                     headers: { 'X-CSRF-TOKEN': getCsrfToken() }
                 })
@@ -3008,4 +3032,5 @@ steps:
         }
     </script>
 </body>
+
 </html>
