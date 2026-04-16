@@ -380,7 +380,7 @@ func InventoryNotFoundError(inventoryName string) *Diagnostic {
 }
 
 func InventoryParseError(filename string, err error, source string) *Diagnostic {
-	return NewError(ErrCodeInventoryParse, "failed to parse inventory file").
+	return NewError(ErrCodeInventoryParse, fmt.Sprintf("failed to parse inventory file: %v", err)).
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source).
 		WithNote(fmt.Sprintf("Parse error: %v", err)).

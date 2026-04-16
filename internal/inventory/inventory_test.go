@@ -304,3 +304,43 @@ hosts:
 	hostIDs := mgr.ListHostIDs()
 	assert.ElementsMatch(t, []string{"localhost", "web-01", "db-01", "web-02"}, hostIDs)
 }
+
+func TestGetInventoriesByLabelUsesIndex(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+	yamlData := `
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv-a
+  labels:
+    environment: prod
+    region: eu
+hosts:
+  - hostname: web1
+---
+apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv-b
+  labels:
+    environment: staging
+    region: eu
+hosts:
+  - hostname: web2
+`
+
+	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "label-index-test")
+	require.NoError(t, err)
+
+	inventories := mgr.GetInventoriesByLabel(map[string]string{"environment": "prod"})
+	assert.Len(t, inventories, 1)
+	assert.Equal(t, "inv-a", inventories[0].GetMetadata().Name)
+
+	inventories = mgr.GetInventoriesByLabel(map[string]string{"region": "eu", "environment": "staging"})
+	assert.Len(t, inventories, 1)
+	assert.Equal(t, "inv-b", inventories[0].GetMetadata().Name)
+
+	inventories = mgr.GetInventoriesByLabel(map[string]string{"environment": "nonexistent"})
+	assert.Len(t, inventories, 0)
+}

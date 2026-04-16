@@ -223,6 +223,16 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		}
 	}
 
+	// Handle except list for ranged host definitions
+	if except, ok := raw["except"].([]interface{}); ok {
+		h.Except = make([]string, 0, len(except))
+		for _, value := range except {
+			if s, ok := value.(string); ok {
+				h.Except = append(h.Except, s)
+			}
+		}
+	}
+
 	return nil
 }
 
@@ -503,8 +513,11 @@ func expandHostRange(s string) ([]string, error) {
 		return nil, fmt.Errorf("start cannot be greater than end")
 	}
 	padLen := 0
-	if hasLeadingZero(startStr) || hasLeadingZero(endStr) {
+	if len(startStr) > 1 || len(endStr) > 1 {
 		padLen = max(len(startStr), len(endStr))
+	}
+	if hasLeadingZero(startStr) || hasLeadingZero(endStr) {
+		padLen = max(padLen, max(len(startStr), len(endStr)))
 	}
 	result := make([]string, 0, (end-start)/step+1)
 	for i := start; i <= end; i += step {
@@ -872,6 +885,8 @@ type MultiInventoryManager struct {
 	configs     map[string]*InventoryConfig
 	hostIndex   map[string]*Host
 	groupIndex  map[string][]*Host
+	labelIndex  map[string]map[string]map[string]*Inventory
+	hostCount   int
 	logger      logger.Logger
 	mutex       sync.RWMutex
 }
@@ -883,15 +898,17 @@ func NewMultiInventoryManager(logger logger.Logger) *MultiInventoryManager {
 		configs:     make(map[string]*InventoryConfig),
 		hostIndex:   make(map[string]*Host),
 		groupIndex:  make(map[string][]*Host),
+		labelIndex:  make(map[string]map[string]map[string]*Inventory),
 		logger:      logger,
 	}
 }
 
-// rebuildIndexesLocked rebuilds host/group indexes.
+// rebuildIndexesLocked rebuilds host/group/label indexes.
 // Caller must hold m.mutex write lock.
 func (m *MultiInventoryManager) rebuildIndexesLocked() {
 	m.hostIndex = make(map[string]*Host)
 	m.groupIndex = make(map[string][]*Host)
+	m.labelIndex = make(map[string]map[string]map[string]*Inventory)
 
 	inventoryNames := make([]string, 0, len(m.inventories))
 	for name := range m.inventories {
@@ -932,6 +949,28 @@ func (m *MultiInventoryManager) rebuildIndexesLocked() {
 		}
 
 		inv.mutex.RUnlock()
+	}
+
+	m.hostCount = len(m.hostIndex)
+	m.buildLabelIndexLocked()
+}
+
+func (m *MultiInventoryManager) buildLabelIndexLocked() {
+	for name, config := range m.configs {
+		inv, exists := m.inventories[name]
+		if !exists || config.Metadata.Labels == nil {
+			continue
+		}
+
+		for key, value := range config.Metadata.Labels {
+			if m.labelIndex[key] == nil {
+				m.labelIndex[key] = make(map[string]map[string]*Inventory)
+			}
+			if m.labelIndex[key][value] == nil {
+				m.labelIndex[key][value] = make(map[string]*Inventory)
+			}
+			m.labelIndex[key][value][name] = inv
+		}
 	}
 }
 
@@ -1081,28 +1120,47 @@ func (m *MultiInventoryManager) GetInventoriesByLabel(labelSelector map[string]s
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 
-	var result []*Inventory
+	if len(labelSelector) == 0 {
+		inventories := make([]*Inventory, 0, len(m.inventories))
+		for _, inv := range m.inventories {
+			inventories = append(inventories, inv)
+		}
+		return inventories
+	}
 
-	for name, config := range m.configs {
-		if config.Metadata.Labels == nil {
+	var resultSet map[string]*Inventory
+	for key, value := range labelSelector {
+		entriesByValue, ok := m.labelIndex[key]
+		if !ok {
+			return nil
+		}
+		matchedInventories, ok := entriesByValue[value]
+		if !ok {
+			return nil
+		}
+
+		if resultSet == nil {
+			resultSet = make(map[string]*Inventory, len(matchedInventories))
+			for name, inv := range matchedInventories {
+				resultSet[name] = inv
+			}
 			continue
 		}
 
-		match := true
-		for key, value := range labelSelector {
-			if configValue, exists := config.Metadata.Labels[key]; !exists || configValue != value {
-				match = false
-				break
+		for name := range resultSet {
+			if _, exists := matchedInventories[name]; !exists {
+				delete(resultSet, name)
 			}
 		}
-
-		if match {
-			if inventory, exists := m.inventories[name]; exists {
-				result = append(result, inventory)
-			}
+		if len(resultSet) == 0 {
+			return nil
 		}
 	}
 
+	result := make([]*Inventory, 0, len(resultSet))
+	for _, inv := range resultSet {
+		result = append(result, inv)
+	}
 	return result
 }
 
@@ -1158,13 +1216,7 @@ func (m *MultiInventoryManager) GetHostCount() int {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 
-	count := 0
-	for _, inv := range m.inventories {
-		inv.mutex.RLock()
-		count += len(inv.hosts)
-		inv.mutex.RUnlock()
-	}
-	return count
+	return m.hostCount
 }
 
 // GetHost retrieves a host by ID from any inventory
