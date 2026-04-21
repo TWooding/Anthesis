@@ -1,0 +1,129 @@
+package executor
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/twooding/anthesis/internal/inventory"
+	"github.com/twooding/anthesis/internal/playbook"
+)
+
+// executePlaybookStep executes a nested playbook reference
+func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) ModuleResult {
+	startTime := time.Now()
+	stepName := step.Name
+	if stepName == "" {
+		stepName = "playbook"
+	}
+
+	e.logger.Info("Executing playbook step", "step", stepName)
+
+	ref, err := step.ParsePlaybookRef()
+	if err != nil {
+		return ModuleResult{
+			StepName:   stepName,
+			ModuleName: "playbook",
+			Success:    false,
+			Error:      err,
+			Message:    fmt.Sprintf("Failed to parse playbook reference: %v", err),
+		}
+	}
+
+	path := ref.Src
+	if !filepath.IsAbs(path) && parentFile != "" {
+		path = filepath.Join(filepath.Dir(parentFile), path)
+	}
+
+	childPb, err := playbook.LoadFromFile(path)
+	if err != nil {
+		return ModuleResult{
+			StepName:   stepName,
+			ModuleName: "playbook",
+			Success:    false,
+			Error:      err,
+			Message:    fmt.Sprintf("Failed to load nested playbook: %v", err),
+		}
+	}
+
+	if childPb.Vars == nil {
+		childPb.Vars = make(map[string]interface{})
+	}
+	for k, v := range ref.Vars {
+		childPb.Vars[k] = v
+	}
+
+	// Resolve the child playbook targets
+	childHosts, err := e.targetResolver.Resolve(childPb)
+	if err != nil {
+		return ModuleResult{
+			StepName:   stepName,
+			ModuleName: "playbook",
+			Success:    false,
+			Error:      err,
+			Message:    fmt.Sprintf("Failed to resolve targets for nested playbook: %v", err),
+		}
+	}
+
+	// Collect facts since targets might be entirely different from the parent
+	successfulChildHosts, factsResult := e.collectFactsForHosts(ctx, childHosts)
+	if len(factsResult.FailedHosts) > 0 {
+		// Just fail the active parent hosts so they don't continue if the playbook execution fails on its targets
+		var failedParentIDs []string
+		for _, h := range activeParentHosts {
+			failedParentIDs = append(failedParentIDs, h.ID)
+		}
+		return ModuleResult{
+			StepName:    stepName,
+			ModuleName:  "playbook",
+			Success:     false,
+			Error:       fmt.Errorf("facts collection failed for nested playbook hosts"),
+			Message:     "Facts collection failed for nested playbook hosts",
+			FailedHosts: failedParentIDs,
+		}
+	}
+
+	// Evaluate variables for this PB context
+	e.registerPlaybookVars(childPb)
+
+	childResult := &ExecutionResult{
+		Results: make([]ModuleResult, 0, len(childPb.Steps)),
+	}
+
+	err = e.executeModules(ctx, childPb, childResult, successfulChildHosts)
+
+	// Combine results
+	childFailed := err != nil || len(childResult.Results) > 0 && !childResult.Results[len(childResult.Results)-1].Success
+	success := !childFailed
+
+	if err == nil && !success {
+		err = fmt.Errorf("nested playbook execution failed")
+	}
+
+	var failedParentIDs []string
+	if childFailed {
+		for _, h := range activeParentHosts {
+			failedParentIDs = append(failedParentIDs, h.ID)
+		}
+	}
+
+	changed := false
+	for _, cr := range childResult.Results {
+		if cr.Changed {
+			changed = true
+			break
+		}
+	}
+
+	return ModuleResult{
+		StepName:    stepName,
+		ModuleName:  "playbook",
+		Success:     success,
+		Changed:     changed,
+		Duration:    time.Since(startTime),
+		Error:       err,
+		Message:     fmt.Sprintf("Nested playbook %s finished (success: %v)", childPb.Metadata.Name, success),
+		FailedHosts: failedParentIDs, // returning parent hosts here so that the parent executing step marks all active hosts as failed
+	}
+}

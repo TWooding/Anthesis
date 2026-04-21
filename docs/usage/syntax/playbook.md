@@ -95,8 +95,35 @@ Each step in a playbook follows this structure:
 
 - `name`: Human-readable identifier for the step
 - `module`: One of: [modules.md](../modules.md).
+- `playbook`: Path to a nested playbook or an object with `src` and optional `vars`.
 - `targets`: Optional explicit host/group for this step (overrides top-level targets for this step)
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
 - `config`: Configuration specific to the chosen module
+
+## Nested Playbook Calls
+
+Each step may invoke another playbook via the `playbook` field instead of using a module.
+This is useful for composing reusable flows across multiple files.
+
+```yaml
+- name: deploy webapp
+  playbook:
+    src: ./webapp-deploy.yaml
+    vars:
+      environment: production
+      install_tools: true
+
+- name: deploy common services
+  playbook: ./common-services.yaml
+```
+
+Rules for `playbook` steps:
+
+- `playbook` replaces `module` and `config` in that step.
+- A step must specify exactly one of `module` or `playbook`.
+- If `playbook` is an object, it must include `src` and may include `vars`.
+- `vars` are merged into the child playbook's variable context.
+- Relative paths are resolved relative to the parent playbook file.
+- The parent step completes only after the nested playbook finishes.

@@ -301,7 +301,7 @@ func TestStepValidation(t *testing.T) {
 				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: true,
-			errMsg:  "step module is required",
+			errMsg:  "step must specify either 'module' or 'playbook'",
 		},
 		{
 			name: "empty module",
@@ -310,7 +310,7 @@ func TestStepValidation(t *testing.T) {
 				Config: map[string]interface{}{"message": "test"},
 			},
 			wantErr: true,
-			errMsg:  "step module is required",
+			errMsg:  "step must specify either 'module' or 'playbook'",
 		},
 		{
 			name: "step with all optional fields",

@@ -20,7 +20,7 @@ type Playbook struct {
 	Targets    []string               `yaml:"targets" validate:"required,dive,required"`
 	Parallel   int                    `yaml:"parallel,omitempty"`
 	Steps      []Step                 `yaml:"steps" validate:"required,dive"`
-	filename   string                 // internal: source filename for error reporting
+	Filename   string                 // internal: source filename for error reporting
 	source     []byte                 // internal: source content for error reporting
 }
 
@@ -35,7 +35,8 @@ type Metadata struct {
 // Step represents a single step in the playbook
 type Step struct {
 	Name      string                 `yaml:"name,omitempty"`
-	Module    string                 `yaml:"module" validate:"required"`
+	Module    string                 `yaml:"module,omitempty"`
+	Playbook  interface{}            `yaml:"playbook,omitempty"`
 	Targets   []string               `yaml:"targets,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
@@ -59,7 +60,7 @@ func LoadFromFile(filename string) (*Playbook, error) {
 	}
 
 	// Store filename for better error messages
-	pb.filename = filename
+	pb.Filename = filename
 	return pb, nil
 }
 
@@ -124,7 +125,7 @@ func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) 
 
 		var pb Playbook
 		pb.source = data
-		pb.filename = sourceName
+		pb.Filename = sourceName
 
 		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
 		if err := decoder2.Decode(&pb); err != nil {
@@ -150,7 +151,7 @@ func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) 
 
 // Validate validates the playbook structure
 func (p *Playbook) Validate() error {
-	filename := p.filename
+	filename := p.Filename
 	if filename == "" {
 		filename = "playbook.yaml"
 	}
@@ -180,9 +181,14 @@ func (p *Playbook) Validate() error {
 		return diagnostic.PlaybookNoStepsError(filename, source)
 	}
 
-	// Validate step names are unique
+	// Validate steps
 	seenSteps := make(map[string]bool)
 	for _, step := range p.Steps {
+		if err := step.Validate(); err != nil {
+			return diagnostic.NewError(diagnostic.ErrCodePlaybookValidation, err.Error()).
+				WithLocation(diagnostic.Location{File: filename}).
+				WithSource(source)
+		}
 		if step.Name != "" {
 			if seenSteps[step.Name] {
 				return diagnostic.NewError(diagnostic.ErrCodePlaybookValidation, fmt.Sprintf("duplicate step name: '%s'", step.Name)).
@@ -199,9 +205,64 @@ func (p *Playbook) Validate() error {
 
 // Validate validates a step configuration
 func (s *Step) Validate() error {
-	if s.Module == "" {
-		return fmt.Errorf("step module is required")
+	hasModule := s.Module != ""
+	hasPlaybook := s.Playbook != nil
+
+	if hasModule && hasPlaybook {
+		return fmt.Errorf("step cannot specify both 'module' and 'playbook'")
 	}
-	// Target and Config are optional - validation happens at module level
+	if !hasModule && !hasPlaybook {
+		return fmt.Errorf("step must specify either 'module' or 'playbook'")
+	}
+	if hasPlaybook && len(s.Config) > 0 {
+		return fmt.Errorf("step with 'playbook' cannot have a 'config' block")
+	}
+
+	if hasPlaybook {
+		if _, err := s.ParsePlaybookRef(); err != nil {
+			return err
+		}
+	}
+
 	return nil
+}
+
+// PlaybookRef represents a parsed playbook reference from a step
+type PlaybookRef struct {
+	Src  string                 `yaml:"src"`
+	Vars map[string]interface{} `yaml:"vars"`
+}
+
+// ParsePlaybookRef parses the Playbook field if it exists
+func (s *Step) ParsePlaybookRef() (*PlaybookRef, error) {
+	if s.Playbook == nil {
+		return nil, nil
+	}
+
+	switch v := s.Playbook.(type) {
+	case string:
+		return &PlaybookRef{Src: v}, nil
+	case map[string]interface{}:
+		srcRaw, ok := v["src"]
+		if !ok {
+			return nil, fmt.Errorf("playbook object must specify 'src'")
+		}
+
+		src, ok := srcRaw.(string)
+		if !ok || src == "" {
+			return nil, fmt.Errorf("playbook object 'src' must be a non-empty string")
+		}
+
+		ref := &PlaybookRef{Src: src}
+		if varsRaw, ok := v["vars"]; ok {
+			if vars, ok := varsRaw.(map[string]interface{}); ok {
+				ref.Vars = vars
+			} else {
+				return nil, fmt.Errorf("playbook 'vars' must be an object")
+			}
+		}
+		return ref, nil
+	default:
+		return nil, fmt.Errorf("playbook must be a string or an object with 'src' and 'vars'")
+	}
 }

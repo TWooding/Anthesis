@@ -781,6 +781,46 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 			break
 		}
 
+		// Handle Playbook call inline
+		if step.Playbook != nil {
+			moduleResult := e.executePlaybookStep(ctx, step, activeHosts, pb.Filename)
+			result.Results = append(result.Results, moduleResult)
+
+			// Mark failed users
+			if len(moduleResult.FailedHosts) > 0 {
+				newActiveHosts := make([]*inventory.Host, 0, len(activeHosts))
+				for _, h := range activeHosts {
+					failed := false
+					for _, failedID := range moduleResult.FailedHosts {
+						if h.ID == failedID {
+							failed = true
+							break
+						}
+					}
+					if !failed {
+						newActiveHosts = append(newActiveHosts, h)
+					} else {
+						failedHostIDs[h.ID] = true
+					}
+				}
+				activeHosts = newActiveHosts
+			}
+
+			if !moduleResult.Success {
+				hostID := "unknown"
+				if moduleResult.FailedHost != nil {
+					hostID = moduleResult.FailedHost.ID
+				} else if len(activeHosts) > 0 {
+					hostID = activeHosts[0].ID
+				}
+				diag := diagnostic.ExecutionFailedError(step.Module, hostID, moduleResult.Error)
+				e.logger.ErrorDiagnostic(diag)
+				return diag
+			}
+
+			continue
+		}
+
 		hostsForStep := activeHosts
 		if len(step.Targets) > 0 {
 			resolvedHosts, err := e.targetResolver.Resolve(&playbook.Playbook{Targets: step.Targets})
