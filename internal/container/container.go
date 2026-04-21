@@ -124,6 +124,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	_ = registry.Register("cron", builtin.NewCronModule(compositeManager, c.logger))
 	_ = registry.Register("firewall", builtin.NewFirewallModule(compositeManager, c.logger))
 	_ = registry.Register("sysctl", builtin.NewSysctlModule(compositeManager, c.logger))
+	_ = registry.Register("hostname", builtin.NewHostnameModule(compositeManager, c.logger))
 	_ = registry.Register("reboot", builtin.NewRebootModule(compositeManager, c.logger))
 
 	return executor.New(

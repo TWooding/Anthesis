@@ -12,6 +12,7 @@ This document describes the built-in modules available in Anthesis. For general 
 - [`transfer`](modules/transfer.md) -- copy files from host to remote machines
 - [`user`](modules/user.md) -- manage user accounts
 - [`group`](modules/group.md) -- manage user groups
+- [`hostname`](modules/hostname.md) -- set the system hostname
 - [`cron`](modules/cron.md) -- manage scheduled cron jobs
 - [`firewall`](modules/firewall.md) -- manage cross-platform firewall rules
 - [`sysctl`](modules/sysctl.md) -- manage Linux kernel parameters
