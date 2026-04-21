@@ -4,9 +4,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	csrf "github.com/utrack/gin-csrf"
 	"github.com/twooding/anthesis/internal/web/middleware"
 	"github.com/twooding/anthesis/internal/web/models"
+	csrf "github.com/utrack/gin-csrf"
 )
 
 // SetupRoutes configures the API routes
@@ -114,6 +114,9 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 		protectedAPI.POST("/inventory/range", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ AddHostRange(*gin.Context) }).AddHostRange)
 		protectedAPI.PUT("/inventory/range/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ UpdateHostRange(*gin.Context) }).UpdateHostRange)
 		protectedAPI.DELETE("/inventory/range/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ DeleteHostRange(*gin.Context) }).DeleteHostRange)
+		protectedAPI.POST("/inventory/groups", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ AddInventoryGroup(*gin.Context) }).AddInventoryGroup)
+		protectedAPI.PUT("/inventory/groups/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ UpdateInventoryGroup(*gin.Context) }).UpdateInventoryGroup)
+		protectedAPI.DELETE("/inventory/groups/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ DeleteInventoryGroup(*gin.Context) }).DeleteInventoryGroup)
 		protectedAPI.PUT("/inventory/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ UpdateHost(*gin.Context) }).UpdateHost)
 		protectedAPI.DELETE("/inventory/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ DeleteHost(*gin.Context) }).DeleteHost)
 

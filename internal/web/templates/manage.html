@@ -671,6 +671,7 @@
             {{else if eq .Title "Inventory Management"}}
             {{if .CanWriteInventory}}
             <div class="page-toolbar">
+                <button class="btn" style="background-color: #6f42c1;" onclick="showAddGroupModal()">+ Group</button>
                 <button class="btn" onclick="showAddHostModal()">+ Host</button>
                 <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+
                     Range</button>
@@ -987,8 +988,12 @@
                     <input type="hidden" id="host-ssh-jump" value="">
                 </div>
                 <div class="form-group">
-                    <label for="host-groups">Groups:</label>
-                    <input type="text" id="host-groups">
+                    <label>Groups (optional):</label>
+                    <div id="host-groups-list"
+                        style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <button type="button" class="btn btn-sm" onclick="addHostGroup()"
+                        style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Group</button>
+                    <input type="hidden" id="host-groups" value="">
                 </div>
                 <div class="form-group" style="display: none;">
                     <label for="host-connector-type-old">Connector Type:</label>
@@ -1120,8 +1125,12 @@
                     <input type="hidden" id="range-ssh-jump" value="">
                 </div>
                 <div class="form-group">
-                    <label for="range-groups">Groups:</label>
-                    <input type="text" id="range-groups">
+                    <label>Groups (optional):</label>
+                    <div id="range-groups-list"
+                        style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <button type="button" class="btn btn-sm" onclick="addRangeGroup()"
+                        style="background-color: #6c757d; margin-top: 0.5rem;">+ Add Group</button>
+                    <input type="hidden" id="range-groups" value="">
                 </div>
                 <div class="form-group" style="display: none;">
                     <label for="range-connector-type-old">Connector Type:</label>
@@ -1211,7 +1220,155 @@
         </div>
     </div>
 
+    <div id="group-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h2 id="group-modal-title">Create Group</h2>
+            <form id="group-form">
+                <input type="hidden" id="group-editing-id" value="">
+                <div class="form-group">
+                    <label for="group-name">Name:</label>
+                    <input type="text" id="group-name" required pattern="[a-zA-Z0-9_-]+">
+                </div>
+                <div class="form-group">
+                    <label for="group-selector">Selector (JSON array of key=value):</label>
+                    <input type="text" id="group-selector" placeholder='["os=linux", "env=prod"]'>
+                </div>
+                <div class="form-group">
+                    <label for="group-vars">Variables (JSON):</label>
+                    <div class="editor-wrapper">
+                        <div id="group-vars-gutter" class="line-numbers"></div>
+                        <textarea id="group-vars" onscroll="syncScroll('group-vars', 'group-vars-gutter')" oninput="updateLineNumbers('group-vars', 'group-vars-gutter')" style="font-family: monospace;"></textarea>
+                    </div>
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button type="submit" class="btn">Save</button>
+                    <button type="button" class="btn btn-danger" id="btn-delete-group" style="display:none;" onclick="deleteGroup()">Delete</button>
+                    <button type="button" class="btn" style="background-color: #6c757d;" onclick="closeModal()">Cancel</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <script>
+
+        function showAddGroupModal() {
+            editingGroupId = null;
+            document.getElementById('group-modal-title').textContent = 'Create Group';
+            document.getElementById('group-editing-id').value = '';
+            const form = document.getElementById('group-form');
+            form.reset();
+            document.getElementById('group-name').readOnly = false;
+            document.getElementById('group-vars').value = '{}';
+            document.getElementById('btn-delete-group').style.display = 'none';
+
+            document.getElementById('group-modal').style.display = 'block';
+            updateLineNumbers('group-vars', 'group-vars-gutter');
+        }
+
+        async function showEditGroupModal(name) {
+            // Find the group in the summary list
+            try {
+                const selector = document.getElementById('selector-filter').value.trim();
+                const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
+                
+                const response = await fetch(url);
+                const data = await response.json();
+                
+                const apiGroups = data.groups || [];
+                const group = apiGroups.find(g => g.name === name);
+                
+                if (group) {
+                    if (group.source === 'yaml') {
+                        alert('YAML-defined groups cannot be edited through the web interface. Please edit the inventories.yaml file directly.');
+                        return;
+                    }
+                    editingGroupId = group.id;
+                    document.getElementById('group-modal-title').textContent = 'Edit Group';
+                    document.getElementById('group-editing-id').value = group.id;
+                    document.getElementById('group-name').value = group.name;
+                    document.getElementById('group-name').readOnly = false; // groups don't have immutable names
+                    document.getElementById('group-selector').value = group.selector || '[]';
+                    document.getElementById('group-vars').value = group.vars || '{}';
+                    document.getElementById('btn-delete-group').style.display = 'block';
+
+                    document.getElementById('group-modal').style.display = 'block';
+                    updateLineNumbers('group-vars', 'group-vars-gutter');
+                }
+            } catch (err) {
+                console.error('Failed to load group details:', err);
+                alert('Error loading group details');
+            }
+        }
+
+        function deleteGroup() {
+            const id = document.getElementById('group-editing-id').value;
+            if (!id) return;
+            if (confirm('Are you sure you want to delete this group? (Hosts in this group will not be deleted)')) {
+                fetch(`/api/v1/inventory/groups/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': getCsrfToken() } })
+                    .then(response => response.json())
+                    .then(result => {
+                        if (result.error) alert('Error: ' + formatError(result.error));
+                        else {
+                            closeModal();
+                            const selector = document.getElementById('selector-filter').value.trim();
+                            loadInventory(selector);
+                        }
+                    });
+            }
+        }
+
+        document.getElementById('group-form').addEventListener('submit', function (e) {
+            e.preventDefault();
+            const id = document.getElementById('group-editing-id').value;
+            
+            // Format check vars JSON
+            let varsStr = document.getElementById('group-vars').value;
+            try {
+                if(varsStr.trim()) JSON.parse(varsStr);
+            } catch(err) {
+                alert('Invalid JSON in Variables field');
+                return;
+            }
+
+            // Format check selector JSON
+            let selectorStr = document.getElementById('group-selector').value;
+            try {
+                if(selectorStr.trim()) JSON.parse(selectorStr);
+            } catch(err) {
+                alert('Invalid JSON in Selector field');
+                return;
+            }
+
+            const data = {
+                name: document.getElementById('group-name').value,
+                selector: selectorStr || '[]',
+                vars: varsStr || '{}'
+            };
+
+            let method = id ? 'PUT' : 'POST';
+            let url = id ? `/api/v1/inventory/groups/${encodeURIComponent(id)}` : '/api/v1/inventory/groups';
+
+            fetch(url, {
+                method: method,
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() },
+                body: JSON.stringify(data)
+            })
+            .then(response => response.json())
+            .then(result => {
+                if (result.error) {
+                    alert('Error: ' + formatError(result.error));
+                } else {
+                    closeModal();
+                    const filter = document.getElementById('selector-filter').value.trim();
+                    loadInventory(filter);
+                }
+            })
+            .catch(error => {
+                console.error('Error saving group:', error);
+                alert('Error saving group');
+            });
+        });
         function getCsrfToken() {
             return document.querySelector('input[name="_csrf"]').value;
         }
@@ -1220,6 +1377,8 @@
         let editingHostId = null;
         let sshHops = [];
         let sshRangeHops = [];
+        let hostGroups = [];
+        let rangeGroups = [];
         const userRole = '{{.Role}}';
         const canWritePlaybooks = {{if .CanWritePlaybooks}}true{{else}}false{{end}};
         const canExecutePlaybooks = {{if .CanExecutePlaybooks}}true{{else}}false{{end}};
@@ -1516,6 +1675,8 @@ steps:
             hostAddressSelect.readOnly = false;
             sshHops = [];
             renderSshHops();
+            hostGroups = [];
+            renderHostGroups();
             toggleHostFields();
             document.getElementById('host-modal').style.display = 'block';
             updateLineNumbers('host-metadata', 'host-metadata-gutter');
@@ -1705,6 +1866,41 @@ steps:
             document.getElementById('host-ssh-jump').value = JSON.stringify(sshHops);
         }
 
+        function renderHostGroups() {
+            const container = document.getElementById('host-groups-list');
+            if (hostGroups.length === 0) {
+                container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No groups configured.</span>';
+                document.getElementById('host-groups').value = '';
+                return;
+            }
+
+            let html = '';
+            hostGroups.forEach((group, index) => {
+                html += `
+                <div style="display: flex; gap: 0.5rem; align-items: center; background: #f8f9fa; padding: 0.5rem; border: 1px solid #dee2e6; border-radius: 4px;">
+                    <input type="text" value="${escapeAttr(group)}" oninput="updateHostGroup(${index}, this.value)" placeholder="Group Name" style="flex: 1; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    <button type="button" onclick="removeHostGroup(${index})" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Group">&times;</button>
+                </div>`;
+            });
+            container.innerHTML = html;
+            document.getElementById('host-groups').value = hostGroups.join(',');
+        }
+
+        function addHostGroup() {
+            hostGroups.push('');
+            renderHostGroups();
+        }
+
+        function removeHostGroup(index) {
+            hostGroups.splice(index, 1);
+            renderHostGroups();
+        }
+
+        function updateHostGroup(index, value) {
+            hostGroups[index] = value;
+            document.getElementById('host-groups').value = hostGroups.join(',');
+        }
+
         function renderRangeSshHops() {
             const container = document.getElementById('range-ssh-jump-list');
             if (sshRangeHops.length === 0) {
@@ -1775,6 +1971,76 @@ steps:
         function updateRangeSshHop(index, field, value) {
             sshRangeHops[index][field] = value;
             document.getElementById('range-ssh-jump').value = JSON.stringify(sshRangeHops);
+        }
+
+        function renderRangeGroups() {
+            const container = document.getElementById('range-groups-list');
+            if (rangeGroups.length === 0) {
+                container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No groups configured.</span>';
+                document.getElementById('range-groups').value = '';
+                return;
+            }
+
+            let html = '';
+            rangeGroups.forEach((group, index) => {
+                html += `
+                <div style="display: flex; gap: 0.5rem; align-items: center; background: #f8f9fa; padding: 0.5rem; border: 1px solid #dee2e6; border-radius: 4px;">
+                    <input type="text" value="${escapeAttr(group)}" oninput="updateRangeGroup(${index}, this.value)" placeholder="Group Name" style="flex: 1; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    <button type="button" onclick="removeRangeGroup(${index})" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Group">&times;</button>
+                </div>`;
+            });
+            container.innerHTML = html;
+            document.getElementById('range-groups').value = rangeGroups.join(',');
+        }
+
+        function addRangeGroup() {
+            rangeGroups.push('');
+            renderRangeGroups();
+        }
+
+        function removeRangeGroup(index) {
+            rangeGroups.splice(index, 1);
+            renderRangeGroups();
+        }
+
+        function updateRangeGroup(index, value) {
+            rangeGroups[index] = value;
+            document.getElementById('range-groups').value = rangeGroups.join(',');
+        }
+
+        function renderRangeGroups() {
+            const container = document.getElementById('range-groups-list');
+            if (rangeGroups.length === 0) {
+                container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No groups configured.</span>';
+                document.getElementById('range-groups').value = '';
+                return;
+            }
+
+            let html = '';
+            rangeGroups.forEach((group, index) => {
+                html += `
+                <div style="display: flex; gap: 0.5rem; align-items: center; background: #f8f9fa; padding: 0.5rem; border: 1px solid #dee2e6; border-radius: 4px;">
+                    <input type="text" value="${escapeAttr(group)}" oninput="updateRangeGroup(${index}, this.value)" placeholder="Group Name" style="flex: 1; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                    <button type="button" onclick="removeRangeGroup(${index})" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Group">&times;</button>
+                </div>`;
+            });
+            container.innerHTML = html;
+            document.getElementById('range-groups').value = rangeGroups.join(',');
+        }
+
+        function addRangeGroup() {
+            rangeGroups.push('');
+            renderRangeGroups();
+        }
+
+        function removeRangeGroup(index) {
+            rangeGroups.splice(index, 1);
+            renderRangeGroups();
+        }
+
+        function updateRangeGroup(index, value) {
+            rangeGroups[index] = value;
+            document.getElementById('range-groups').value = rangeGroups.join(',');
         }
 
         function toggleHostRangeFields() {
@@ -1868,6 +2134,8 @@ steps:
             document.getElementById('range-end').readOnly = false;
             sshRangeHops = [];
             renderRangeSshHops();
+            rangeGroups = [];
+            renderRangeGroups();
             toggleHostRangeFields();
             document.getElementById('host-range-modal').style.display = 'block';
             updateLineNumbers('range-metadata', 'range-metadata-gutter');
@@ -1906,7 +2174,13 @@ steps:
                 document.getElementById('range-user').value = range.user || '';
                 document.getElementById('range-key-file').value = range.key_file || '';
                 document.getElementById('range-auth-method').value = range.auth_method || 'password';
-                document.getElementById('range-groups').value = range.groups || '';
+                
+                try {
+                    rangeGroups = (range.groups || '').split(',').map(g => g.trim()).filter(g => g);
+                } catch (e) {
+                    rangeGroups = [];
+                }
+                renderRangeGroups();
                 document.getElementById('range-connector-type').value = range.connector_type || '';
                 document.getElementById('range-metadata').value = range.metadata || '';
                 document.getElementById('range-tags').value = range.tags || '';
@@ -2033,7 +2307,14 @@ steps:
                     document.getElementById('host-user').value = host.user;
                     document.getElementById('host-key-file').value = host.key_file;
                     document.getElementById('host-auth-method').value = host.auth_method;
-                    document.getElementById('host-groups').value = host.groups;
+                    
+                    try {
+                        hostGroups = (host.groups || '').split(',').map(g => g.trim()).filter(g => g);
+                    } catch (e) {
+                        hostGroups = [];
+                    }
+                    renderHostGroups();
+
                     document.getElementById('host-connector-type').value = host.connector_type || "";
                     document.getElementById('host-metadata').value = host.metadata || "";
                     document.getElementById('host-tags').value = host.tags || "";
@@ -2064,6 +2345,7 @@ steps:
             document.getElementById('plan-modal').style.display = 'none';
             document.getElementById('import-playbook-modal').style.display = 'none';
             document.getElementById('import-inventory-modal').style.display = 'none';
+            document.getElementById('group-modal').style.display = 'none';
         }
 
         function parseCommaList(value) {
@@ -2325,12 +2607,20 @@ steps:
 
                     const header = document.createElement('div');
                     header.className = 'inv-group-header';
+                    const groupData = apiGroups.find(g => g.name === groupName) || {};
+                    let editBtn = '';
+                    if (groupName !== '_ungrouped' && canWriteInventory) {
+                        const escapedName = escapeHtml(groupName);
+                        editBtn = `<button class="inv-btn-sm" style="margin-left:auto; z-index: 10;" onclick="event.stopPropagation(); showEditGroupModal('${escapedName}')">📝 Edit Group</button>`;
+                    }
                     header.innerHTML = `
                         <span class="inv-group-chevron">&#9660;</span>
                         <span class="inv-group-name">${escapeHtml(displayName)}</span>
                         <span class="inv-group-count">${groupHosts.length}</span>
+                        ${editBtn}
                     `;
-                    header.addEventListener('click', function () {
+                    header.addEventListener('click', function (e) {
+                        if (e.target.tagName === 'BUTTON') return;
                         this.classList.toggle('collapsed');
                         body.classList.toggle('collapsed');
                     });

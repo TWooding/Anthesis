@@ -1103,6 +1103,14 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				}
 			}
 
+			// Serialize ssh_jump to JSON
+			sshJumpJSON := "[]"
+			if len(host.SSHJump) > 0 {
+				if b, err := json.Marshal(host.SSHJump); err == nil {
+					sshJumpJSON = string(b)
+				}
+			}
+
 			// Use address from host, default to host ID if empty
 			address := host.Address
 			if address == "" {
@@ -1125,8 +1133,8 @@ func (s *Server) ImportInventory(c *gin.Context) {
 
 			if storedCreds != nil {
 				// Host exists — update it
-				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-					address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, host.ID)
+				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+					address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, sshJumpJSON, host.ID)
 				if err != nil {
 					s.logger.Error("Failed to update host during inventory import", "host_id", host.ID, "error", err)
 					skipped++
@@ -1135,15 +1143,50 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				updated++
 			} else {
 				// Insert new host
-				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-					host.ID, address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType)
+				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					host.ID, address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, sshJumpJSON)
 				if err != nil {
 					s.logger.Error("Failed to insert host during inventory import", "host_id", host.ID, "error", err)
 					skipped++
 					continue
 				}
 				imported++
+			}
+		}
+
+		for groupName, groupConfig := range config.Groups {
+			selectorJSON := "[]"
+			if len(groupConfig.Selector) > 0 {
+				if b, err := json.Marshal(groupConfig.Selector); err == nil {
+					selectorJSON = string(b)
+				}
+			}
+
+			varsJSON := "{}"
+			if len(groupConfig.Vars) > 0 {
+				if b, err := json.Marshal(groupConfig.Vars); err == nil {
+					varsJSON = string(b)
+				}
+			}
+
+			// Check if group exists
+			var groupID int
+			err := s.db.QueryRow(`SELECT id FROM inventory_groups WHERE name = ?`, groupName).Scan(&groupID)
+			if err == sql.ErrNoRows {
+				// Insert new group
+				_, err = s.db.Exec(`INSERT INTO inventory_groups (name, selector, vars) VALUES (?, ?, ?)`, groupName, selectorJSON, varsJSON)
+				if err != nil {
+					s.logger.Error("Failed to insert inventory group during import", "group", groupName, "error", err)
+				}
+			} else if err != nil {
+				s.logger.Error("Failed to query inventory group during import", "group", groupName, "error", err)
+			} else {
+				// Update existing group
+				_, err = s.db.Exec(`UPDATE inventory_groups SET selector = ?, vars = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, selectorJSON, varsJSON, groupID)
+				if err != nil {
+					s.logger.Error("Failed to update inventory group during import", "group", groupName, "error", err)
+				}
 			}
 		}
 	}
@@ -1856,21 +1899,65 @@ func (s *Server) buildGroupSummary() []gin.H {
 	}
 
 	var groups []gin.H
-	groupNames := make([]string, 0, len(groupCounts))
+
+	// Fetch group metadata from database
+	rows, err := s.db.Query("SELECT id, name, selector, vars, created_at, updated_at FROM inventory_groups")
+	dbGroups := make(map[string]gin.H)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id int
+			var name, selectorJSON, varsJSON, createdAt, updatedAt string
+			if err := rows.Scan(&id, &name, &selectorJSON, &varsJSON, &createdAt, &updatedAt); err == nil {
+				dbGroups[name] = gin.H{
+					"id":         id,
+					"selector":   selectorJSON,
+					"vars":       varsJSON,
+					"created_at": createdAt,
+					"updated_at": updatedAt,
+					"source":     "database",
+				}
+			}
+		}
+	} else {
+		s.logger.Error("Failed to fetch inventory groups", "error", err)
+	}
+
+	// Make a combined list of names from counts and db
+	nameSet := make(map[string]bool)
 	for name := range groupCounts {
+		nameSet[name] = true
+	}
+	for name := range dbGroups {
+		nameSet[name] = true
+	}
+
+	groupNames := make([]string, 0, len(nameSet))
+	for name := range nameSet {
 		groupNames = append(groupNames, name)
 	}
 	sort.Strings(groupNames)
 
 	for _, name := range groupNames {
-		groups = append(groups, gin.H{
-			"name":  name,
-			"count": groupCounts[name],
-		})
+		info := gin.H{
+			"name":   name,
+			"count":  groupCounts[name],
+			"source": "yaml",
+		}
+		if dbg, ok := dbGroups[name]; ok {
+			info["id"] = dbg["id"]
+			info["selector"] = dbg["selector"]
+			info["vars"] = dbg["vars"]
+			info["created_at"] = dbg["created_at"]
+			info["updated_at"] = dbg["updated_at"]
+			info["source"] = dbg["source"]
+		}
+		groups = append(groups, info)
 	}
 
 	if ungroupedCount > 0 {
 		groups = append(groups, gin.H{
+			"id":    -1,
 			"name":  "_ungrouped",
 			"count": ungroupedCount,
 		})
@@ -3820,4 +3907,88 @@ func (s *Server) sanitizeRecursive(v interface{}) {
 			s.sanitizeRecursive(vVal)
 		}
 	}
+}
+
+// AddInventoryGroup creates a new group
+func (s *Server) AddInventoryGroup(c *gin.Context) {
+	var input struct {
+		Name     string `json:"name"`
+		Selector string `json:"selector"`
+		Vars     string `json:"vars"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if input.Name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Name is required"})
+		return
+	}
+
+	// Validate JSON lengths
+	if input.Selector == "" {
+		input.Selector = "[]"
+	}
+	if input.Vars == "" {
+		input.Vars = "{}"
+	}
+
+	res, err := s.db.Exec("INSERT INTO inventory_groups (name, selector, vars) VALUES (?, ?, ?)", input.Name, input.Selector, input.Vars)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			c.JSON(http.StatusConflict, gin.H{"error": "A group with this name already exists"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create group: " + err.Error()})
+		return
+	}
+
+	id, _ := res.LastInsertId()
+	c.JSON(http.StatusOK, gin.H{"message": "Group created", "id": id, "name": input.Name})
+}
+
+// UpdateInventoryGroup updates an existing group
+func (s *Server) UpdateInventoryGroup(c *gin.Context) {
+	id := c.Param("id")
+	var input struct {
+		Name     string `json:"name"`
+		Selector string `json:"selector"`
+		Vars     string `json:"vars"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if input.Name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Name is required"})
+		return
+	}
+
+	if input.Selector == "" {
+		input.Selector = "[]"
+	}
+	if input.Vars == "" {
+		input.Vars = "{}"
+	}
+
+	_, err := s.db.Exec("UPDATE inventory_groups SET name = ?, selector = ?, vars = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", input.Name, input.Selector, input.Vars, id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update group: " + err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Group updated"})
+}
+
+// DeleteInventoryGroup deletes a group
+func (s *Server) DeleteInventoryGroup(c *gin.Context) {
+	id := c.Param("id")
+	_, err := s.db.Exec("DELETE FROM inventory_groups WHERE id = ?", id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete group"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Group deleted"})
 }

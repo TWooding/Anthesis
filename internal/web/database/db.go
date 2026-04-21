@@ -88,6 +88,20 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		logger.Debug("Failed to add tags column", "error", err)
 	}
 
+	createInventoryGroupsTableSQL := `
+	CREATE TABLE IF NOT EXISTS inventory_groups (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT UNIQUE NOT NULL,
+		selector TEXT,
+		vars TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`
+	_, err = db.Exec(createInventoryGroupsTableSQL)
+	if err != nil {
+		return err
+	}
+
 	// Create executions table
 	createExecutionsTableSQL := `
 	CREATE TABLE IF NOT EXISTS executions (

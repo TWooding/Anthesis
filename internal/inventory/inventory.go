@@ -187,49 +187,91 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	default:
 		return fmt.Errorf("unsupported connector_type: %s", h.ConnectorType)
 	}
-	if groups, ok := raw["groups"].([]interface{}); ok {
-		h.Groups = make([]string, len(groups))
-		for i, g := range groups {
-			if gs, ok := g.(string); ok {
-				h.Groups[i] = gs
+
+	if groupsRaw, ok := raw["groups"]; ok {
+		switch g := groupsRaw.(type) {
+		case []interface{}:
+			h.Groups = make([]string, len(g))
+			for i, v := range g {
+				if gs, ok := v.(string); ok {
+					h.Groups[i] = gs
+				}
 			}
+		case []string:
+			h.Groups = g
+		case string:
+			h.Groups = []string{g}
 		}
 	}
 
 	// Handle tags
 	h.Tags = make(map[string]string)
-	if tags, ok := raw["tags"].(map[string]interface{}); ok {
-		for k, v := range tags {
-			if vs, ok := v.(string); ok {
-				h.Tags[k] = vs
+	if tagsRaw, ok := raw["tags"]; ok {
+		if tags, ok := tagsRaw.(map[string]interface{}); ok {
+			for k, v := range tags {
+				if vs, ok := v.(string); ok {
+					h.Tags[k] = vs
+				}
+			}
+		} else if tagsMap, ok := tagsRaw.(map[string]string); ok {
+			for k, v := range tagsMap {
+				h.Tags[k] = v
+			}
+		} else if tagsMapI, ok := tagsRaw.(map[interface{}]interface{}); ok {
+			for k, v := range tagsMapI {
+				if ks, ok := k.(string); ok {
+					if vs, ok := v.(string); ok {
+						h.Tags[ks] = vs
+					}
+				}
 			}
 		}
 	}
 
 	// Handle metadata/vars - check for both 'metadata' and 'vars' fields
 	h.Metadata = make(map[string]string)
-	if metadata, ok := raw["metadata"].(map[string]interface{}); ok {
-		for k, v := range metadata {
-			if vs, ok := v.(string); ok {
-				h.Metadata[k] = vs
+
+	processMap := func(mRaw interface{}) {
+		if m, ok := mRaw.(map[string]interface{}); ok {
+			for k, v := range m {
+				if vs, ok := v.(string); ok {
+					h.Metadata[k] = vs
+				}
 			}
-		}
-	}
-	if vars, ok := raw["vars"].(map[string]interface{}); ok {
-		for k, v := range vars {
-			if vs, ok := v.(string); ok {
-				h.Metadata[k] = vs
+		} else if m, ok := mRaw.(map[string]string); ok {
+			for k, v := range m {
+				h.Metadata[k] = v
+			}
+		} else if m, ok := mRaw.(map[interface{}]interface{}); ok {
+			for k, v := range m {
+				if ks, ok := k.(string); ok {
+					if vs, ok := v.(string); ok {
+						h.Metadata[ks] = vs
+					}
+				}
 			}
 		}
 	}
 
+	if metadataRaw, ok := raw["metadata"]; ok {
+		processMap(metadataRaw)
+	}
+	if varsRaw, ok := raw["vars"]; ok {
+		processMap(varsRaw)
+	}
+
 	// Handle except list for ranged host definitions
-	if except, ok := raw["except"].([]interface{}); ok {
-		h.Except = make([]string, 0, len(except))
-		for _, value := range except {
-			if s, ok := value.(string); ok {
-				h.Except = append(h.Except, s)
+	if exceptRaw, ok := raw["except"]; ok {
+		switch e := exceptRaw.(type) {
+		case []interface{}:
+			h.Except = make([]string, 0, len(e))
+			for _, value := range e {
+				if s, ok := value.(string); ok {
+					h.Except = append(h.Except, s)
+				}
 			}
+		case []string:
+			h.Except = e
 		}
 	}
 
@@ -807,8 +849,11 @@ func (i *Inventory) ApplySelectors() error {
 			for _, selector := range selectors {
 				if host.MatchesSelector(selector) {
 					group.Hosts = append(group.Hosts, hostID)
+                                        if !slices.Contains(host.Groups, groupName) {
+                                                host.Groups = append(host.Groups, groupName)
+                                        }
 					matchedHosts++
-					break // Add host once if it matches any selector
+					break
 				}
 			}
 		}
