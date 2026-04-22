@@ -111,7 +111,7 @@ Use `when` to run steps conditionally.
 **Supported Operators:**
 - Comparison: `==`, `!=`, `>`, `<`, `>=`, `<=`
 - Strings: `contains` (e.g., `facts.os contains 'Lin'`)
-- Logic: `&&` (AND), `||` (OR)
+- Logic: `&&` or `and` (AND), `||` or `or` (OR)
 - Parentheses: `( ... )` for grouping
 
 ```yaml

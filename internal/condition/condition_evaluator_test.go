@@ -41,6 +41,29 @@ func TestConditionEvaluator_Evaluate(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:      "and keyword condition",
+			condition: "facts.os == 'Linux' and facts.env == 'prod'",
+			variables: map[string]interface{}{
+				"facts": map[string]interface{}{
+					"os":  "Linux",
+					"env": "prod",
+				},
+			},
+			want:    true,
+			wantErr: false,
+		},
+		{
+			name:      "or keyword condition",
+			condition: "facts.os == 'Linux' or facts.os == 'Windows'",
+			variables: map[string]interface{}{
+				"facts": map[string]interface{}{
+					"os": "Windows",
+				},
+			},
+			want:    true,
+			wantErr: false,
+		},
+		{
 			name:      "OR condition",
 			condition: "facts.os == 'Linux' || facts.os == 'Windows'",
 			variables: map[string]interface{}{

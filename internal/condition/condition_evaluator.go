@@ -413,9 +413,14 @@ func tokenize(input string) ([]token, error) {
 				cursor++
 			}
 			val := input[start:cursor]
+			lowerVal := strings.ToLower(val)
 
-			if val == "contains" {
+			if lowerVal == "contains" {
 				tokens = append(tokens, token{typ: tokContains, val: "contains"})
+			} else if lowerVal == "and" {
+				tokens = append(tokens, token{typ: tokAnd, val: "&&"})
+			} else if lowerVal == "or" {
+				tokens = append(tokens, token{typ: tokOr, val: "||"})
 			} else {
 				if _, err := strconv.ParseFloat(val, 64); err == nil && !strings.Contains(val, ".") {
 					tokens = append(tokens, token{typ: tokNumber, val: val})
