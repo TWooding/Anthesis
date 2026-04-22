@@ -151,6 +151,15 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 		// If both private key and password are provided, the server will try them in the order added to authMethods.
 		// We already added public keys above, so password will be the fallback.
 		authMethods = append(authMethods, ssh.Password(config.Password))
+
+		// Add keyboard-interactive fallback which many modern Linux distributions require for password auth via PAM
+		authMethods = append(authMethods, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) (answers []string, err error) {
+			answers = make([]string, len(questions))
+			for i := range answers {
+				answers[i] = config.Password
+			}
+			return answers, nil
+		}))
 	} else if cm.interactive {
 		// Only add interactive password prompt when interactive mode is enabled
 		authMethods = append(authMethods, ssh.PasswordCallback(func() (string, error) {
