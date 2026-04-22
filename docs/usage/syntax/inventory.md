@@ -22,6 +22,7 @@ hosts:
 - `metadata.description`: Optional description of this inventory
 - `hosts`: List of hosts
 - `hosts[].hostname`: Unique identifier for the host (range expansion supported: `host-[01..05]`)
+  - this value is also referenced by selectors using the `id` field
 - `hosts[].address`: IP address or hostname
 - `hosts[].user`: Optional SSH/WinRM username
 - `hosts[].connector_type`: ssh, winrm, or local (optional; defaults to `ssh` when omitted)

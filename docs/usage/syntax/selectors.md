@@ -14,6 +14,7 @@ Supported operators:
 
 Supported selector keys include:
 - Standard host fields: `id`, `address`, `user`, `auth_method`
+  - `id` maps to the host's inventory `hostname` value
 - Group membership: `group`
 - Host tags: any arbitrary tag key defined under `tags`
 - Host metadata: any key defined under `metadata` (or `vars`)
