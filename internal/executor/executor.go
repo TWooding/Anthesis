@@ -845,10 +845,27 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 				hostID := "unknown"
 				if moduleResult.FailedHost != nil {
 					hostID = moduleResult.FailedHost.ID
+				} else if len(moduleResult.FailedHosts) > 0 {
+					hostID = moduleResult.FailedHosts[0]
 				} else if len(activeHosts) > 0 {
 					hostID = activeHosts[0].ID
 				}
-				diag := diagnostic.ExecutionFailedError(step.Module, hostID, moduleResult.Error)
+
+				moduleName := moduleResult.ModuleName
+				if moduleName == "" {
+					moduleName = step.Name
+					if moduleName == "" {
+						moduleName = "playbook"
+					}
+				}
+
+				var diag *diagnostic.Diagnostic
+				if step.Playbook != nil {
+					diag = diagnostic.PlaybookExecutionFailedError(moduleName, hostID, moduleResult.Error)
+				} else {
+					diag = diagnostic.ExecutionFailedError(moduleName, hostID, moduleResult.Error)
+				}
+
 				e.logger.ErrorDiagnostic(diag)
 				return diag
 			}

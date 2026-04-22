@@ -16,6 +16,7 @@ Anthesis provides structured error messages with error codes, context, and sugge
 | E006  | No targets defined             | Missing targets field                    |
 | E007  | No steps defined               | Missing steps field                      |
 | E008  | Empty target                   | Target name cannot be empty              |
+| E010  | Nested playbook execution failed | Child playbook failed during execution   |
 
 ### Module Errors (E100-E199)
 

@@ -115,7 +115,12 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 	success := !childFailed
 
 	if err == nil && !success {
-		err = fmt.Errorf("nested playbook execution failed")
+		lastResult := childResult.Results[len(childResult.Results)-1]
+		if lastResult.Error != nil {
+			err = fmt.Errorf("nested playbook '%s' execution failed: %w", childPb.Metadata.Name, lastResult.Error)
+		} else {
+			err = fmt.Errorf("nested playbook '%s' execution failed", childPb.Metadata.Name)
+		}
 	}
 
 	var failedParentIDs []string

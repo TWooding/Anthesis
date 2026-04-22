@@ -1,6 +1,7 @@
 package diagnostic
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -42,6 +43,22 @@ metadata:
 
 	if diag.Help == "" {
 		t.Error("Expected help text")
+	}
+}
+
+func TestPlaybookExecutionFailedError(t *testing.T) {
+	diag := PlaybookExecutionFailedError("child-playbook", "host1", fmt.Errorf("module failure"))
+
+	if diag.Code != ErrCodePlaybookExecutionFailed {
+		t.Errorf("Expected code %s, got %s", ErrCodePlaybookExecutionFailed, diag.Code)
+	}
+
+	if !contains(diag.Message, "child-playbook") {
+		t.Errorf("Expected playbook name in message, got %s", diag.Message)
+	}
+
+	if !contains(diag.Message, "host1") {
+		t.Errorf("Expected host id in message, got %s", diag.Message)
 	}
 }
 

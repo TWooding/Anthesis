@@ -18,6 +18,7 @@ const (
 	ErrCodePlaybookNoSteps           = "E007"
 	ErrCodePlaybookEmptyTarget       = "E008"
 	ErrCodePlaybookInvalidTargets    = "E009"
+	ErrCodePlaybookExecutionFailed   = "E010"
 
 	// Module errors (E100-E199)
 	ErrCodeModuleNotFound     = "E100"
@@ -197,6 +198,20 @@ func PlaybookInvalidTargetsError(filename string, invalidTargets []string, avail
 	return diag.
 		WithDebugInfo("invalid_targets", strings.Join(invalidTargets, ",")).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#complete-playbook-structure")
+}
+
+func PlaybookExecutionFailedError(playbookName, hostID string, err error) *Diagnostic {
+	if playbookName == "" {
+		playbookName = "playbook"
+	}
+
+	return NewError(ErrCodePlaybookExecutionFailed, fmt.Sprintf("execution failed for playbook '%s' on host '%s'", playbookName, hostID)).
+		WithNote(fmt.Sprintf("Error: %v", err)).
+		WithHelp("Review the nested playbook and its execution path. Check the child playbook for invalid targets, failed modules, or runtime errors.").
+		WithRelatedError(ErrCodeExecutionFailed).
+		WithDebugInfo("playbook", playbookName).
+		WithDebugInfo("host", hostID).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#nested-playbooks")
 }
 
 // Module Errors
