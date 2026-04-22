@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	module "github.com/twooding/anthesis/internal/module"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
+	module "github.com/twooding/anthesis/internal/module"
 )
 
 const defaultSysctlConfigFile = "/etc/sysctl.d/99-anthesis.conf"
@@ -394,8 +395,8 @@ func parseSysctlConfig(configMap map[string]interface{}) (*SysctlConfig, error) 
 		return nil, fmt.Errorf("either params map or name/value pair is required")
 	}
 
-	if !cfg.Persist && cfg.Reload && cfg.ConfigFile != "" && configMap["config_file"] != nil {
-		// allow it, just informational if they set a specific config file to reload even though persist is false
+	if cfg.Reload && !cfg.Persist {
+		return nil, fmt.Errorf("reload requires persist to be true")
 	}
 
 	return cfg, nil
@@ -415,9 +416,9 @@ func configValueToString(value interface{}) (string, error) {
 	case int64:
 		return fmt.Sprintf("%d", v), nil
 	case float32:
-		return strings.TrimSuffix(strings.TrimSuffix(fmt.Sprintf("%f", v), "0"), "."), nil
+		return strconv.FormatFloat(float64(v), 'f', -1, 32), nil
 	case float64:
-		return strings.TrimSuffix(strings.TrimSuffix(fmt.Sprintf("%f", v), "0"), "."), nil
+		return strconv.FormatFloat(v, 'f', -1, 64), nil
 	case bool:
 		if v {
 			return "1", nil
