@@ -849,9 +849,9 @@ func (i *Inventory) ApplySelectors() error {
 			for _, selector := range selectors {
 				if host.MatchesSelector(selector) {
 					group.Hosts = append(group.Hosts, hostID)
-                                        if !slices.Contains(host.Groups, groupName) {
-                                                host.Groups = append(host.Groups, groupName)
-                                        }
+					if !slices.Contains(host.Groups, groupName) {
+						host.Groups = append(host.Groups, groupName)
+					}
 					matchedHosts++
 					break
 				}
@@ -1037,6 +1037,7 @@ func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source str
 	sourceText := string(data)
 
 	inventoryCount := 0
+	invalidKind := ""
 	for {
 		var config InventoryConfig
 		if err := decoder.Decode(&config); err != nil {
@@ -1047,6 +1048,11 @@ func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source str
 		}
 
 		if config.Kind != "Inventory" {
+			if config.Kind != "" && config.Kind != "Playbook" {
+				if invalidKind == "" {
+					invalidKind = config.Kind
+				}
+			}
 			continue // Skip non-inventory documents
 		}
 
@@ -1057,6 +1063,10 @@ func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source str
 			return fmt.Errorf("failed to add inventory config %s: %w", config.Metadata.Name, err)
 		}
 		inventoryCount++
+	}
+
+	if inventoryCount == 0 && invalidKind != "" {
+		return diagnostic.InventoryInvalidKindError(source, invalidKind, 1, sourceText)
 	}
 
 	if inventoryCount > 0 {

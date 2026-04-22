@@ -34,6 +34,7 @@ const (
 	ErrCodeInventoryValidation   = "E202"
 	ErrCodeInventoryNoHosts      = "E203"
 	ErrCodeInventoryInvalidGroup = "E204"
+	ErrCodeInventoryInvalidKind  = "E205"
 
 	// Connection errors (E300-E399)
 	ErrCodeConnectionFailed      = "E300"
@@ -377,6 +378,15 @@ func InventoryNotFoundError(inventoryName string) *Diagnostic {
 	return NewError(ErrCodeInventoryNotFound, fmt.Sprintf("inventory '%s' not found", inventoryName)).
 		WithHelp("Check that the inventory file exists and the path is correct. Use --inventories flag to specify inventory files.").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md")
+}
+
+func InventoryInvalidKindError(filename string, kind string, line int, source string) *Diagnostic {
+	return NewError(ErrCodeInventoryInvalidKind, fmt.Sprintf("invalid kind: %s", kind)).
+		WithLocation(Location{File: filename, Line: line, Column: 1}).
+		WithSource(source).
+		WithNote("The 'kind' field must be 'Inventory' for inventory files.").
+		WithHelp("Change 'kind: " + kind + "' to 'kind: Inventory'").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#inventory-format")
 }
 
 func InventoryParseError(filename string, err error, source string) *Diagnostic {
