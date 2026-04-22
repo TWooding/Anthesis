@@ -1,9 +1,9 @@
 # Selectors
 
-Selectors in Anthesis provide a powerful way to filter and target hosts based on their attributes, metadata, or tags. They are fundamentally simple string expressions evaluated against the properties of each host.
+Selectors in Anthesis provide a powerful way to filter and target hosts based on their attributes, metadata, tags, or group membership. They are fundamentally simple string expressions evaluated against the properties of each host.
 
 ## Where to Use Selectors
-Selectors are primarily used within an Inventory, particularly when defining **groups**. 
+Selectors are primarily used within an Inventory, particularly when defining **groups**.
 
 ## Syntax Overview
 A selector is an expression with a `key`, an `operator`, and a `value`.
@@ -11,6 +11,12 @@ A selector is an expression with a `key`, an `operator`, and a `value`.
 Supported operators:
 - `=` : Equality (e.g. `role=web`)
 - `!=` : Inequality (e.g. `environment!=production`)
+
+Supported selector keys include:
+- Standard host fields: `id`, `address`, `user`, `auth_method`
+- Group membership: `group`
+- Host tags: any arbitrary tag key defined under `tags`
+- Host metadata: any key defined under `metadata` (or `vars`)
 
 ### Examples
 

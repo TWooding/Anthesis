@@ -134,7 +134,7 @@ steps:
   # Check multiple conditions
   - name: prod-linux
     module: service
-    when: "facts.os == 'Linux' && facts.environment == 'production'"
+    when: "facts.os == 'Linux' && facts.os_family == 'Linux'"
     config:
       name: nginx
       state: started

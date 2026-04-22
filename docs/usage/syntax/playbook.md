@@ -22,10 +22,10 @@ steps:
 ```
 
 **Required fields:**
-- `apiVersion`: Must be `anthesis/v1`
-- `kind`: Must be `Playbook`
+- `apiVersion`: Recommended `anthesis/v1` for explicit validation, but optional when the document structure is unambiguous.
+- `kind`: Recommended `Playbook` for explicit documents; playbooks may omit `kind` if the document otherwise matches structure.
 - `metadata.name`: Unique playbook name
-- `metadata.version`: Semantic version string (quoted)
+- `metadata.version`: Semantic version string
 - `metadata.labels`: (Optional) Map of label key-pairs
 - `targets`: List of inventory names, hostnames, or group names
 - `steps`: List of tasks to execute
@@ -33,13 +33,13 @@ steps:
 ## Complete Playbook Structure
 
 ```yaml
-apiVersion: anthesis/v1              # Always "anthesis/v1"
-kind: Playbook                       # Always "Playbook"
+apiVersion: anthesis/v1              # Recommended "anthesis/v1"
+kind: Playbook                       # Recommended "Playbook"
 
 metadata:
   name: playbook-name                # Lowercase, hyphens allowed
-  version: "1.0.0"                   # Must be quoted
-  description: "What this does"      # Required for documentation
+  version: "1.0.0"                   # Recommended to use a semantic version string
+  description: "What this does"      # Optional, but useful for documentation
   labels:                            # Optional: For querying/organization
     environment: production
     team: devops

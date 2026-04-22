@@ -16,20 +16,21 @@ hosts:
 ```
 
 **Required fields:**
-- `apiVersion`: Must be `anthesis/v1`
+- `apiVersion`: Recommended `anthesis/v1` for explicit documents
 - `kind`: Must be `Inventory`
 - `metadata.name`: Unique name for this inventory
-- `metadata.description`: Description of this inventory
+- `metadata.description`: Optional description of this inventory
 - `hosts`: List of hosts
 - `hosts[].hostname`: Unique identifier for the host (range expansion supported: `host-[01..05]`)
 - `hosts[].address`: IP address or hostname
-- `hosts[].user`: SSH/WinRM username
+- `hosts[].user`: Optional SSH/WinRM username
 - `hosts[].connector_type`: ssh, winrm, or local (optional; defaults to `ssh` when omitted)
 - `hosts[].auth_method`: ssh_key, password, or agent
 - `hosts[].key_file`: Path to SSH key file (if ssh_key auth)
 - `hosts[].password`: Optional password for auth_method password
 - `hosts[].sudo_password`: Optional sudo elevation password
 - `hosts[].tags`: Optional key/value tags for selector matching
+- `hosts[].metadata` / `hosts[].vars`: Optional custom host metadata
 - `hosts[].groups`: Optional list of group names for explicit grouping
 
 ## Complete Inventory Structure
@@ -40,7 +41,7 @@ kind: Inventory
 
 metadata:
   name: production-env               # Inventory name
-  description: "Prod servers"        # Required: Description
+  description: "Prod servers"        # Optional description
   version: "1.0.0"                   # Optional
   labels:                            # Optional: For filtering
     environment: production

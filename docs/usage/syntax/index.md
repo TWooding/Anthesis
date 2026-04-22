@@ -34,10 +34,10 @@ hosts:
 ```
 
 **Required fields:**
-- `apiVersion`: Must be `anthesis/v1`
+- `apiVersion`: Recommended `anthesis/v1` for explicit documents
 - `kind`: Must be `Inventory`
 - `metadata.name`: Unique inventory name
-- `metadata.description`: Description of this inventory
+- `metadata.description`: Optional description of this inventory
 - `hosts`: List of hosts
 - `hosts[].hostname`: Unique identifier for the host (can use range syntax `[start..end]`)
 - `hosts[].address`: IP address or hostname
@@ -55,7 +55,7 @@ kind: Inventory
 
 metadata:
   name: production-env               # Inventory name
-  description: "Prod servers"        # Required: Description
+  description: "Prod servers"        # Optional description
   version: "1.0.0"                   # Optional
   labels:                            # Optional: For filtering
     environment: production
@@ -137,7 +137,7 @@ Use `vars` at playbook-level, inventory-level, or host-level. User-defined varia
 
 ### Basics Checklist
 
-- Always include `apiVersion: anthesis/v1` and `kind: Playbook`.
+- Prefer `apiVersion: anthesis/v1` and `kind: Playbook` for explicit documents.
 - Use valid `module` values and their `config` blocks.
 - Use `targets` to select inventories/groups/hosts.
 - Use glob patterns in `file` module paths for multi-target operations.
