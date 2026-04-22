@@ -197,7 +197,7 @@ func (p *Playbook) Validate() error {
 	}
 	for i, target := range p.Targets {
 		if target == "" {
-			return fmt.Errorf("target[%d] cannot be empty", i)
+			return diagnostic.PlaybookEmptyTargetError(filename, i, source)
 		}
 	}
 	if len(p.Steps) == 0 {
@@ -208,15 +208,11 @@ func (p *Playbook) Validate() error {
 	seenSteps := make(map[string]bool)
 	for _, step := range p.Steps {
 		if err := step.Validate(); err != nil {
-			return diagnostic.NewError(diagnostic.ErrCodePlaybookValidation, err.Error()).
-				WithLocation(diagnostic.Location{File: filename}).
-				WithSource(source)
+			return diagnostic.PlaybookValidationError(filename, err.Error(), source)
 		}
 		if step.Name != "" {
 			if seenSteps[step.Name] {
-				return diagnostic.NewError(diagnostic.ErrCodePlaybookValidation, fmt.Sprintf("duplicate step name: '%s'", step.Name)).
-					WithLocation(diagnostic.Location{File: filename}).
-					WithSource(source).
+				return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("duplicate step name: '%s'", step.Name), source).
 					WithHelp("Step names must be unique within a playbook to ensure reliable logging and referencing in 'depends_on'.")
 			}
 			seenSteps[step.Name] = true

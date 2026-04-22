@@ -1082,7 +1082,7 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 
 	name := config.Metadata.Name
 	if name == "" {
-		return diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, "inventory metadata.name is required").
+		return diagnostic.InventoryValidationError("", "inventory metadata.name is required", "").
 			WithHelp("Add a name under metadata. Example:\nmetadata:\n  name: my-inventory")
 	}
 

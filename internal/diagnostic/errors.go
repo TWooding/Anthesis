@@ -123,6 +123,22 @@ func PlaybookNoTargetsError(filename string, source string) *Diagnostic {
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#complete-playbook-structure")
 }
 
+func PlaybookEmptyTargetError(filename string, index int, source string) *Diagnostic {
+	return NewError(ErrCodePlaybookEmptyTarget, fmt.Sprintf("target[%d] cannot be empty", index)).
+		WithLocation(Location{File: filename, Line: 1, Column: 1}).
+		WithSource(source).
+		WithHelp("Remove blank target entries from the playbook. Targets must be inventory names, groups, host IDs, or 'localhost'.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#complete-playbook-structure")
+}
+
+func PlaybookValidationError(filename string, reason string, source string) *Diagnostic {
+	return NewError(ErrCodePlaybookValidation, fmt.Sprintf("playbook validation failed: %s", reason)).
+		WithLocation(Location{File: filename, Line: 1, Column: 1}).
+		WithSource(source).
+		WithHelp("Review the playbook structure and step validation errors. Ensure required fields are present and step names are unique.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#complete-playbook-structure")
+}
+
 func PlaybookNoStepsError(filename string, source string) *Diagnostic {
 	return NewError(ErrCodePlaybookNoSteps, "playbook has no steps defined").
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
@@ -280,6 +296,17 @@ func ModuleInvalidStateError(moduleName, state string, validStates []string) *Di
 		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
 }
 
+func ModuleExecutionError(moduleName, hostID string, err error) *Diagnostic {
+	message := fmt.Sprintf("execution failed for module '%s' on host '%s'", moduleName, hostID)
+	diag := NewError(ErrCodeModuleExecution, message).
+		WithHelp("Review module runtime errors and confirm the target host configuration.").
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
+	if err != nil {
+		diag.WithNote(fmt.Sprintf("Error: %v", err))
+	}
+	return diag
+}
+
 // Connection Errors
 
 func ConnectionFailedError(hostID, connType string, err error) *Diagnostic {
@@ -312,6 +339,26 @@ func ConnectionAuthError(hostID, authMethod string) *Diagnostic {
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication")
 }
 
+func ConnectionHostKeyError(hostID, expectedKey string) *Diagnostic {
+	return NewError(ErrCodeConnectionHostKey, fmt.Sprintf("host key mismatch for host '%s'", hostID)).
+		WithNote(fmt.Sprintf("Expected host key: %s", expectedKey)).
+		WithHelp("Verify the server's SSH host key or update your known_hosts file if the host key has changed.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#ssh-host-key-verification")
+}
+
+func ConnectionClosedError(hostID, context string) *Diagnostic {
+	return NewError(ErrCodeConnectionClosed, fmt.Sprintf("connection closed for host '%s'", hostID)).
+		WithNote(context).
+		WithHelp("Verify network stability and retry the operation.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md")
+}
+
+func ConnectionUnsupportedError(connType, hostID string) *Diagnostic {
+	return NewError(ErrCodeConnectionUnsupported, fmt.Sprintf("unsupported connection type '%s' for host '%s'", connType, hostID)).
+		WithHelp("Use a supported connector type such as SSH or WinRM.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md")
+}
+
 func ConnectionTimeoutError(hostID string, timeout string) *Diagnostic {
 	return NewError(ErrCodeConnectionTimeout, fmt.Sprintf("connection to host '%s' timed out", hostID)).
 		WithNote(fmt.Sprintf("Timeout: %s", timeout)).
@@ -325,6 +372,19 @@ func ExecutionFailedError(moduleName, hostID string, err error) *Diagnostic {
 	return NewError(ErrCodeExecutionFailed, fmt.Sprintf("execution failed for module '%s' on host '%s'", moduleName, hostID)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Review the module configuration and ensure all required fields are present and valid.").
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
+}
+
+func ExecutionTimeoutError(moduleName, hostID, duration string) *Diagnostic {
+	return NewError(ErrCodeExecutionTimeout, fmt.Sprintf("execution timed out for module '%s' on host '%s'", moduleName, hostID)).
+		WithNote(fmt.Sprintf("Timeout: %s", duration)).
+		WithHelp("Increase the timeout or confirm the remote operation can finish in the configured time window.").
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
+}
+
+func ExecutionPermissionError(moduleName, hostID string) *Diagnostic {
+	return NewError(ErrCodeExecutionPermission, fmt.Sprintf("permission denied when executing module '%s' on host '%s'", moduleName, hostID)).
+		WithHelp("Ensure the remote account has sufficient privileges to perform the requested action.").
 		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
 }
 
@@ -411,6 +471,21 @@ func InventoryParseError(filename string, err error, source string) *Diagnostic 
 		WithNote(fmt.Sprintf("Parse error: %v", err)).
 		WithHelp("Check your inventory YAML syntax and structure.").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#inventory-format")
+}
+
+func InventoryValidationError(filename string, reason string, source string) *Diagnostic {
+	return NewError(ErrCodeInventoryValidation, fmt.Sprintf("inventory validation failed: %s", reason)).
+		WithLocation(Location{File: filename, Line: 1, Column: 1}).
+		WithSource(source).
+		WithHelp("Review inventory metadata and group/host definitions.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#inventory-format")
+}
+
+func InventoryInvalidGroupError(inventoryName, groupName string, source string) *Diagnostic {
+	return NewError(ErrCodeInventoryInvalidGroup, fmt.Sprintf("group '%s' not found in inventory '%s'", groupName, inventoryName)).
+		WithSource(source).
+		WithHelp("Verify that the group exists in the inventory or update the target to a valid group name.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#group-selectors")
 }
 
 func InventoryNoHostsError(inventoryName string) *Diagnostic {
