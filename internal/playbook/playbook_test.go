@@ -271,6 +271,58 @@ steps:
 	}
 }
 
+func TestLoadFromFileAllowMissingTargets(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "playbook_test_allow_targets_*.yaml")
+	require.NoError(t, err)
+	defer os.Remove(tmpFile.Name())
+
+	yaml := `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-playbook
+  version: "1.0.0"
+steps:
+  - module: debug
+    config:
+      message: "test"
+`
+
+	_, err = tmpFile.WriteString(yaml)
+	require.NoError(t, err)
+	require.NoError(t, tmpFile.Close())
+
+	pb, err := LoadFromFileAllowMissingTargets(tmpFile.Name())
+	require.NoError(t, err)
+	require.NotNil(t, pb)
+	assert.Nil(t, pb.Targets)
+
+	// explicit empty targets must still be invalid
+	tmpFile2, err := os.CreateTemp("", "playbook_test_empty_targets_*.yaml")
+	require.NoError(t, err)
+	defer os.Remove(tmpFile2.Name())
+
+	yamlEmptyTargets := `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-playbook
+  version: "1.0.0"
+targets: []
+steps:
+  - module: debug
+    config:
+      message: "test"
+`
+
+	_, err = tmpFile2.WriteString(yamlEmptyTargets)
+	require.NoError(t, err)
+	require.NoError(t, tmpFile2.Close())
+
+	pb2, err := LoadFromFileAllowMissingTargets(tmpFile2.Name())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "playbook has no targets defined")
+	assert.Nil(t, pb2)
+}
+
 func TestStepValidation(t *testing.T) {
 	tests := []struct {
 		name    string

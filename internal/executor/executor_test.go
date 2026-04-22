@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/inventory"
@@ -34,6 +35,49 @@ func (d *dummyManager) Type() connector.ConnectionType      { return connector.C
 // The error message includes the configuration it received so that we can
 // distinguish between hosts in tests.
 type failingModule struct{}
+
+type dummyConnection struct{}
+
+func (d *dummyConnection) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
+	return &connector.CommandResult{ExitCode: 0, Stdout: "ok"}, nil
+}
+
+func (d *dummyConnection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
+	return &connector.CommandResult{ExitCode: 0, Stdout: "ok"}, nil
+}
+
+func (d *dummyConnection) CopyFile(ctx context.Context, localPath string, remotePath string, mode os.FileMode) error {
+	return nil
+}
+
+func (d *dummyConnection) Close() error  { return nil }
+func (d *dummyConnection) Host() string  { return "host1" }
+func (d *dummyConnection) User() string  { return "test" }
+func (d *dummyConnection) IsAlive() bool { return true }
+
+type dummyConnectionManager struct{}
+
+func (d *dummyConnectionManager) Connect(ctx context.Context, config connector.ConnectionConfig) (connector.Connection, error) {
+	return &dummyConnection{}, nil
+}
+func (d *dummyConnectionManager) GetConnection(hostID string) (connector.Connection, error) {
+	return &dummyConnection{}, nil
+}
+func (d *dummyConnectionManager) CloseConnection(hostID string) error { return nil }
+func (d *dummyConnectionManager) CloseAll() error                     { return nil }
+func (d *dummyConnectionManager) Type() connector.ConnectionType      { return connector.ConnectionTypeSSH }
+
+type noopModule struct{}
+
+func (m *noopModule) Name() string    { return "noop" }
+func (m *noopModule) Version() string { return "0.0" }
+func (m *noopModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
+	return &module.ApplyResult{Changed: false, Message: "noop"}, nil
+}
+func (m *noopModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
+	return &module.PlanResult{WillChange: false}, nil
+}
+func (m *noopModule) Validate(config any) error { return nil }
 
 func (m *failingModule) Name() string    { return "fail" }
 func (m *failingModule) Version() string { return "0.0" }
@@ -135,4 +179,50 @@ func TestTargetResolver_Resolve_DisallowLocalByHostName(t *testing.T) {
 	_, err = resolver.Resolve(&playbook.Playbook{Targets: []string{hostname}})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "disallow_local")
+}
+
+func TestExecutePlaybookStep_InheritsParentTargetsWhenChildOmitsTargets(t *testing.T) {
+	reg := module.NewRegistry()
+	_ = reg.Register("noop", &noopModule{})
+
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	err := invMgr.AddInventoryConfig(&inventory.InventoryConfig{
+		Metadata: inventory.Metadata{Name: "test-inv"},
+		Hosts: []inventory.Host{{
+			ID:            "host1",
+			Address:       "192.0.2.1",
+			Port:          22,
+			User:          "test",
+			ConnectorType: string(connector.ConnectionTypeSSH),
+		}},
+	})
+	require.NoError(t, err)
+
+	exec := New(logger.New(), invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyConnectionManager{},
+	}, 1, false)
+
+	tmpFile, err := os.CreateTemp("", "child_playbook_*.yaml")
+	require.NoError(t, err)
+	defer os.Remove(tmpFile.Name())
+
+	yaml := `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: child-playbook
+  version: "1.0.0"
+steps:
+  - module: noop
+    config:
+      key: value
+`
+
+	_, err = tmpFile.WriteString(yaml)
+	require.NoError(t, err)
+	require.NoError(t, tmpFile.Close())
+
+	result := exec.executePlaybookStep(context.Background(), playbook.Step{Playbook: tmpFile.Name()}, []*inventory.Host{{ID: "host1"}}, tmpFile.Name())
+
+	assert.True(t, result.Success)
+	assert.NoError(t, result.Error)
 }

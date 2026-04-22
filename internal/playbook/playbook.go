@@ -13,15 +13,16 @@ import (
 
 // Playbook represents the main configuration structure
 type Playbook struct {
-	APIVersion string                 `yaml:"apiVersion,omitempty"`
-	Kind       string                 `yaml:"kind,omitempty"`
-	Metadata   Metadata               `yaml:"metadata" validate:"required"`
-	Vars       map[string]interface{} `yaml:"vars,omitempty"`
-	Targets    []string               `yaml:"targets" validate:"required,dive,required"`
-	Parallel   int                    `yaml:"parallel,omitempty"`
-	Steps      []Step                 `yaml:"steps" validate:"required,dive"`
-	Filename   string                 // internal: source filename for error reporting
-	source     []byte                 // internal: source content for error reporting
+	APIVersion          string                 `yaml:"apiVersion,omitempty"`
+	Kind                string                 `yaml:"kind,omitempty"`
+	Metadata            Metadata               `yaml:"metadata" validate:"required"`
+	Vars                map[string]interface{} `yaml:"vars,omitempty"`
+	Targets             []string               `yaml:"targets" validate:"required,dive,required"`
+	Parallel            int                    `yaml:"parallel,omitempty"`
+	Steps               []Step                 `yaml:"steps" validate:"required,dive"`
+	Filename            string                 // internal: source filename for error reporting
+	source              []byte                 // internal: source content for error reporting
+	allowMissingTargets bool                   // internal: allow a playbook with no targets when inheriting from parent
 }
 
 // Metadata contains playbook metadata
@@ -46,6 +47,15 @@ type Step struct {
 
 // LoadFromFile loads a playbook from a YAML file
 func LoadFromFile(filename string) (*Playbook, error) {
+	return loadFromFile(filename, false)
+}
+
+// LoadFromFileAllowMissingTargets loads a child playbook and allows omitted targets.
+func LoadFromFileAllowMissingTargets(filename string) (*Playbook, error) {
+	return loadFromFile(filename, true)
+}
+
+func loadFromFile(filename string, allowMissingTargets bool) (*Playbook, error) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file %s: %w", filename, err)
@@ -54,7 +64,7 @@ func LoadFromFile(filename string) (*Playbook, error) {
 	// Use a stable, user-facing filename in diagnostics.
 	// For logs and diagnostics, basenames are usually clearer than full paths.
 	sourceName := filepath.Base(filename)
-	pb, err := LoadFromBytesWithSource(data, sourceName)
+	pb, err := loadFromBytesWithSource(data, sourceName, allowMissingTargets)
 	if err != nil {
 		return nil, err
 	}
@@ -66,12 +76,16 @@ func LoadFromFile(filename string) (*Playbook, error) {
 
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
-	return LoadFromBytesWithSource(data, "playbook.yaml")
+	return loadFromBytesWithSource(data, "playbook.yaml", false)
 }
 
 // LoadFromBytesWithSource loads a playbook from YAML bytes and uses sourceName for diagnostics.
 // sourceName should be something user-facing (e.g. a filename, "<input>", or a database identifier).
 func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) {
+	return loadFromBytesWithSource(data, sourceName, false)
+}
+
+func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets bool) (*Playbook, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	source := string(data)
 	invalidKind := ""
@@ -110,7 +124,9 @@ func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) 
 				continue
 			}
 			if _, ok := docMap["targets"]; !ok {
-				continue
+				if !allowMissingTargets {
+					continue
+				}
 			}
 			if _, ok := docMap["steps"]; !ok {
 				continue
@@ -126,6 +142,7 @@ func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) 
 		var pb Playbook
 		pb.source = data
 		pb.Filename = sourceName
+		pb.allowMissingTargets = allowMissingTargets
 
 		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
 		if err := decoder2.Decode(&pb); err != nil {
@@ -170,7 +187,13 @@ func (p *Playbook) Validate() error {
 		return diagnostic.PlaybookMissingFieldError(filename, "metadata.version", source)
 	}
 	if len(p.Targets) == 0 {
-		return diagnostic.PlaybookNoTargetsError(filename, source)
+		// Allow nil targets when the playbook is loaded as a nested child and
+		// target inheritance is explicitly enabled.
+		if p.allowMissingTargets && p.Targets == nil {
+			// Child playbook will inherit the parent targets later during execution.
+		} else {
+			return diagnostic.PlaybookNoTargetsError(filename, source)
+		}
 	}
 	for i, target := range p.Targets {
 		if target == "" {

@@ -194,6 +194,25 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			stepName = moduleConfig.Module
 		}
 
+		// If this is a nested playbook step instead of a module:
+		if moduleConfig.Playbook != nil && moduleConfig.Module == "" {
+			// Calculate empty plan for each host to maintain structure
+			hostPlans := make(map[string]HostPlan)
+			for _, host := range hosts {
+				hostPlans[host.ID] = HostPlan{
+					Changes:    []string{"Nested playbook execution (changes unknown during plan)"},
+					WillChange: true,
+				}
+			}
+
+			plan.Modules = append(plan.Modules, PlannedModule{
+				Name:      stepName,
+				Type:      "playbook",
+				HostPlans: hostPlans,
+			})
+			continue
+		}
+
 		mod, err := e.registry.Get(moduleConfig.Module)
 		if err != nil {
 			diag := diagnostic.ModuleNotFoundError(moduleConfig.Module, stepName, e.registry.List())
@@ -617,6 +636,14 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		ConnectorType: connType,
 	}
 
+	if config.Port == 0 {
+		if connType == connector.ConnectionTypeSSH {
+			config.Port = 22
+		} else if connType == connector.ConnectionTypeWinRM {
+			config.Port = 5985
+		}
+	}
+
 	if connType == connector.ConnectionTypeSSH {
 		if host.KeyFile != "" {
 			expanded := host.KeyFile
@@ -722,6 +749,14 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 		Password:      decryptedPassword,
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
+	}
+
+	if config.Port == 0 {
+		if connType == connector.ConnectionTypeSSH {
+			config.Port = 22
+		} else if connType == connector.ConnectionTypeWinRM {
+			config.Port = 5985
+		}
 	}
 
 	if connType == connector.ConnectionTypeSSH {

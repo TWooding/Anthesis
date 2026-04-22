@@ -36,7 +36,7 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 		path = filepath.Join(filepath.Dir(parentFile), path)
 	}
 
-	childPb, err := playbook.LoadFromFile(path)
+	childPb, err := playbook.LoadFromFileAllowMissingTargets(path)
 	if err != nil {
 		return ModuleResult{
 			StepName:   stepName,
@@ -49,6 +49,23 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 
 	if childPb.Vars == nil {
 		childPb.Vars = make(map[string]interface{})
+	}
+
+	// If the child playbook omitted targets entirely, inherit the active parent hosts.
+	if len(childPb.Targets) == 0 && childPb.Targets == nil {
+		if len(activeParentHosts) == 0 {
+			return ModuleResult{
+				StepName:   stepName,
+				ModuleName: "playbook",
+				Success:    false,
+				Error:      fmt.Errorf("nested playbook omitted targets and no parent targets are available to inherit"),
+				Message:    "Nested playbook omitted targets and no parent targets are available to inherit",
+			}
+		}
+		childPb.Targets = make([]string, len(activeParentHosts))
+		for i, host := range activeParentHosts {
+			childPb.Targets[i] = host.ID
+		}
 	}
 	for k, v := range ref.Vars {
 		childPb.Vars[k] = v
