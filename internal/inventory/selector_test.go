@@ -1,8 +1,10 @@
 package inventory
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -62,6 +64,13 @@ func TestParseSelector(t *testing.T) {
 			if tt.expectError {
 				if err == nil {
 					t.Errorf("expected error but got none")
+				}
+				var diag *diagnostic.Diagnostic
+				if !errors.As(err, &diag) {
+					t.Errorf("expected diagnostic error but got %T", err)
+				}
+				if diag.Code != diagnostic.ErrCodeInventoryValidation {
+					t.Errorf("expected diagnostic code %s, got %s", diagnostic.ErrCodeInventoryValidation, diag.Code)
 				}
 				return
 			}

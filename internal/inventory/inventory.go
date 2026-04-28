@@ -185,7 +185,9 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	switch h.ConnectorType {
 	case string(connector.ConnectionTypeSSH), string(connector.ConnectionTypeWinRM), string(connector.ConnectionTypeLocal):
 	default:
-		return fmt.Errorf("unsupported connector_type: %s", h.ConnectorType)
+		return diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("unsupported connector_type: %s", h.ConnectorType)).
+			WithHelp("Supported connector types are 'ssh', 'winrm', and 'local'.").
+			WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#host-fields")
 	}
 
 	if groupsRaw, ok := raw["groups"]; ok {
@@ -413,7 +415,8 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 	case nil:
 		// empty or unspecified
 	default:
-		return fmt.Errorf("invalid hosts format, expected list or map")
+		return diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "invalid hosts format, expected list or map").
+			WithHelp("The 'hosts' field should be either a list of host definitions or a map where keys are hostnames.")
 	}
 
 	if len(rawHostsList) > 0 {
@@ -518,13 +521,15 @@ func expandHostRange(s string) ([]string, error) {
 	startIdx := strings.Index(s, "[")
 	endIdx := strings.Index(s, "]")
 	if startIdx == -1 || endIdx == -1 || startIdx > endIdx {
-		return nil, fmt.Errorf("invalid range syntax")
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "invalid range syntax").
+			WithHelp("Range syntax should be 'prefix-[start..end]'. Example: 'web-[01..10]'")
 	}
 	prefix := s[:startIdx]
 	rangePart := s[startIdx+1 : endIdx]
 	parts := strings.SplitN(rangePart, "..", 2)
 	if len(parts) != 2 {
-		return nil, fmt.Errorf("invalid range format, expected 'start..end'")
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "invalid range format, expected 'start..end'").
+			WithHelp("Use '..' to separate start and end of range. Example: '[01..10]'")
 	}
 	startStr := strings.TrimSpace(parts[0])
 	endPart := strings.TrimSpace(parts[1])
@@ -535,24 +540,27 @@ func expandHostRange(s string) ([]string, error) {
 		endStr = strings.TrimSpace(endParts[0])
 		stepStr := strings.TrimSpace(endParts[1])
 		if stepStr == "" {
-			return nil, fmt.Errorf("invalid range format, missing step value")
+			return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "invalid range format, missing step value").
+				WithHelp("If using a step, provide a number after the colon. Example: '[01..10:2]'")
 		}
 		parsedStep, err := strconv.Atoi(stepStr)
 		if err != nil || parsedStep <= 0 {
-			return nil, fmt.Errorf("invalid step value: %s", stepStr)
+			return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, fmt.Sprintf("invalid step value: %s", stepStr)).
+				WithHelp("Step must be a positive integer.")
 		}
 		step = parsedStep
 	}
 	start, err := strconv.Atoi(startStr)
 	if err != nil {
-		return nil, fmt.Errorf("invalid start number: %s", startStr)
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, fmt.Sprintf("invalid start number: %s", startStr))
 	}
 	end, err := strconv.Atoi(endStr)
 	if err != nil {
-		return nil, fmt.Errorf("invalid end number: %s", endStr)
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, fmt.Sprintf("invalid end number: %s", endStr))
 	}
 	if start > end {
-		return nil, fmt.Errorf("start cannot be greater than end")
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "start cannot be greater than end").
+			WithHelp(fmt.Sprintf("Ensure start value (%d) is less than or equal to end value (%d).", start, end))
 	}
 	padLen := 0
 	if len(startStr) > 1 || len(endStr) > 1 {
@@ -631,14 +639,16 @@ type Selector struct {
 func ParseSelector(selectorStr string) (*Selector, error) {
 	selectorStr = strings.TrimSpace(selectorStr)
 	if selectorStr == "" {
-		return nil, fmt.Errorf("selector cannot be empty")
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, "selector cannot be empty").
+			WithHelp("Provide a selector in 'key=value' or 'key!=value' format. Example: 'id=host1'")
 	}
 
 	// Support "=" and "!=" operators for now
 	if strings.Contains(selectorStr, "!=") {
 		parts := strings.SplitN(selectorStr, "!=", 2)
 		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid selector format: %s", selectorStr)
+			return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("invalid selector format: %s", selectorStr)).
+				WithHelp("Use 'key!=value' for inequality selectors.")
 		}
 		return &Selector{
 			Key:      strings.TrimSpace(parts[0]),
@@ -650,7 +660,8 @@ func ParseSelector(selectorStr string) (*Selector, error) {
 	if strings.Contains(selectorStr, "=") {
 		parts := strings.SplitN(selectorStr, "=", 2)
 		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid selector format: %s", selectorStr)
+			return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("invalid selector format: %s", selectorStr)).
+				WithHelp("Use 'key=value' for equality selectors.")
 		}
 		return &Selector{
 			Key:      strings.TrimSpace(parts[0]),
@@ -659,7 +670,8 @@ func ParseSelector(selectorStr string) (*Selector, error) {
 		}, nil
 	}
 
-	return nil, fmt.Errorf("invalid selector format: %s (expected 'key=value' or 'key!=value')", selectorStr)
+	return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("invalid selector format: %s (expected 'key=value' or 'key!=value')", selectorStr)).
+		WithHelp("Ensure your selector includes either '=' or '!='. Example: 'group=web'")
 }
 
 // MatchesSelector checks if a host matches the given selector
@@ -790,7 +802,7 @@ func (i *Inventory) GetHostsByGroup(groupName string) ([]*Host, error) {
 
 	group, exists := i.groups[groupName]
 	if !exists {
-		return nil, fmt.Errorf("group %s not found", groupName)
+		return nil, diagnostic.InventoryInvalidGroupError(i.metadata.Name, groupName, "")
 	}
 
 	hosts := make([]*Host, 0, len(group.Hosts))

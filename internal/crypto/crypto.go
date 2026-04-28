@@ -6,8 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
 	"strings"
+
+	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
 const credentialCipherPrefix = "enc:v1:"
@@ -24,17 +25,20 @@ func EncryptCredential(secret, plain string) (string, error) {
 	key := deriveCredentialKey(secret)
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher: %w", err)
+		return "", diagnostic.NewError("E600", "failed to initialize credential cipher").
+			WithNote(err.Error())
 	}
 
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher mode: %w", err)
+		return "", diagnostic.NewError("E601", "failed to initialize credential cipher mode").
+			WithNote(err.Error())
 	}
 
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
-		return "", fmt.Errorf("failed to generate credential nonce: %w", err)
+		return "", diagnostic.NewError("E602", "failed to generate credential nonce").
+			WithNote(err.Error())
 	}
 
 	ciphertext := gcm.Seal(nil, nonce, []byte(plain), nil)
@@ -54,29 +58,36 @@ func DecryptCredential(secret, stored string) (string, error) {
 	encoded := strings.TrimPrefix(stored, credentialCipherPrefix)
 	payload, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return "", fmt.Errorf("failed to decode encrypted credential: %w", err)
+		return "", diagnostic.NewError("E603", "failed to decode encrypted credential").
+			WithNote(err.Error()).
+			WithHelp("The encrypted credential format is invalid or corrupted.")
 	}
 
 	key := deriveCredentialKey(secret)
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher: %w", err)
+		return "", diagnostic.NewError("E600", "failed to initialize credential cipher").
+			WithNote(err.Error())
 	}
 
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher mode: %w", err)
+		return "", diagnostic.NewError("E601", "failed to initialize credential cipher mode").
+			WithNote(err.Error())
 	}
 
 	nonceSize := gcm.NonceSize()
 	if len(payload) < nonceSize {
-		return "", fmt.Errorf("encrypted credential payload too short")
+		return "", diagnostic.NewError("E604", "encrypted credential payload too short").
+			WithHelp("The credential payload appears to be truncated or corrupted.")
 	}
 
 	nonce, ciphertext := payload[:nonceSize], payload[nonceSize:]
 	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
-		return "", fmt.Errorf("failed to decrypt credential: %w", err)
+		return "", diagnostic.NewError("E605", "failed to decrypt credential").
+			WithNote(err.Error()).
+			WithHelp("Ensure the encryption secret matches the one used to encrypt the credential.")
 	}
 
 	return string(plain), nil

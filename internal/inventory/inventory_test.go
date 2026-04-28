@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -153,7 +154,12 @@ hosts:
 
 	err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "invalid-connector-test")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported connector_type")
+
+	diag, ok := diagnostic.As(err)
+	require.True(t, ok, "Error should be a diagnostic")
+	assert.Equal(t, diagnostic.ErrCodeInventoryParse, diag.Code)
+	// The underlying validation error is wrapped in a parse error during Load
+	assert.Contains(t, diag.Message, "unsupported connector_type")
 }
 func TestLoadInventoriesFromFile(t *testing.T) {
 	log := logger.New()
