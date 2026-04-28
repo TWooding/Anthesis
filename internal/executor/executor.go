@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -514,9 +513,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			mutex.Unlock()
 
 			// Convert facts struct to map for variable substitution
-			factsMap := make(map[string]interface{})
-			factsJSON, _ := json.Marshal(facts)
-			_ = json.Unmarshal(factsJSON, &factsMap)
+			factsMap := facts.ToMap()
 
 			// Register facts as variables
 			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)

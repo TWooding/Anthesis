@@ -120,8 +120,7 @@ func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, globals map[
 
 // substituteString substitutes {{var.field}} patterns in a string.
 func (vs *VariableSubstitutor) substituteString(s string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
-	start := strings.Index(s, "{{")
-	if start == -1 {
+	if !strings.Contains(s, "{{") {
 		return s, nil
 	}
 

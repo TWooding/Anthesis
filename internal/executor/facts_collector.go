@@ -50,6 +50,28 @@ type SystemFacts struct {
 	User              string `json:"user"`
 }
 
+// ToMap converts SystemFacts to a map[string]interface{} without JSON reflection
+func (f *SystemFacts) ToMap() map[string]interface{} {
+	return map[string]interface{}{
+		"hostname":             f.Hostname,
+		"os":                   f.OS,
+		"os_family":            f.OSFamily,
+		"os_version":           f.OSVersion,
+		"architecture":         f.Architecture,
+		"kernel":               f.Kernel,
+		"distribution":         f.Distribution,
+		"distribution_version": f.DistributionVersion,
+		"ip_address":           f.IPAddress,
+		"mac_address":          f.MACAddress,
+		"cpu_count":            f.CPUCount,
+		"memory_total":         f.MemoryTotal,
+		"disk_total":           f.DiskTotal,
+		"inventory_hostname":   f.InventoryHostname,
+		"connection_type":      f.ConnectionType,
+		"user":                 f.User,
+	}
+}
+
 // CollectFacts gathers system facts from the given host
 func (fc *FactsCollector) CollectFacts(ctx context.Context, host *inventory.Host, conn connector.Connection) (*SystemFacts, error) {
 	facts := &SystemFacts{
@@ -142,46 +164,69 @@ func (fc *FactsCollector) detectOSFamily(ctx context.Context, conn connector.Con
 
 // collectLinuxFacts gathers facts specific to Linux systems
 func (fc *FactsCollector) collectLinuxFacts(ctx context.Context, facts *SystemFacts, conn connector.Connection) (*SystemFacts, error) {
-	// Get hostname
-	if result, err := conn.ExecuteCommand(ctx, "hostname"); err == nil {
-		facts.Hostname = strings.TrimSpace(result.Stdout)
-	}
+	script := `
+echo "###FACTS_START###"
+echo "OS=$(uname -s 2>/dev/null)"
+echo "HOSTNAME=$(hostname 2>/dev/null)"
+echo "KERNEL=$(uname -r 2>/dev/null)"
+echo "ARCH=$(uname -m 2>/dev/null)"
+echo "NPROC=$(nproc 2>/dev/null)"
+echo "MEM=$(free -h 2>/dev/null | grep '^Mem:' | awk '{print $2}')"
+echo "DISK=$(df -h / 2>/dev/null | tail -1 | awk '{print $2}')"
+echo "IP=$(hostname -I 2>/dev/null | awk '{print $1}')"
+echo "###OS_RELEASE###"
+cat /etc/os-release 2>/dev/null
+`
+	result, err := conn.ExecuteCommand(ctx, script)
+	if err == nil && result.ExitCode == 0 {
+		out := result.Stdout
+		lines := strings.Split(out, "\n")
+		osReleaseStarted := false
+		var osReleaseContent strings.Builder
 
-	// Get OS and version from /etc/os-release
-	if result, err := conn.ExecuteCommand(ctx, "cat /etc/os-release"); err == nil {
-		fc.parseOSRelease(strings.TrimSpace(result.Stdout), facts)
-	}
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "###FACTS_START###" {
+				continue
+			}
+			if line == "###OS_RELEASE###" {
+				osReleaseStarted = true
+				continue
+			}
 
-	// Get kernel version
-	if result, err := conn.ExecuteCommand(ctx, "uname -r"); err == nil {
-		facts.Kernel = strings.TrimSpace(result.Stdout)
-	}
+			if osReleaseStarted {
+				osReleaseContent.WriteString(line + "\n")
+				continue
+			}
 
-	// Get architecture
-	if result, err := conn.ExecuteCommand(ctx, "uname -m"); err == nil {
-		facts.Architecture = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get CPU count
-	if result, err := conn.ExecuteCommand(ctx, "nproc"); err == nil {
-		if cpuCount := fc.parseInt(strings.TrimSpace(result.Stdout)); cpuCount > 0 {
-			facts.CPUCount = cpuCount
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 {
+				key, val := parts[0], parts[1]
+				switch key {
+				case "OS":
+					facts.OS = val
+				case "HOSTNAME":
+					facts.Hostname = val
+				case "KERNEL":
+					facts.Kernel = val
+				case "ARCH":
+					facts.Architecture = val
+				case "NPROC":
+					if cpuCount := fc.parseInt(val); cpuCount > 0 {
+						facts.CPUCount = cpuCount
+					}
+				case "MEM":
+					facts.MemoryTotal = val
+				case "DISK":
+					facts.DiskTotal = val
+				case "IP":
+					facts.IPAddress = val
+				}
+			}
 		}
-	}
-
-	// Get memory info
-	if result, err := conn.ExecuteCommand(ctx, "free -h | grep '^Mem:' | awk '{print $2}'"); err == nil {
-		facts.MemoryTotal = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get disk info
-	if result, err := conn.ExecuteCommand(ctx, "df -h / | tail -1 | awk '{print $2}'"); err == nil {
-		facts.DiskTotal = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get IP address
-	if result, err := conn.ExecuteCommand(ctx, "hostname -I | awk '{print $1}'"); err == nil {
-		facts.IPAddress = strings.TrimSpace(result.Stdout)
+		if osReleaseContent.Len() > 0 {
+			fc.parseOSRelease(osReleaseContent.String(), facts)
+		}
 	}
 
 	fc.logger.Debug("Collected Linux system facts", "hostname", facts.Hostname, "distro", facts.Distribution)
@@ -190,48 +235,62 @@ func (fc *FactsCollector) collectLinuxFacts(ctx context.Context, facts *SystemFa
 
 // collectWindowsFacts gathers facts specific to Windows systems
 func (fc *FactsCollector) collectWindowsFacts(ctx context.Context, facts *SystemFacts, conn connector.Connection) (*SystemFacts, error) {
-	facts.OS = "Windows"
+	script := `
+$os = "Windows"
+$osVersionInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+if ($osVersionInfo) {
+    if ($osVersionInfo.Caption) { $os = ($osVersionInfo.Caption -replace 'Microsoft ','') }
+} else {
+    $osVersionInfo = ver
+}
+$hostname = hostname
+$osVersion = if ($osVersionInfo.Caption) { $osVersionInfo.Caption } else { $osVersionInfo }
+$arch = $env:PROCESSOR_ARCHITECTURE
+$nproc = $env:NUMBER_OF_PROCESSORS
+$mem = [Math]::Round((Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2).ToString() + ' GB'
+$disk = [Math]::Round(((Get-PSDrive C).Used + (Get-PSDrive C).Free) / 1GB, 2).ToString() + ' GB'
 
-	// Get hostname
-	if result, err := conn.ExecuteCommand(ctx, "hostname"); err == nil {
-		facts.Hostname = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get Windows version (try to get something more detailed than just ver)
-	if result, err := conn.ExecuteCommand(ctx, "(Get-WmiObject -Class Win32_OperatingSystem).Caption"); err == nil && result.ExitCode == 0 {
-		facts.OSVersion = strings.TrimSpace(result.Stdout)
-	} else if result, err := conn.ExecuteCommand(ctx, "ver"); err == nil {
-		facts.OSVersion = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get architecture
-	if result, err := conn.ExecuteCommand(ctx, "$env:PROCESSOR_ARCHITECTURE"); err == nil {
-		facts.Architecture = strings.TrimSpace(result.Stdout)
-	} else if result, err := conn.ExecuteCommand(ctx, "echo %PROCESSOR_ARCHITECTURE%"); err == nil {
-		facts.Architecture = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get CPU count
-	if result, err := conn.ExecuteCommand(ctx, "$env:NUMBER_OF_PROCESSORS"); err == nil {
-		if cpuCount := fc.parseInt(strings.TrimSpace(result.Stdout)); cpuCount > 0 {
-			facts.CPUCount = cpuCount
+Write-Output "OS=$os"
+Write-Output "HOSTNAME=$hostname"
+Write-Output "OS_VERSION=$osVersion"
+Write-Output "ARCH=$arch"
+Write-Output "NPROC=$nproc"
+Write-Output "MEM=$mem"
+Write-Output "DISK=$disk"
+`
+	result, err := conn.ExecuteCommand(ctx, script)
+	if err == nil && result.ExitCode == 0 {
+		out := result.Stdout
+		lines := strings.Split(out, "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 {
+				key, val := parts[0], parts[1]
+				switch key {
+				case "OS":
+					facts.OS = val
+				case "HOSTNAME":
+					facts.Hostname = val
+				case "OS_VERSION":
+					facts.OSVersion = val
+				case "ARCH":
+					facts.Architecture = val
+				case "NPROC":
+					if cpuCount := fc.parseInt(val); cpuCount > 0 {
+						facts.CPUCount = cpuCount
+					}
+				case "MEM":
+					facts.MemoryTotal = val
+				case "DISK":
+					facts.DiskTotal = val
+				}
+			}
 		}
-	} else if result, err := conn.ExecuteCommand(ctx, "echo %NUMBER_OF_PROCESSORS%"); err == nil {
-		if cpuCount := fc.parseInt(strings.TrimSpace(result.Stdout)); cpuCount > 0 {
-			facts.CPUCount = cpuCount
-		}
-	}
-
-	// Get memory info using PowerShell
-	if result, err := conn.ExecuteCommand(ctx, "([Math]::Round((Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2).ToString() + ' GB')"); err == nil && result.ExitCode == 0 {
-		facts.MemoryTotal = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get disk info using PowerShell
-	if result, err := conn.ExecuteCommand(ctx, "([Math]::Round((Get-PSDrive C).Used / 1GB, 2).ToString() + ' / ' + [Math]::Round((Get-PSDrive C).Used + (Get-PSDrive C).Free / 1GB, 2).ToString() + ' GB')"); err == nil && result.ExitCode == 0 {
-		// Just want the total for now to match MemoryTotal's style
-		if result, err := conn.ExecuteCommand(ctx, "([Math]::Round(((Get-PSDrive C).Used + (Get-PSDrive C).Free) / 1GB, 2).ToString() + ' GB')"); err == nil {
-			facts.DiskTotal = strings.TrimSpace(result.Stdout)
+	} else {
+		// Fallback to simple commands if powershell script fails
+		if result, err := conn.ExecuteCommand(ctx, "hostname"); err == nil {
+			facts.Hostname = strings.TrimSpace(result.Stdout)
 		}
 	}
 
@@ -241,27 +300,38 @@ func (fc *FactsCollector) collectWindowsFacts(ctx context.Context, facts *System
 
 // collectDarwinFacts gathers facts specific to macOS systems
 func (fc *FactsCollector) collectDarwinFacts(ctx context.Context, facts *SystemFacts, conn connector.Connection) (*SystemFacts, error) {
-	facts.OS = "Darwin"
 
-	// Get hostname
-	if result, err := conn.ExecuteCommand(ctx, "hostname"); err == nil {
-		facts.Hostname = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get macOS version
-	if result, err := conn.ExecuteCommand(ctx, "sw_vers -productVersion"); err == nil {
-		facts.OSVersion = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get architecture
-	if result, err := conn.ExecuteCommand(ctx, "uname -m"); err == nil {
-		facts.Architecture = strings.TrimSpace(result.Stdout)
-	}
-
-	// Get CPU count
-	if result, err := conn.ExecuteCommand(ctx, "sysctl -n hw.ncpu"); err == nil {
-		if cpuCount := fc.parseInt(strings.TrimSpace(result.Stdout)); cpuCount > 0 {
-			facts.CPUCount = cpuCount
+	script := `
+echo "OS=Darwin"
+echo "HOSTNAME=$(hostname 2>/dev/null)"
+echo "OS_VERSION=$(sw_vers -productVersion 2>/dev/null)"
+echo "ARCH=$(uname -m 2>/dev/null)"
+echo "NPROC=$(sysctl -n hw.ncpu 2>/dev/null)"
+`
+	result, err := conn.ExecuteCommand(ctx, script)
+	if err == nil && result.ExitCode == 0 {
+		out := result.Stdout
+		lines := strings.Split(out, "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 {
+				key, val := parts[0], parts[1]
+				switch key {
+				case "OS":
+					facts.OS = val
+				case "HOSTNAME":
+					facts.Hostname = val
+				case "OS_VERSION":
+					facts.OSVersion = val
+				case "ARCH":
+					facts.Architecture = val
+				case "NPROC":
+					if cpuCount := fc.parseInt(val); cpuCount > 0 {
+						facts.CPUCount = cpuCount
+					}
+				}
+			}
 		}
 	}
 
