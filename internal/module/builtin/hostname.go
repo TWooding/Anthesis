@@ -49,7 +49,8 @@ func (h *HostnameModule) Validate(config any) error {
 
 	name, ok := cfgMap["name"].(string)
 	if !ok || name == "" {
-		return diagnostic.ModuleValidationError("hostname", "name is required and must be a string")
+		h.logger.Debug("Hostname module validation failed", "name_value", cfgMap["name"], "ok", ok, "is_empty", name == "")
+		return diagnostic.ModuleValidationError("hostname", fmt.Sprintf("name is required and must be a string, got %v", cfgMap["name"]))
 	}
 
 	return nil
