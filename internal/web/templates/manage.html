@@ -1,10 +1,4 @@
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Anthesis - {{.Title}}</title>
+{{ template "header.html" . }}
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -614,28 +608,9 @@
             box-sizing: border-box;
         }
     </style>
-</head>
+    <link rel="stylesheet" href="/static/style.css">
+{{ template "nav.html" . }}
 
-<body>
-    <div class="header">
-        <h1>Anthesis Web Panel</h1>
-        <form action="/logout" method="POST" style="margin: 0;">
-            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-            <button type="submit" class="logout-btn">Logout</button>
-        </form>
-    </div>
-
-    <div class="nav">
-        {{if .CanReadDashboard}}<a href="/">Dashboard</a>{{end}}
-        {{if .CanReadPlaybooks}}<a href="/manage/playbooks">Playbooks</a>{{end}}
-        {{if .CanReadInventory}}<a href="/manage/inventory">Inventory</a>{{end}}
-        {{if .CanReadExecutions}}<a href="/manage/executions">Executions</a>{{end}}
-        {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs">Scheduled Jobs</a>{{end}}
-        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
-    </div>
-
-    <div class="container">
         <div class="content">
             <h2>{{.Title}}</h2>
             {{if eq .Title "Playbook Management"}}
@@ -3330,6 +3305,6 @@ steps:
             }
         }
     </script>
-</body>
+ 
 
-</html>
+ {{ template "footer.html" . }}

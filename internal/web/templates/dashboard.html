@@ -1,58 +1,5 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Anthesis - Management Panel</title>
+{{ template "header.html" . }}
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            background-color: #f4f4f4;
-            margin: 0;
-            padding: 0;
-        }
-        .header {
-            background-color: #007bff;
-            color: white;
-            padding: 1rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        .header h1 {
-            margin: 0;
-        }
-        .logout-btn {
-            background-color: #dc3545;
-            color: white;
-            border: none;
-            padding: 0.5rem 1rem;
-            border-radius: 4px;
-            cursor: pointer;
-        }
-        .logout-btn:hover {
-            background-color: #c82333;
-        }
-        .nav {
-            background-color: #343a40;
-            color: white;
-            padding: 0.5rem;
-        }
-        .nav a {
-            color: white;
-            text-decoration: none;
-            margin-right: 1rem;
-            padding: 0.5rem;
-            border-radius: 4px;
-        }
-        .nav a:hover {
-            background-color: #495057;
-        }
-        .container {
-            max-width: 1200px;
-            margin: 2rem auto;
-            padding: 0 1rem;
-        }
         .stats {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
@@ -137,28 +84,8 @@
             background-color: #545b62;
         }
     </style>
-</head>
-<body>
-    <div class="header">
-        <h1>Anthesis Web Panel</h1>
-        <form action="/logout" method="POST" style="margin: 0;">
-            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-            <button type="submit" class="logout-btn">Logout</button>
-        </form>
-    </div>
-
-    <div class="nav">
-        {{if .CanReadDashboard}}<a href="/">Dashboard</a>{{end}}
-        {{if .CanReadPlaybooks}}<a href="/manage/playbooks">Playbooks</a>{{end}}
-        {{if .CanReadInventory}}<a href="/manage/inventory">Inventory</a>{{end}}
-        {{if .CanReadExecutions}}<a href="/manage/executions">Executions</a>{{end}}
-        {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs">Scheduled Jobs</a>{{end}}
-        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
-    </div>
-
-    <div class="container">
-        <div class="stats">
+{{ template "nav.html" . }}
+    <div class="stats">
             <div class="stat-card">
                 <h3>Total Playbooks</h3>
                 <div class="number">{{.Stats.Playbooks}}</div>
@@ -222,6 +149,4 @@
             </div>
             {{end}}
         </div>
-    </div>
-</body>
-</html>
+{{ template "footer.html" . }}

@@ -1,10 +1,4 @@
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Anthesis - User Management</title>
+{{ template "header.html" . }}
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -426,32 +420,11 @@
             margin: 1.5rem 0;
         }
     </style>
-</head>
+{{ template "nav.html" . }}
+    <div id="alert" class="alert"></div>
 
-<body>
-    <div class="header">
-        <h1>Anthesis Web Panel</h1>
-        <form action="/logout" method="POST" style="margin: 0;">
-            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-            <button type="submit" class="logout-btn">Logout</button>
-        </form>
-    </div>
-
-    <div class="nav">
-        {{if .CanReadDashboard}}<a href="/">Dashboard</a>{{end}}
-        {{if .CanReadPlaybooks}}<a href="/manage/playbooks">Playbooks</a>{{end}}
-        {{if .CanReadInventory}}<a href="/manage/inventory">Inventory</a>{{end}}
-        {{if .CanReadExecutions}}<a href="/manage/executions">Executions</a>{{end}}
-        {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs">Scheduled Jobs</a>{{end}}
-        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
-    </div>
-
-    <div class="container">
-        <div id="alert" class="alert"></div>
-
-        <div class="content">
-            <h2>Users</h2>
+    <div class="content">
+        <h2>Users</h2>
 
             <div class="toolbar">
                 <button class="btn btn-success" onclick="showCreateUserModal()">+ New User</button>
@@ -610,6 +583,7 @@
             </form>
         </div>
     </div>
+
 
     <script>
         const currentUser = '{{.User}}';
@@ -1077,6 +1051,4 @@
             });
         });
     </script>
-</body>
-
-</html>
+{{ template "footer.html" . }}
