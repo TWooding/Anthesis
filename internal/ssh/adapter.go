@@ -77,6 +77,7 @@ func (cm *ConnectionManager) Connect(ctx context.Context, cfg connector.Connecti
 		PrivateKeyData:  cfg.PrivateKeyData,
 		Timeout:         cfg.Timeout,
 		UseAgent:        cfg.UseAgent,
+		AuthMethod:      cfg.AuthMethod,
 		HostKeyCallback: nil, // Will use default
 		SSHJump:         cfg.SSHJump,
 	}

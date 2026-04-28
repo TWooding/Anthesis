@@ -284,7 +284,7 @@ func TestModuleUnsupportedFieldsError(t *testing.T) {
 }
 
 func TestConnectionErrors(t *testing.T) {
-	diag := ConnectionAuthError("test-host", "ssh_key")
+	diag := ConnectionAuthError("test-host", "ssh_key", fmt.Errorf("authentication failed"))
 
 	if diag.Code != ErrCodeConnectionAuth {
 		t.Errorf("Expected code %s, got %s", ErrCodeConnectionAuth, diag.Code)

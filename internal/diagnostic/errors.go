@@ -325,8 +325,13 @@ func ConnectionFailedError(hostID, connType string, err error) *Diagnostic {
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md")
 }
 
-func ConnectionAuthError(hostID, authMethod string) *Diagnostic {
-	return NewError(ErrCodeConnectionAuth, fmt.Sprintf("authentication failed for host '%s'", hostID)).
+func ConnectionAuthError(hostID, authMethod string, err error) *Diagnostic {
+	msg := fmt.Sprintf("authentication failed for host '%s'", hostID)
+	if err != nil {
+		msg = fmt.Sprintf("authentication failed for host '%s': %v", hostID, err)
+	}
+
+	d := NewError(ErrCodeConnectionAuth, msg).
 		WithNote(fmt.Sprintf("Authentication method: %s", authMethod)).
 		WithHelp("Check your credentials:\n  - For SSH key: Verify key file path and permissions (should be 600)\n  - For password: Verify the password is correct\n  - Ensure the user has login permissions on the remote host").
 		WithSuggestedFix("For SSH key: chmod 600 ~/.ssh/id_rsa && ssh-add ~/.ssh/id_rsa").
@@ -337,6 +342,22 @@ func ConnectionAuthError(hostID, authMethod string) *Diagnostic {
 		WithDebugInfo("auth_method", authMethod).
 		WithRelatedError(ErrCodeConnectionFailed).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication")
+
+	errStr := ""
+	if err != nil {
+		errStr = strings.ToLower(err.Error())
+	}
+
+	if strings.Contains(strings.ToLower(authMethod), "password") || strings.Contains(errStr, "password") {
+		d.WithHelp("The SSH server may have password authentication disabled or restricted (e.g., PermitRootLogin prohibited-password). Check /etc/ssh/sshd_config on the server.")
+		d.WithSimilarIssue("'Permission denied (publickey,password)' might indicate password auth is enabled but the server requires more factors or your password was rejected.")
+	}
+
+	if strings.Contains(errStr, "publickey") && !strings.Contains(errStr, "password") && strings.Contains(strings.ToLower(authMethod), "password") {
+		d.WithHelp("CRITICAL: The server only accepted 'publickey' but Anthesis is configured for 'password'. Enable PasswordAuthentication in sshd_conf.")
+	}
+
+	return d
 }
 
 func ConnectionHostKeyError(hostID, expectedKey string) *Diagnostic {

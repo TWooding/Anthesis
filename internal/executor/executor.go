@@ -471,7 +471,14 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			// Connect and collect facts
 			conn, err := connManager.Connect(ctx, config)
 			if err != nil {
-				e.logger.Warn("Failed to connect for facts collection", "host", h.ID, "error", err)
+				// Wrap in diagnostic for better error messages
+				if config.ConnectorType == connector.ConnectionTypeSSH {
+					diag := diagnostic.ConnectionAuthError(h.ID, string(config.AuthMethod), err)
+					e.logger.ErrorDiagnostic(diag)
+				} else {
+					e.logger.Warn("Failed to connect for facts collection", "host", h.ID, "error", err)
+				}
+
 				facts = basicFacts
 				// Connection failed, so we exclude this host from successful list
 				success = false
@@ -561,9 +568,15 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	}
 
 	// Perform decryption for the password if one is provided
+	// For SSH password auth, we fall back to SudoPassword if Password is not set
 	var decryptedPassword string
-	if host.Password != "" {
-		dec, err := crypto.DecryptCredential(host.CredentialKey, host.Password)
+	passwordToDecrypt := host.Password
+	if passwordToDecrypt == "" && strings.EqualFold(host.AuthMethod, "password") {
+		passwordToDecrypt = host.SudoPassword
+	}
+
+	if passwordToDecrypt != "" {
+		dec, err := crypto.DecryptCredential(host.CredentialKey, passwordToDecrypt)
 		if err != nil {
 			e.logger.Warn("Failed to decrypt host password", "host", host.ID, "error", err)
 		} else {
@@ -638,9 +651,10 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 	}
 
 	if config.Port == 0 {
-		if connType == connector.ConnectionTypeSSH {
+		switch connType {
+		case connector.ConnectionTypeSSH:
 			config.Port = 22
-		} else if connType == connector.ConnectionTypeWinRM {
+		case connector.ConnectionTypeWinRM:
 			config.Port = 5985
 		}
 	}
@@ -733,9 +747,15 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 	}
 
 	// Perform JIT decryption for the password if one is provided
+	// For SSH password auth, we fall back to SudoPassword if Password is not set
 	var decryptedPassword string
-	if host.Password != "" {
-		dec, err := crypto.DecryptCredential(host.CredentialKey, host.Password)
+	passwordToDecrypt := host.Password
+	if passwordToDecrypt == "" && strings.EqualFold(host.AuthMethod, "password") {
+		passwordToDecrypt = host.SudoPassword
+	}
+
+	if passwordToDecrypt != "" {
+		dec, err := crypto.DecryptCredential(host.CredentialKey, passwordToDecrypt)
 		if err != nil {
 			e.logger.Warn("Failed to decrypt host password", "host", host.ID, "error", err)
 		} else {
@@ -756,9 +776,10 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 	}
 
 	if config.Port == 0 {
-		if connType == connector.ConnectionTypeSSH {
+		switch connType {
+		case connector.ConnectionTypeSSH:
 			config.Port = 22
-		} else if connType == connector.ConnectionTypeWinRM {
+		case connector.ConnectionTypeWinRM:
 			config.Port = 5985
 		}
 	}
@@ -1219,7 +1240,13 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			// This ensures the connection is in the pool for the module to use
 			// We do NOT close it here, allowing it to be reused
 			if _, err := connManager.Connect(ctx, config); err != nil {
-				e.logger.Warn("Failed to connect to host", "host", h.ID, "error", err)
+				// Wrap in diagnostic for better error messages
+				if config.ConnectorType == connector.ConnectionTypeSSH {
+					diag := diagnostic.ConnectionAuthError(h.ID, string(config.AuthMethod), err)
+					e.logger.ErrorDiagnostic(diag)
+				} else {
+					e.logger.Warn("Failed to connect to host", "host", h.ID, "error", err)
+				}
 				mutex.Lock()
 				failedHosts = append(failedHosts, h.ID)
 				mutex.Unlock()

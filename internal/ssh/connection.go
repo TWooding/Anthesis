@@ -63,6 +63,7 @@ type ConnectionConfig struct {
 	Timeout         time.Duration
 	HostKeyCallback ssh.HostKeyCallback
 	UseAgent        bool
+	AuthMethod      string
 	SSHJump         []connector.SSHHopConfig
 }
 
@@ -130,7 +131,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	}
 
 	// Private key authentication
-	if config.PrivateKeyPath != "" {
+	if config.AuthMethod != "password" && config.PrivateKeyPath != "" {
 		key, err := os.ReadFile(config.PrivateKeyPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read private key: %w", err)
@@ -138,7 +139,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 		config.PrivateKeyData = key
 	}
 
-	if len(config.PrivateKeyData) > 0 {
+	if config.AuthMethod != "password" && len(config.PrivateKeyData) > 0 {
 		signer, err := ssh.ParsePrivateKey(config.PrivateKeyData)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse private key: %w", err)
