@@ -82,6 +82,7 @@ type ConnectionConfig struct {
 	PrivateKeyPath string
 	PrivateKeyData []byte
 	UseAgent       bool
+	AuthMethod     string
 	SSHJump        []SSHHopConfig
 
 	// WinRM-specific fields

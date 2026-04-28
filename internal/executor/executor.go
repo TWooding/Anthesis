@@ -634,6 +634,7 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		Password:      decryptedPassword,
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
+		AuthMethod:    host.AuthMethod,
 	}
 
 	if config.Port == 0 {
@@ -653,8 +654,10 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 				}
 			}
 			config.PrivateKeyPath = expanded
-		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-			config.PrivateKeyPath = defaultKey
+		} else if !strings.EqualFold(host.AuthMethod, "password") {
+			if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+				config.PrivateKeyPath = defaultKey
+			}
 		}
 
 		if len(host.SSHJump) > 0 {
@@ -749,6 +752,7 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 		Password:      decryptedPassword,
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
+		AuthMethod:    host.AuthMethod,
 	}
 
 	if config.Port == 0 {
