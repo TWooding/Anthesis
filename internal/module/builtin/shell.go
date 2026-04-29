@@ -175,7 +175,11 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		cmd = fmt.Sprintf("%s %s", envStr, cmd)
 	}
 
-	// Handle run_as for user switching
+	// Execute the command using the connection
+	logCommand := cmd
+	var result *connector.CommandResult
+
+	// Handle run_as for user switching and optional shell wrapping
 	if cfg.RunAs != "" {
 		// Detect OS to handle cross-platform user switching
 		osCheckCmd := "uname -s"
@@ -191,39 +195,30 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 			return nil, fmt.Errorf("run_as is not supported on Windows hosts")
 		}
 
-		// Linux/Unix-like systems
-		shell := "/bin/sh"
 		if cfg.Shell != "" {
-			shell = cfg.Shell
+			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
+			cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)
+			logCommand = cmd
 		}
 
-		escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
-		wrappedCmd := fmt.Sprintf("%s -c '%s'", shell, escapedCmd)
-
-		if cfg.SudoPassword != "" {
-			// Escape single quotes in password for safe echo
-			safePass := strings.ReplaceAll(cfg.SudoPassword, "'", "'\\''")
-			// Use -S to read password from stdin
-			// -k ensures sudo ignores cached credentials and asks for password
-			cmd = fmt.Sprintf("echo '%s' | sudo -S -k -u %s %s", safePass, cfg.RunAs, wrappedCmd)
-		} else {
-			cmd = fmt.Sprintf("sudo -u %s %s", cfg.RunAs, wrappedCmd)
+		escalationCfg := connector.EscalationConfig{
+			Method:   "sudo",
+			User:     cfg.RunAs,
+			Password: cfg.SudoPassword,
 		}
-	} else if cfg.Shell != "" {
-		// Wrap command in specific shell if provided (and not using RunAs)
-		escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
-		cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)
-	}
 
-	// Execute the command
-	// Redact password from logs if present
-	logCommand := cmd
-	if cfg.SudoPassword != "" {
-		logCommand = strings.ReplaceAll(cmd, cfg.SudoPassword, "******")
-	}
-	s.logger.Debug("Executing command", "command", logCommand)
+		s.logger.Debug("Executing command with escalation", "command", logCommand, "user", cfg.RunAs)
+		result, err = hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, escalationCfg)
+	} else {
+		if cfg.Shell != "" {
+			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
+			cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)
+			logCommand = cmd
+		}
 
-	result, err := hostCtx.Connection.ExecuteCommand(ctx, cmd)
+		s.logger.Debug("Executing command", "command", logCommand)
+		result, err = hostCtx.Connection.ExecuteCommand(ctx, cmd)
+	}
 	if err != nil {
 		s.logger.Error("Command execution failed", "command", logCommand, "error", err)
 		return nil, fmt.Errorf("failed to execute command: %w", err)

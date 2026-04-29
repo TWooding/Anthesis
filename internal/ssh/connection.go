@@ -329,6 +329,10 @@ func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *
 // ExecuteCommand executes a command on the remote host
 // ExecuteCommand executes a command on the remote host
 func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
+	return c.executeCommandWithStdin(ctx, command, nil)
+}
+
+func (c *Connection) executeCommandWithStdin(ctx context.Context, command string, stdin []byte) (*connector.CommandResult, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
@@ -388,6 +392,15 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 	// Start the command in a goroutine to be able to handle context cancellation
 	go func() {
 		defer close(done)
+
+		if len(stdin) > 0 {
+			if stdinPipe, err := session.StdinPipe(); err == nil {
+				go func() {
+					stdinPipe.Write(stdin)
+					stdinPipe.Close()
+				}()
+			}
+		}
 
 		// Start the command
 		if err := session.Start(command); err != nil {
@@ -517,8 +530,13 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 		return nil, fmt.Errorf("ssh connector only supports sudo escalation, got: %s", config.Method)
 	}
 
+	sudoCmd := "sudo"
+	if config.User != "" && config.User != "root" {
+		sudoCmd = fmt.Sprintf("sudo -u %s", config.User)
+	}
+
 	// Check if already root
-	if c.user == "root" {
+	if c.user == "root" && (config.User == "" || config.User == "root") {
 		return c.ExecuteCommand(ctx, command)
 	}
 
@@ -530,7 +548,7 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 	c.mutex.Unlock()
 
 	if noPasswd {
-		res, err := c.ExecuteCommand(ctx, fmt.Sprintf("sudo -n %s", command))
+		res, err := c.ExecuteCommand(ctx, fmt.Sprintf("%s -n %s", sudoCmd, command))
 		if err != nil {
 			return nil, err
 		}
@@ -541,9 +559,8 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 			c.sudoNoPasswd = false
 			c.mutex.Unlock()
 			if config.Password != "" {
-				escapedPassword := strings.ReplaceAll(config.Password, "'", "'\\''")
-				escalatedCmd := fmt.Sprintf("echo '%s' | sudo -S -p '' %s", escapedPassword, command)
-				return c.ExecuteCommand(ctx, escalatedCmd)
+				escalatedCmd := fmt.Sprintf("%s -S -p '' %s", sudoCmd, command)
+				return c.executeCommandWithStdin(ctx, escalatedCmd, []byte(config.Password+"\n"))
 			}
 		}
 
@@ -553,7 +570,7 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 	if !checked {
 		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		// Run check
-		res, err := c.ExecuteCommand(checkCtx, "sudo -n true 2>/dev/null && echo 'capable' || echo 'incapable'")
+		res, err := c.ExecuteCommand(checkCtx, fmt.Sprintf("%s -n true 2>/dev/null && echo 'capable' || echo 'incapable'", sudoCmd))
 		cancel()
 
 		c.mutex.Lock()
@@ -561,7 +578,7 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 		if err == nil && strings.TrimSpace(res.Stdout) == "capable" {
 			c.sudoNoPasswd = true
 			c.mutex.Unlock()
-			return c.ExecuteCommand(ctx, fmt.Sprintf("sudo -n %s", command))
+			return c.ExecuteCommand(ctx, fmt.Sprintf("%s -n %s", sudoCmd, command))
 		}
 		c.mutex.Unlock()
 	}
@@ -571,15 +588,10 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 		return nil, fmt.Errorf("sudo password required but not provided")
 	}
 
-	// Construct command with password piped to sudo -S
-	escapedPassword := strings.ReplaceAll(config.Password, "'", "'\\''")
-	// Use explicit bash to handle the pipe if shell is weird, but standard execute usually runs in shell
-	// ExecuteCommand implementation uses session.Start(command), which usually invokes shell
+	escalatedCmd := fmt.Sprintf("%s -S -p '' %s", sudoCmd, command)
 
-	escalatedCmd := fmt.Sprintf("echo '%s' | sudo -S -p '' %s", escapedPassword, command)
-
-	// Execute
-	return c.ExecuteCommand(ctx, escalatedCmd)
+	// Execute with password provided via stdin
+	return c.executeCommandWithStdin(ctx, escalatedCmd, []byte(config.Password+"\n"))
 }
 
 func requiresSudoPassword(res *connector.CommandResult) bool {
