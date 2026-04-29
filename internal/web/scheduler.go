@@ -576,22 +576,22 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 		}
 
 		decryptedPassword := password
-		
+
 		if sudoPass == "" {
 			sudoPass = decryptedPassword
 		}
 
 		host := &inventory.Host{
-			ID:           id,
-			Address:      address,
-			Port:         port,
-			User:         user,
-			Password:     decryptedPassword,
-			SudoPassword: sudoPass,
-			KeyFile:      keyFile,
-			AuthMethod:   authMethod,
-			Groups:       groups,
-			Metadata:     metadata,
+			ID:            id,
+			Address:       address,
+			Port:          port,
+			User:          user,
+			Password:      decryptedPassword,
+			SudoPassword:  sudoPass,
+			KeyFile:       keyFile,
+			AuthMethod:    authMethod,
+			Groups:        groups,
+			Metadata:      metadata,
 			CredentialKey: s.credentialSecret,
 		}
 

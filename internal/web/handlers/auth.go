@@ -16,10 +16,10 @@ import (
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
-	"golang.org/x/oauth2"
-	"golang.org/x/crypto/bcrypt"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/web/middleware"
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/oauth2"
 )
 
 // AuthHandlers handles authentication related requests

@@ -65,10 +65,10 @@ func DefaultConfig() *Config {
 		KeepAliveDuration:   300,
 		HealthCheckInterval: 120,
 		SessionSecret:       "",  // Must be set via environment or config file
-		SessionTimeout:    480, // 8 hours default
-		InactivityTimeout: 30,  // 30 minutes default
-		DisallowLocal:     false,
-		SecureCookies:    false,
+		SessionTimeout:      480, // 8 hours default
+		InactivityTimeout:   30,  // 30 minutes default
+		DisallowLocal:       false,
+		SecureCookies:       false,
 		SSOEnabled:          false,
 		SSOClientID:         "",
 		SSOClientSecret:     "",

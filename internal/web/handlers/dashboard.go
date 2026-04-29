@@ -63,7 +63,7 @@ func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 			c.Redirect(302, "/manage/users")
 			return
 		}
-		
+
 		// If they have no access to any page, send to login
 		c.Redirect(302, "/login")
 		return
