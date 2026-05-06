@@ -160,14 +160,8 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 
 	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostCtx.HostID)
 
-	// Build the command with environment variables and chdir
+	// First, attach environment variables to the core command
 	cmd := cfg.Command
-	if cfg.Chdir != "" {
-		cmd = fmt.Sprintf("cd %s && %s", cfg.Chdir, cmd)
-	} else if cfg.RunAs != "" {
-		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", cfg.RunAs, cmd)
-	}
-
 	if len(cfg.Environment) > 0 {
 		envParts := make([]string, 0, len(cfg.Environment))
 		for k, v := range cfg.Environment {
@@ -175,6 +169,13 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		}
 		envStr := strings.Join(envParts, " ")
 		cmd = fmt.Sprintf("%s %s", envStr, cmd)
+	}
+
+	// Then, handle directory changes
+	if cfg.Chdir != "" {
+		cmd = fmt.Sprintf("cd %s && %s", cfg.Chdir, cmd)
+	} else if cfg.RunAs != "" {
+		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", cfg.RunAs, cmd)
 	}
 
 	// Execute the command using the connection
