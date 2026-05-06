@@ -20,12 +20,13 @@ type PackageModule struct {
 
 // PackageConfig represents configuration for package operations
 type PackageConfig struct {
-	Name           string `yaml:"name" json:"name"`
-	State          string `yaml:"state" json:"state"` // present, absent, latest
-	Version        string `yaml:"version,omitempty" json:"version,omitempty"`
-	UpdateCache    bool   `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
-	AllowRestart   bool   `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
-	PackageManager string `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
+	Name           string   `yaml:"name" json:"name"`
+	State          string   `yaml:"state" json:"state"` // present, absent, latest
+	Version        string   `yaml:"version,omitempty" json:"version,omitempty"`
+	UpdateCache    bool     `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
+	AllowRestart   bool     `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
+	PackageManager string   `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
+	Options        []string `yaml:"options,omitempty" json:"options,omitempty"`
 }
 
 // PackagesConfig for handling multiple packages
@@ -34,6 +35,7 @@ type PackagesConfig struct {
 	UpdateCache    bool            `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
 	AllowRestart   bool            `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
 	PackageManager string          `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
+	Options        []string        `yaml:"options,omitempty" json:"options,omitempty"`
 }
 
 var validPackageManagers = []string{"auto", "apt", "yum", "dnf", "pacman", "zypper", "brew", "chocolatey", "winget"}
@@ -62,7 +64,7 @@ type pkgCmds struct {
 
 // command templates indexed by package manager name.
 var packageCommandTemplates = map[string]pkgCmds{
-	"apt":        {check: "dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", install: "apt-get install -y %s", remove: "apt-get remove -y %s", upgrade: "apt-get upgrade -y %s"},
+	"apt":        {check: "dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", install: "DEBIAN_FRONTEND=noninteractive apt-get install -y %s", remove: "DEBIAN_FRONTEND=noninteractive apt-get remove -y %s", upgrade: "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y %s"},
 	"yum":        {check: "rpm -q %s", install: "yum install -y %s", remove: "yum remove -y %s", upgrade: "yum update -y %s"},
 	"dnf":        {check: "rpm -q %s", install: "dnf install -y %s", remove: "dnf remove -y %s", upgrade: "dnf update -y %s"},
 	"pacman":     {check: "pacman -Q %s", install: "pacman -S --noconfirm %s", remove: "pacman -R --noconfirm %s", upgrade: "pacman -S --noconfirm %s"},
@@ -74,7 +76,7 @@ var packageCommandTemplates = map[string]pkgCmds{
 
 // getPackageCommand returns a formatted command for the given package manager and action.
 // Supported actions are "check", "install", "remove", and "upgrade".
-func getPackageCommand(packageManager, action, packageName string) (string, error) {
+func getPackageCommand(packageManager, action, packageName string, options []string) (string, error) {
 	tmpl, ok := packageCommandTemplates[packageManager]
 	if !ok {
 		return "", fmt.Errorf("unsupported package manager: %s", packageManager)
@@ -97,7 +99,16 @@ func getPackageCommand(packageManager, action, packageName string) (string, erro
 	if raw == "" {
 		return "", fmt.Errorf("no command defined for %s %s", packageManager, action)
 	}
-	return fmt.Sprintf(raw, packageName), nil
+
+	optStr := ""
+	if action != "check" && len(options) > 0 {
+		optStr = strings.Join(options, " ") + " "
+	}
+
+	// Inject options before the package name
+	rawWithOptions := strings.Replace(raw, "%s", optStr+"%s", 1)
+
+	return fmt.Sprintf(rawWithOptions, packageName), nil
 }
 
 func (p *PackageModule) Name() string {
@@ -176,6 +187,12 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 		}
 		if !isValidPackageManager(pm) {
 			return fmt.Errorf("invalid package_manager: %s", pm)
+		}
+	}
+
+	if optionsVal, exists := pkgMap["options"]; exists {
+		if _, ok := optionsVal.([]interface{}); !ok {
+			return fmt.Errorf("options must be a list of strings")
 		}
 	}
 
@@ -305,6 +322,14 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 	changed := false
 	var results []string
 
+	// Global options
+	var globalOptions []string
+	if optsVal, exists := configMap["options"].([]interface{}); exists {
+		for _, o := range optsVal {
+			globalOptions = append(globalOptions, fmt.Sprintf("%v", o))
+		}
+	}
+
 	// Check for specified package manager (defaults to auto-detection)
 	specifiedPM, hasPM := configMap["package_manager"].(string)
 	if !hasPM || specifiedPM == "" {
@@ -338,7 +363,15 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 			state = stateVal
 		}
 
-		pkgChanged, err := p.handlePackage(ctx, hostCtx.Connection, packageManager, name, state, hostCtx.Escalation)
+		var pkgOptions []string
+		pkgOptions = append(pkgOptions, globalOptions...)
+		if optsVal, ok := pkgMap["options"].([]interface{}); ok {
+			for _, o := range optsVal {
+				pkgOptions = append(pkgOptions, fmt.Sprintf("%v", o))
+			}
+		}
+
+		pkgChanged, err := p.handlePackage(ctx, hostCtx.Connection, packageManager, name, state, pkgOptions, hostCtx.Escalation)
 		if err != nil {
 			return nil, err
 		}
@@ -439,7 +472,7 @@ func detectPackageManagerFromOutput(output string) string {
 	return ""
 }
 
-func (p *PackageModule) handlePackage(ctx context.Context, conn connector.Connection, packageManager, name, state string, escConfig connector.EscalationConfig) (bool, error) {
+func (p *PackageModule) handlePackage(ctx context.Context, conn connector.Connection, packageManager, name, state string, options []string, escConfig connector.EscalationConfig) (bool, error) {
 	// Check if package is installed
 	installed, err := p.isPackageInstalled(ctx, conn, packageManager, name)
 	if err != nil {
@@ -449,26 +482,26 @@ func (p *PackageModule) handlePackage(ctx context.Context, conn connector.Connec
 	switch state {
 	case "present":
 		if !installed {
-			return p.installPackage(ctx, conn, packageManager, name, escConfig)
+			return p.installPackage(ctx, conn, packageManager, name, options, escConfig)
 		}
 		return false, nil // Already present
 	case "absent":
 		if installed {
-			return p.removePackage(ctx, conn, packageManager, name, escConfig)
+			return p.removePackage(ctx, conn, packageManager, name, options, escConfig)
 		}
 		return false, nil // Already absent
 	case "latest":
 		if !installed {
-			return p.installPackage(ctx, conn, packageManager, name, escConfig)
+			return p.installPackage(ctx, conn, packageManager, name, options, escConfig)
 		}
-		return p.upgradePackage(ctx, conn, packageManager, name, escConfig)
+		return p.upgradePackage(ctx, conn, packageManager, name, options, escConfig)
 	}
 
 	return false, nil
 }
 
 func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.Connection, packageManager, packageName string) (bool, error) {
-	cmd, err := getPackageCommand(packageManager, "check", packageName)
+	cmd, err := getPackageCommand(packageManager, "check", packageName, nil)
 	if err != nil {
 		return false, err
 	}
@@ -481,8 +514,8 @@ func (p *PackageModule) isPackageInstalled(ctx context.Context, conn connector.C
 	return res.ExitCode == 0, nil
 }
 
-func (p *PackageModule) installPackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
-	cmd, err := getPackageCommand(packageManager, "install", packageName)
+func (p *PackageModule) installPackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, options []string, escConfig connector.EscalationConfig) (bool, error) {
+	cmd, err := getPackageCommand(packageManager, "install", packageName, options)
 	if err != nil {
 		return false, err
 	}
@@ -499,8 +532,8 @@ func (p *PackageModule) installPackage(ctx context.Context, conn connector.Conne
 	return true, nil
 }
 
-func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
-	cmd, err := getPackageCommand(packageManager, "remove", packageName)
+func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, options []string, escConfig connector.EscalationConfig) (bool, error) {
+	cmd, err := getPackageCommand(packageManager, "remove", packageName, options)
 	if err != nil {
 		return false, err
 	}
@@ -517,8 +550,8 @@ func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connec
 	return true, nil
 }
 
-func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, escConfig connector.EscalationConfig) (bool, error) {
-	cmd, err := getPackageCommand(packageManager, "upgrade", packageName)
+func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Connection, packageManager, packageName string, options []string, escConfig connector.EscalationConfig) (bool, error) {
+	cmd, err := getPackageCommand(packageManager, "upgrade", packageName, options)
 	if err != nil {
 		return false, err
 	}

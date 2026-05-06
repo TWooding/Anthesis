@@ -22,7 +22,10 @@ The Package module manages software packages across different package managers a
         package_manager: "auto"         # Optional per-package override (same valid values as top level)
     update_cache: true                  # Optional: Update package cache before check/install
     allow_restart: false                # Optional: Allow package system-initiated restart (semantically supported)
-    package_manager: "auto"           # Optional: Force specific package manager
+    package_manager: "auto"             # Optional: Force specific package manager
+    options:                            # Optional: Extra command-line flags to pass to the package manager
+      - "-o Dpkg::Options::='--force-confdef'"
+      - "-o Dpkg::Options::='--force-confold'"
 ```
 
 Supported package manager values in code:
@@ -34,6 +37,25 @@ Supported package manager values in code:
 - `present`: Install package if not already installed
 - `absent`: Remove package if installed
 - `latest`: Install or upgrade to latest version
+
+## Advanced Package Management
+
+It is important to remember that certain non-interactive contexts (like APT updates) can get blocked if there are pending configuration file conflict resolution menus. 
+
+You can force `dpkg` to keep old configurations without prompting by appending extra options using the `options` key:
+
+```yaml
+- name: Force apt install without prompting
+  module: package
+  config:
+    package_manager: apt
+    options:
+      - "-o Dpkg::Options::='--force-confdef'"
+      - "-o Dpkg::Options::='--force-confold'"
+    packages:
+      - name: zabbix-agent2
+        state: latest
+```
 
 ## Examples
 
