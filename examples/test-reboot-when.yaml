@@ -1,0 +1,29 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-reboot-when
+  version: "1.0.0"
+
+targets:
+  - localhost
+
+steps:
+  - name: install-nginx
+    module: package
+    register: pkg_result
+    config:
+      packages:
+        - name: nginx
+          state: present
+      package_manager: auto
+
+  - name: show-changed
+    module: debug
+    config:
+      message: "Was changed? {{ pkg_result.changed }}"
+
+  - name: reboot-if-changed
+    module: reboot
+    when: "pkg_result.changed == true"
+    config:
+      message: "Testing"
