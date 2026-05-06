@@ -164,6 +164,8 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 	cmd := cfg.Command
 	if cfg.Chdir != "" {
 		cmd = fmt.Sprintf("cd %s && %s", cfg.Chdir, cmd)
+	} else if cfg.RunAs != "" {
+		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", cfg.RunAs, cmd)
 	}
 
 	if len(cfg.Environment) > 0 {
@@ -195,11 +197,13 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 			return nil, fmt.Errorf("run_as is not supported on Windows hosts")
 		}
 
-		if cfg.Shell != "" {
-			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
-			cmd = fmt.Sprintf("%s -c '%s'", cfg.Shell, escapedCmd)
-			logCommand = cmd
+		targetShell := cfg.Shell
+		if targetShell == "" {
+			targetShell = "sh"
 		}
+		escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
+		cmd = fmt.Sprintf("%s -c '%s'", targetShell, escapedCmd)
+		logCommand = cmd
 
 		escalationCfg := connector.EscalationConfig{
 			Method:   "sudo",

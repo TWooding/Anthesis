@@ -22,6 +22,7 @@ The Shell module executes shell commands on remote hosts.
 
 - `changed_when`: optional string. Supports `always`, `never`, or condition expressions evaluated against `exit_code`, `stdout`, `stderr`, and `duration_ms`.
 - `run_as`: optional string. Uses `sudo -u` on Unix-like systems. Not supported on Windows hosts.
+- `chdir`: optional string. When using `run_as` without specifying `chdir`, the command will default to executing in the target user's home directory.
 
 ## Examples
 
