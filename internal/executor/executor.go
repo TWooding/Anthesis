@@ -1077,9 +1077,17 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		}
 
 		// Register result if specified
-		if step.Register != "" && moduleResult.Details != nil {
-			e.conditionEvaluator.RegisterVariable(step.Register, moduleResult.Details)
-			e.variableSubstitutor.RegisterVariable(step.Register, moduleResult.Details)
+		if step.Register != "" {
+			details := moduleResult.Details
+			if details == nil {
+				details = make(map[string]interface{})
+			}
+			// Enrich details with standard fields
+			details["changed"] = moduleResult.Changed
+			details["success"] = moduleResult.Success
+
+			e.conditionEvaluator.RegisterVariable(step.Register, details)
+			e.variableSubstitutor.RegisterVariable(step.Register, details)
 			e.logger.Debug("Registered result variable", "name", step.Register)
 		}
 	}

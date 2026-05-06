@@ -57,6 +57,7 @@ Registered variables contain the following fields:
 - `{{ variable.stdout }}` - Standard output from the command
 - `{{ variable.stderr }}` - Standard error output
 - `{{ variable.exit_code }}` - Command exit code (0 = success)
+- `{{ variable.success }}` - Boolean indicating if step succeeded
 - `{{ variable.changed }}` - Boolean indicating if step made changes
 
 ## Using Variables
