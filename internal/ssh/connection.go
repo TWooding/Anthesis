@@ -336,8 +336,13 @@ func (c *Connection) executeCommandWithStdin(ctx context.Context, command string
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
+	// If client is nil, it means connection was broken (e.g. failed reconnect during a reboot)
+	// Try to reconnect before immediately failing
 	if c.client == nil {
-		return nil, fmt.Errorf("connection is closed")
+		c.logger.Debug("Connection is nil, attempting to reconnect", "host", c.host)
+		if reconnectErr := c.reconnectLocked(); reconnectErr != nil {
+			return nil, fmt.Errorf("connection is closed and failed to reconnect: %w", reconnectErr)
+		}
 	}
 
 	session, err := c.client.NewSession()

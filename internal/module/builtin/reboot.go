@@ -201,6 +201,20 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			// Standard POSIX shutdown -r -n is often used for 'force'
 			cmd = fmt.Sprintf("%s -n", cmd)
 		}
+		// Wrap command in sh to ensure PATH is loaded locally before execution (fixes sudo export issue)
+		cmd = fmt.Sprintf("sh -c 'export PATH=$PATH:/sbin:/usr/sbin; %s'", cmd)
+	}
+
+	// Capture boot id or uptime before executing the reboot command to ensure accurate baseline
+	var initialBootID string
+	bootIDCmd := "cat /proc/sys/kernel/random/boot_id 2>/dev/null || uptime -s 2>/dev/null || echo unknown"
+	if strings.Contains(osFamily, "windows") || strings.Contains(osFamily, "mingw") || strings.Contains(osFamily, "cygwin") {
+		bootIDCmd = "powershell -Command \"(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString()\""
+	}
+
+	idRes, idErr := hostCtx.Connection.ExecuteCommand(ctx, bootIDCmd)
+	if idErr == nil && idRes.ExitCode == 0 {
+		initialBootID = strings.TrimSpace(idRes.Stdout)
 	}
 
 	var result *connector.CommandResult
@@ -217,18 +231,6 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		return nil, fmt.Errorf("reboot command failed with exit code %d: %s", result.ExitCode, result.Stderr)
 	}
 
-	// Capture boot id or uptime to ensure host actually rebooted
-	var initialBootID string
-	bootIDCmd := "cat /proc/sys/kernel/random/boot_id 2>/dev/null || uptime -s 2>/dev/null || echo unknown"
-	if strings.Contains(osFamily, "windows") || strings.Contains(osFamily, "mingw") || strings.Contains(osFamily, "cygwin") {
-		bootIDCmd = "powershell -Command \"(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString()\""
-	}
-
-	idRes, idErr := hostCtx.Connection.ExecuteCommand(ctx, bootIDCmd)
-	if idErr == nil && idRes.ExitCode == 0 {
-		initialBootID = strings.TrimSpace(idRes.Stdout)
-	}
-
 	waitStatus := "pending"
 	waitDuration := cfg.WaitTimeout
 	if waitDuration <= 0 {
@@ -237,9 +239,6 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 
 	deadline := time.Now().Add(time.Duration(waitDuration) * time.Second)
 	pollInterval := 5 * time.Second
-
-	// Close old connection to force reconnection attempts
-	_ = r.connManager.CloseConnection(hostCtx.HostID)
 
 	// Wait a small bit for the OS to actually start shutting down
 	select {
@@ -264,26 +263,22 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		default:
 		}
 
-		checkConn, err := r.connManager.GetConnection(hostCtx.HostID)
-		if err == nil {
-			if checkConn.IsAlive() {
-				// Verify host is available and has a DIFFERENT boot ID/uptime
-				checkIDCmd := "cat /proc/sys/kernel/random/boot_id 2>/dev/null || uptime -s 2>/dev/null || echo unknown"
-				if strings.Contains(osFamily, "windows") || strings.Contains(osFamily, "mingw") || strings.Contains(osFamily, "cygwin") {
-					checkIDCmd = "powershell -Command \"(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString()\""
-				}
+		// Use the existing connection wrapper directly instead of pulling from Manager
+		// The SSHConnection wrapper inherently tries to auto-reconnect if the TCP socket was closed
+		checkIDCmd := "cat /proc/sys/kernel/random/boot_id 2>/dev/null || uptime -s 2>/dev/null || echo unknown"
+		if strings.Contains(osFamily, "windows") || strings.Contains(osFamily, "mingw") || strings.Contains(osFamily, "cygwin") {
+			checkIDCmd = "powershell -Command \"(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString()\""
+		}
 
-				checkResult, checkErr := checkConn.ExecuteCommand(ctx, checkIDCmd)
-				if checkErr == nil && checkResult.ExitCode == 0 {
-					currentBootID := strings.TrimSpace(checkResult.Stdout)
+		checkResult, checkErr := hostCtx.Connection.ExecuteCommand(ctx, checkIDCmd)
+		if checkErr == nil && checkResult != nil && checkResult.ExitCode == 0 {
+			currentBootID := strings.TrimSpace(checkResult.Stdout)
 
-					// If initialBootID was unknown, we just trust the reachability
-					// Otherwise, we ensure the ID has changed (meaning it actually rebooted)
-					if initialBootID == "unknown" || initialBootID == "" || currentBootID != initialBootID {
-						waitStatus = "host recovered"
-						break
-					}
-				}
+			// If initialBootID was unknown, we just trust the reachability
+			// Otherwise, we ensure the ID has changed (meaning it actually rebooted)
+			if initialBootID == "unknown" || initialBootID == "" || (currentBootID != initialBootID && currentBootID != "") {
+				waitStatus = "host recovered"
+				break
 			}
 		}
 
