@@ -45,23 +45,21 @@ func (g *GroupModule) Version() string {
 }
 
 func (g *GroupModule) Validate(config any) error {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return fmt.Errorf("configuration must be a map")
+	configMap, err := module.ValidateConfigMap("group", config)
+	if err != nil {
+		return err
 	}
 
-	name, ok := configMap["name"].(string)
-	if !ok || strings.TrimSpace(name) == "" {
-		return fmt.Errorf("group name is required")
+	if _, err := module.ParseRequiredStringField("group", configMap, "name"); err != nil {
+		return err
 	}
 
-	state := "present"
-	if st, exists := configMap["state"]; exists {
-		stateStr, ok := st.(string)
-		if !ok {
-			return fmt.Errorf("state must be a string")
-		}
-		state = strings.ToLower(strings.TrimSpace(stateStr))
+	state, err := module.ParseOptionalStringField("group", configMap, "state")
+	if err != nil {
+		return err
+	}
+	if state == "" {
+		state = "present"
 	}
 
 	validStates := []string{"present", "absent"}
@@ -70,14 +68,8 @@ func (g *GroupModule) Validate(config any) error {
 	}
 
 	if state == "present" {
-		if members, exists := configMap["members"]; exists {
-			_, ok := members.([]interface{})
-			if !ok {
-				_, ok2 := members.([]string)
-				if !ok2 {
-					return fmt.Errorf("members must be array of strings")
-				}
-			}
+		if _, err := module.ParseOptionalStringSliceField("group", configMap, "members"); err != nil {
+			return err
 		}
 	}
 
@@ -167,47 +159,39 @@ func (g *GroupModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 }
 
 func (g *GroupModule) parseConfig(config any) (*GroupConfig, error) {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("expected config to be a map, got %T", config)
+	configMap, err := module.ValidateConfigMap("group", config)
+	if err != nil {
+		return nil, err
 	}
 
 	cfg := &GroupConfig{State: "present"}
 
-	if name, ok := configMap["name"].(string); ok {
-		cfg.Name = strings.TrimSpace(name)
-	}
-	if cfg.Name == "" {
-		return nil, fmt.Errorf("group name is required")
+	cfg.Name, err = module.ParseRequiredStringField("group", configMap, "name")
+	if err != nil {
+		return nil, err
 	}
 
-	if state, ok := configMap["state"].(string); ok {
-		cfg.State = strings.ToLower(strings.TrimSpace(state))
+	if cfg.State, err = module.ParseOptionalStringField("group", configMap, "state"); err != nil {
+		return nil, err
+	}
+	if cfg.State == "" {
+		cfg.State = "present"
 	}
 
-	if gid, ok := configMap["gid"].(int); ok {
-		cfg.GID = &gid
-	} else if gidf, ok := configMap["gid"].(float64); ok {
-		id := int(gidf)
-		cfg.GID = &id
+	if cfg.GID, err = module.ParseOptionalIntField("group", configMap, "gid"); err != nil {
+		return nil, err
 	}
 
-	if system, ok := configMap["system"].(bool); ok {
-		cfg.System = system
+	if cfg.System, err = module.ParseOptionalBoolField("group", configMap, "system"); err != nil {
+		return nil, err
 	}
 
-	if members, ok := configMap["members"].([]interface{}); ok {
-		for _, member := range members {
-			if m, ok := member.(string); ok {
-				cfg.Members = append(cfg.Members, strings.TrimSpace(m))
-			}
-		}
-	} else if members, ok := configMap["members"].([]string); ok {
-		cfg.Members = members
+	if cfg.Members, err = module.ParseOptionalStringSliceField("group", configMap, "members"); err != nil {
+		return nil, err
 	}
 
-	if appendFlag, ok := configMap["append"].(bool); ok {
-		cfg.Append = appendFlag
+	if cfg.Append, err = module.ParseOptionalBoolField("group", configMap, "append"); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil

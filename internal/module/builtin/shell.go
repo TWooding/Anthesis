@@ -48,9 +48,9 @@ func (s *ShellModule) Version() string {
 }
 
 func (s *ShellModule) Validate(config any) error {
-	cfg, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("shell", "configuration must be a map")
+	cfg, err := module.ValidateConfigMap("shell", config)
+	if err != nil {
+		return err
 	}
 
 	allowedFields := map[string]struct{}{
@@ -83,22 +83,15 @@ func (s *ShellModule) Validate(config any) error {
 		)
 	}
 
-	command, ok := cfg["command"].(string)
-	if !ok || command == "" {
-		return diagnostic.ModuleMissingFieldError("shell", "command", "shell command")
+	if _, err := module.ParseRequiredStringField("shell", cfg, "command"); err != nil {
+		return err
 	}
 
-	if changedWhen, exists := cfg["changed_when"]; exists {
-		expr, ok := changedWhen.(string)
-		if !ok {
-			return diagnostic.ModuleValidationError("shell", "changed_when must be a string")
-		}
-
-		expr = strings.TrimSpace(expr)
-		if expr != "" && !strings.EqualFold(expr, "always") && !strings.EqualFold(expr, "never") {
-			if err := condition.Validate(expr); err != nil {
-				return diagnostic.ModuleValidationError("shell", fmt.Sprintf("invalid changed_when expression: %v", err))
-			}
+	if changedWhen, err := module.ParseOptionalStringField("shell", cfg, "changed_when"); err != nil {
+		return err
+	} else if strings.TrimSpace(changedWhen) != "" && !strings.EqualFold(changedWhen, "always") && !strings.EqualFold(changedWhen, "never") {
+		if err := condition.Validate(changedWhen); err != nil {
+			return diagnostic.ModuleValidationError("shell", fmt.Sprintf("invalid changed_when expression: %v", err))
 		}
 	}
 
@@ -293,42 +286,40 @@ func (s *ShellModule) evaluateChangedWhen(changedWhen string, result *connector.
 }
 
 func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
+	cfgMap, err := module.ValidateConfigMap("shell", config)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &ShellConfig{}
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+
+	cfg.Command, err = module.ParseRequiredStringField("shell", cfgMap, "command")
+	if err != nil {
+		return nil, err
 	}
 
-	cfg.Command = configMap["command"].(string)
-
-	if shell, ok := configMap["shell"].(string); ok {
-		cfg.Shell = shell
+	if cfg.Shell, err = module.ParseOptionalStringField("shell", cfgMap, "shell"); err != nil {
+		return nil, err
 	}
 
-	if chdir, ok := configMap["chdir"].(string); ok {
-		cfg.Chdir = chdir
+	if cfg.Chdir, err = module.ParseOptionalStringField("shell", cfgMap, "chdir"); err != nil {
+		return nil, err
 	}
 
-	if changedWhen, ok := configMap["changed_when"].(string); ok {
-		cfg.ChangedWhen = changedWhen
+	if cfg.ChangedWhen, err = module.ParseOptionalStringField("shell", cfgMap, "changed_when"); err != nil {
+		return nil, err
 	}
 
-	if runAs, ok := configMap["run_as"].(string); ok {
-		cfg.RunAs = runAs
+	if cfg.RunAs, err = module.ParseOptionalStringField("shell", cfgMap, "run_as"); err != nil {
+		return nil, err
 	}
 
-	// Internal fields
-	if sudoPass, ok := configMap["_host_password"].(string); ok {
-		cfg.SudoPassword = sudoPass
+	if cfg.SudoPassword, err = module.ParseOptionalStringField("shell", cfgMap, "_host_password"); err != nil {
+		return nil, err
 	}
 
-	if env, ok := configMap["environment"].(map[string]interface{}); ok {
-		cfg.Environment = make(map[string]string)
-		for k, v := range env {
-			if strVal, ok := v.(string); ok {
-				cfg.Environment[k] = strVal
-			}
-		}
+	if cfg.Environment, err = module.ParseOptionalStringMapField("shell", cfgMap, "environment"); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil

@@ -48,9 +48,9 @@ func (s *SysctlModule) Version() string {
 }
 
 func (s *SysctlModule) Validate(config any) error {
-	cfgMap, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("sysctl", "configuration must be a map")
+	cfgMap, err := module.ValidateConfigMap("sysctl", config)
+	if err != nil {
+		return err
 	}
 
 	allowedFields := map[string]struct{}{
@@ -102,9 +102,9 @@ func (s *SysctlModule) Validate(config any) error {
 }
 
 func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
-	cfgMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+	cfgMap, err := module.ValidateConfigMap("sysctl", config)
+	if err != nil {
+		return nil, err
 	}
 
 	cfg, err := parseSysctlConfig(cfgMap)

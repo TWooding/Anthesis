@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
@@ -32,13 +31,16 @@ func (d *DebugModule) Version() string {
 }
 
 func (d *DebugModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("invalid configuration type")
+	configMap, err := module.ValidateConfigMap("debug", config)
+	if err != nil {
+		return nil, err
 	}
 
-	message, ok := configMap["message"].(string)
-	if !ok {
+	message, err := module.ParseOptionalStringField("debug", configMap, "message")
+	if err != nil {
+		return nil, err
+	}
+	if message == "" {
 		message = "Debug module executed"
 	}
 
@@ -63,10 +65,6 @@ func (d *DebugModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 }
 
 func (d *DebugModule) Validate(config any) error {
-	_, ok := config.(map[string]interface{})
-	if !ok {
-		return fmt.Errorf("configuration must be a map")
-	}
-
-	return nil
+	_, err := module.ValidateConfigMap("debug", config)
+	return err
 }

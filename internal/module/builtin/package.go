@@ -120,12 +120,11 @@ func (p *PackageModule) Version() string {
 }
 
 func (p *PackageModule) Validate(config any) error {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("package", "configuration must be a map")
+	configMap, err := module.ValidateConfigMap("package", config)
+	if err != nil {
+		return err
 	}
 
-	// Only array-based syntax is supported now
 	packages, exists := configMap["packages"]
 	if !exists {
 		return diagnostic.ModuleValidationError("package", "packages field is required (must be a list)")
@@ -151,10 +150,10 @@ func (p *PackageModule) Validate(config any) error {
 		}
 	}
 
-	if packageManager, exists := configMap["package_manager"]; exists {
-		pm, ok := packageManager.(string)
-		if !ok {
-			return fmt.Errorf("package_manager must be a string")
+	if _, exists := configMap["package_manager"]; exists {
+		pm, err := module.ParseOptionalStringField("package", configMap, "package_manager")
+		if err != nil {
+			return err
 		}
 		if !isValidPackageManager(pm) {
 			return fmt.Errorf("invalid package_manager: %s", pm)
@@ -165,14 +164,13 @@ func (p *PackageModule) Validate(config any) error {
 }
 
 func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) error {
-	name, ok := pkgMap["name"].(string)
-	if !ok || name == "" {
-		return fmt.Errorf("package name is required")
+	if _, err := module.ParseRequiredStringField("package", pkgMap, "name"); err != nil {
+		return err
 	}
 
-	state, ok := pkgMap["state"].(string)
-	if !ok {
-		return fmt.Errorf("package state is required")
+	state, err := module.ParseRequiredStringField("package", pkgMap, "state")
+	if err != nil {
+		return err
 	}
 
 	validStates := []string{"present", "absent", "latest"}
@@ -180,10 +178,10 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 	}
 
-	if packageManager, exists := pkgMap["package_manager"]; exists {
-		pm, ok := packageManager.(string)
-		if !ok {
-			return fmt.Errorf("package_manager must be a string")
+	if _, exists := pkgMap["package_manager"]; exists {
+		pm, err := module.ParseOptionalStringField("package", pkgMap, "package_manager")
+		if err != nil {
+			return err
 		}
 		if !isValidPackageManager(pm) {
 			return fmt.Errorf("invalid package_manager: %s", pm)
@@ -191,7 +189,10 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 	}
 
 	if optionsVal, exists := pkgMap["options"]; exists {
-		if _, ok := optionsVal.([]interface{}); !ok {
+		switch optionsVal.(type) {
+		case []interface{}, []string:
+			return nil
+		default:
 			return fmt.Errorf("options must be a list of strings")
 		}
 	}

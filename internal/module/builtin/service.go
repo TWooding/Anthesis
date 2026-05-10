@@ -45,19 +45,18 @@ func (s *ServiceModule) Version() string {
 }
 
 func (s *ServiceModule) Validate(config any) error {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return fmt.Errorf("configuration must be a map")
+	configMap, err := module.ValidateConfigMap("service", config)
+	if err != nil {
+		return err
 	}
 
-	name, ok := configMap["name"].(string)
-	if !ok || name == "" {
-		return fmt.Errorf("service name is required")
+	if _, err := module.ParseRequiredStringField("service", configMap, "name"); err != nil {
+		return err
 	}
 
-	state, ok := configMap["state"].(string)
-	if !ok {
-		return fmt.Errorf("service state is required")
+	state, err := module.ParseRequiredStringField("service", configMap, "state")
+	if err != nil {
+		return err
 	}
 
 	validStates := []string{"started", "stopped", "restarted", "reloaded"}
@@ -192,40 +191,41 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 }
 
 func (s *ServiceModule) parseConfig(config any) (*ServiceConfig, error) {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+	configMap, err := module.ValidateConfigMap("service", config)
+	if err != nil {
+		return nil, err
 	}
 
-	cfg := &ServiceConfig{
-		Name:  configMap["name"].(string),
-		State: configMap["state"].(string),
+	cfg := &ServiceConfig{}
+
+	cfg.Name, err = module.ParseRequiredStringField("service", configMap, "name")
+	if err != nil {
+		return nil, err
 	}
 
-	if enabled, exists := configMap["enabled"]; exists {
-		if enabledBool, ok := enabled.(bool); ok {
-			cfg.Enabled = &enabledBool
-		}
+	cfg.State, err = module.ParseRequiredStringField("service", configMap, "state")
+	if err != nil {
+		return nil, err
 	}
 
-	if handler, exists := configMap["handler"]; exists {
-		if handlerStr, ok := handler.(string); ok {
-			cfg.Handler = handlerStr
-		}
+	if cfg.Enabled, err = module.ParseOptionalBoolPtrField("service", configMap, "enabled"); err != nil {
+		return nil, err
 	}
 
-	if runAs, exists := configMap["run_as"]; exists {
-		if runAsStr, ok := runAs.(string); ok {
-			cfg.RunAs = runAsStr
-		}
+	if cfg.Handler, err = module.ParseOptionalStringField("service", configMap, "handler"); err != nil {
+		return nil, err
 	}
 
-	if user, exists := configMap["user"]; exists {
-		if userStr, ok := user.(string); ok {
-			if cfg.RunAs == "" {
-				cfg.RunAs = userStr
-			}
-		}
+	if cfg.RunAs, err = module.ParseOptionalStringField("service", configMap, "run_as"); err != nil {
+		return nil, err
+	}
+
+	if cfg.User, err = module.ParseOptionalStringField("service", configMap, "user"); err != nil {
+		return nil, err
+	}
+
+	if cfg.RunAs == "" {
+		cfg.RunAs = cfg.User
 	}
 
 	return cfg, nil

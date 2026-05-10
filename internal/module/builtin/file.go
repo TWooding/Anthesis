@@ -5,7 +5,6 @@ import (
 
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -93,42 +92,38 @@ func (f *FileModule) Version() string {
 }
 
 func (f *FileModule) Validate(config any) error {
-	cfg, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("file", "configuration must be a map")
+	cfg, err := module.ValidateConfigMap("file", config)
+	if err != nil {
+		return err
 	}
 
-	path, ok := cfg["path"].(string)
-	if !ok || path == "" {
-		return diagnostic.ModuleMissingFieldError("file", "path", "file operation")
+	if _, err := module.ParseRequiredStringField("file", cfg, "path"); err != nil {
+		return err
 	}
 
-	state, ok := cfg["state"].(string)
-	if !ok {
-		return diagnostic.ModuleMissingFieldError("file", "state", "file operation")
+	state, err := module.ParseRequiredStringField("file", cfg, "state")
+	if err != nil {
+		return err
 	}
 
 	validStates := []string{"absent", "directory", "file", "link", "hard"}
-
-	// Check if state is not in valid states
 	if !slices.Contains(validStates, state) {
 		return diagnostic.ModuleInvalidStateError("file", state, validStates)
 	}
 
 	if state == "link" || state == "hard" {
-		src, ok := cfg["src"].(string)
-		if !ok || strings.TrimSpace(src) == "" {
+		src, err := module.ParseRequiredStringField("file", cfg, "src")
+		if err != nil || strings.TrimSpace(src) == "" {
 			return diagnostic.ModuleMissingFieldError("file", "src", fmt.Sprintf("state '%s'", state))
 		}
 	}
 
-	// Validate mode if provided
-	if mode, exists := cfg["mode"]; exists {
-		if modeStr, ok := mode.(string); ok {
-			if _, err := strconv.ParseUint(modeStr, 8, 32); err != nil {
-				return diagnostic.ModuleValidationError("file",
-					fmt.Sprintf("invalid mode format '%s': must be an octal number (e.g., '0644', '0755')", modeStr))
-			}
+	if mode, err := module.ParseOptionalStringField("file", cfg, "mode"); err != nil {
+		return err
+	} else if mode != "" {
+		if _, err := strconv.ParseUint(mode, 8, 32); err != nil {
+			return diagnostic.ModuleValidationError("file",
+				fmt.Sprintf("invalid mode format '%s': must be an octal number (e.g., '0644', '0755')", mode))
 		}
 	}
 
@@ -379,48 +374,53 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 }
 
 func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
+	configMap, err := module.ValidateConfigMap("file", config)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &FileConfig{}
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+
+	cfg.Path, err = module.ParseRequiredStringField("file", configMap, "path")
+	if err != nil {
+		return nil, err
 	}
 
-	// Safe type assertions with validation
-	path, ok := configMap["path"].(string)
-	if !ok || path == "" {
-		return nil, errors.New("path is required and must be a string")
+	cfg.State, err = module.ParseRequiredStringField("file", configMap, "state")
+	if err != nil {
+		return nil, err
 	}
-	cfg.Path = path
 
-	state, ok := configMap["state"].(string)
-	if !ok || state == "" {
-		return nil, errors.New("state is required and must be a string")
+	if cfg.Mode, err = module.ParseOptionalStringField("file", configMap, "mode"); err != nil {
+		return nil, err
 	}
-	cfg.State = state
 
-	if mode, ok := configMap["mode"].(string); ok {
-		cfg.Mode = mode
+	if cfg.Owner, err = module.ParseOptionalStringField("file", configMap, "owner"); err != nil {
+		return nil, err
 	}
-	if owner, ok := configMap["owner"].(string); ok {
-		cfg.Owner = owner
+
+	if cfg.Group, err = module.ParseOptionalStringField("file", configMap, "group"); err != nil {
+		return nil, err
 	}
-	if group, ok := configMap["group"].(string); ok {
-		cfg.Group = group
+
+	if cfg.Content, err = module.ParseOptionalStringField("file", configMap, "content"); err != nil {
+		return nil, err
 	}
-	if content, ok := configMap["content"].(string); ok {
-		cfg.Content = content
+
+	if cfg.Src, err = module.ParseOptionalStringField("file", configMap, "src"); err != nil {
+		return nil, err
 	}
-	if src, ok := configMap["src"].(string); ok {
-		cfg.Src = src
+
+	if cfg.Backup, err = module.ParseOptionalBoolField("file", configMap, "backup"); err != nil {
+		return nil, err
 	}
-	if backup, ok := configMap["backup"].(bool); ok {
-		cfg.Backup = backup
+
+	if cfg.Recursive, err = module.ParseOptionalBoolField("file", configMap, "recursive"); err != nil {
+		return nil, err
 	}
-	if recursive, ok := configMap["recursive"].(bool); ok {
-		cfg.Recursive = recursive
-	}
-	if force, ok := configMap["force"].(bool); ok {
-		cfg.Force = force
+
+	if cfg.Force, err = module.ParseOptionalBoolField("file", configMap, "force"); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil

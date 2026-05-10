@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
-	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
 )
@@ -42,15 +41,14 @@ func (h *HostnameModule) Version() string {
 
 // Validate validates the module configuration.
 func (h *HostnameModule) Validate(config any) error {
-	cfgMap, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("hostname", "configuration must be a map")
+	cfgMap, err := module.ValidateConfigMap("hostname", config)
+	if err != nil {
+		return err
 	}
 
-	name, ok := cfgMap["name"].(string)
-	if !ok || name == "" {
-		h.logger.Debug("Hostname module validation failed", "name_value", cfgMap["name"], "ok", ok, "is_empty", name == "")
-		return diagnostic.ModuleValidationError("hostname", fmt.Sprintf("name is required and must be a string, got %v", cfgMap["name"]))
+	if _, err := module.ParseRequiredStringField("hostname", cfgMap, "name"); err != nil {
+		h.logger.Debug("Hostname module validation failed", "error", err)
+		return err
 	}
 
 	return nil
@@ -161,14 +159,14 @@ func (h *HostnameModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 }
 
 func (h *HostnameModule) parseConfig(config any) (*HostnameConfig, error) {
-	cfgMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+	cfgMap, err := module.ValidateConfigMap("hostname", config)
+	if err != nil {
+		return nil, err
 	}
 
-	name, ok := cfgMap["name"].(string)
-	if !ok || name == "" {
-		return nil, fmt.Errorf("name is required and must be a string")
+	name, err := module.ParseRequiredStringField("hostname", cfgMap, "name")
+	if err != nil {
+		return nil, err
 	}
 
 	return &HostnameConfig{

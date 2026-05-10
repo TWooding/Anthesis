@@ -62,24 +62,22 @@ func (u *UserModule) Version() string {
 }
 
 func (u *UserModule) Validate(config any) error {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return fmt.Errorf("configuration must be a map")
+	configMap, err := module.ValidateConfigMap("user", config)
+	if err != nil {
+		return err
 	}
 
-	name, ok := configMap["name"].(string)
-	if !ok || name == "" {
-		return fmt.Errorf("user name is required")
+	if _, err := module.ParseRequiredStringField("user", configMap, "name"); err != nil {
+		return err
 	}
 
-	// Validate state if provided
-	if state, exists := configMap["state"]; exists {
-		stateStr, ok := state.(string)
-		if !ok {
-			return fmt.Errorf("state must be a string")
-		}
+	state, err := module.ParseOptionalStringField("user", configMap, "state")
+	if err != nil {
+		return err
+	}
+	if state != "" {
 		validStates := []string{"present", "absent"}
-		if !slices.Contains(validStates, stateStr) {
+		if !slices.Contains(validStates, state) {
 			return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 		}
 	}
@@ -240,99 +238,80 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 }
 
 func (u *UserModule) parseConfig(config any) (*UserConfig, error) {
-	configMap, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("expected config to be a map, got %T", config)
+	configMap, err := module.ValidateConfigMap("user", config)
+	if err != nil {
+		return nil, err
 	}
 
-	cfg := &UserConfig{
-		State: "present", // default state
+	cfg := &UserConfig{State: "present"}
+
+	cfg.Name, err = module.ParseRequiredStringField("user", configMap, "name")
+	if err != nil {
+		return nil, err
 	}
 
-	if name, ok := configMap["name"].(string); ok {
-		cfg.Name = name
-	} else {
-		return nil, fmt.Errorf("user name is required")
+	if cfg.State, err = module.ParseOptionalStringField("user", configMap, "state"); err != nil {
+		return nil, err
 	}
 
-	if state, ok := configMap["state"].(string); ok {
-		cfg.State = state
+	if cfg.UID, err = module.ParseOptionalIntField("user", configMap, "uid"); err != nil {
+		return nil, err
 	}
 
-	if uid, ok := configMap["uid"].(int); ok {
-		cfg.UID = &uid
-	} else if uid, ok := configMap["uid"].(float64); ok {
-		uidInt := int(uid)
-		cfg.UID = &uidInt
+	if cfg.GID, err = module.ParseOptionalIntField("user", configMap, "gid"); err != nil {
+		return nil, err
 	}
 
-	if gid, ok := configMap["gid"].(int); ok {
-		cfg.GID = &gid
-	} else if gid, ok := configMap["gid"].(float64); ok {
-		gidInt := int(gid)
-		cfg.GID = &gidInt
+	if cfg.Group, err = module.ParseOptionalStringField("user", configMap, "group"); err != nil {
+		return nil, err
 	}
 
-	if group, ok := configMap["group"].(string); ok {
-		cfg.Group = group
+	if cfg.Groups, err = module.ParseOptionalStringSliceField("user", configMap, "groups"); err != nil {
+		return nil, err
 	}
 
-	if groups, ok := configMap["groups"].([]interface{}); ok {
-		cfg.Groups = make([]string, len(groups))
-		for i, g := range groups {
-			if groupStr, ok := g.(string); ok {
-				cfg.Groups[i] = groupStr
-			}
-		}
-	} else if groups, ok := configMap["groups"].([]string); ok {
-		cfg.Groups = groups
+	if cfg.Append, err = module.ParseOptionalBoolField("user", configMap, "append"); err != nil {
+		return nil, err
 	}
 
-	if append, ok := configMap["append"].(bool); ok {
-		cfg.Append = append
+	if cfg.Comment, err = module.ParseOptionalStringField("user", configMap, "comment"); err != nil {
+		return nil, err
 	}
 
-	if comment, ok := configMap["comment"].(string); ok {
-		cfg.Comment = comment
+	if cfg.Home, err = module.ParseOptionalStringField("user", configMap, "home"); err != nil {
+		return nil, err
 	}
 
-	if home, ok := configMap["home"].(string); ok {
-		cfg.Home = home
+	if cfg.CreateHome, err = module.ParseOptionalBoolPtrField("user", configMap, "create_home"); err != nil {
+		return nil, err
 	}
 
-	if createHome, ok := configMap["create_home"].(bool); ok {
-		cfg.CreateHome = &createHome
+	if cfg.Shell, err = module.ParseOptionalStringField("user", configMap, "shell"); err != nil {
+		return nil, err
 	}
 
-	if shell, ok := configMap["shell"].(string); ok {
-		cfg.Shell = shell
+	if cfg.Password, err = module.ParseOptionalStringField("user", configMap, "password"); err != nil {
+		return nil, err
 	}
 
-	if password, ok := configMap["password"].(string); ok {
-		cfg.Password = password
+	if cfg.System, err = module.ParseOptionalBoolField("user", configMap, "system"); err != nil {
+		return nil, err
 	}
 
-	if system, ok := configMap["system"].(bool); ok {
-		cfg.System = system
+	if cfg.Expires, err = module.ParseOptionalInt64Field("user", configMap, "expires"); err != nil {
+		return nil, err
 	}
 
-	if expires, ok := configMap["expires"].(int64); ok {
-		cfg.Expires = &expires
-	} else if expires, ok := configMap["expires"].(float64); ok {
-		expiresInt := int64(expires)
-		cfg.Expires = &expiresInt
+	if cfg.Remove, err = module.ParseOptionalBoolField("user", configMap, "remove"); err != nil {
+		return nil, err
 	}
 
-	if remove, ok := configMap["remove"].(bool); ok {
-		cfg.Remove = remove
+	if cfg.Force, err = module.ParseOptionalBoolField("user", configMap, "force"); err != nil {
+		return nil, err
 	}
 
-	if force, ok := configMap["force"].(bool); ok {
-		cfg.Force = force
-	}
-
-	if moveHome, ok := configMap["move_home"].(bool); ok {
-		cfg.MoveHome = moveHome
+	if cfg.MoveHome, err = module.ParseOptionalBoolField("user", configMap, "move_home"); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil

@@ -69,28 +69,24 @@ func (t *TransferModule) Version() string {
 }
 
 func (t *TransferModule) Validate(config any) error {
-	cfg, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("transfer", "configuration must be a map")
+	cfg, err := module.ValidateConfigMap("transfer", config)
+	if err != nil {
+		return err
 	}
 
-	src, ok := cfg["src"].(string)
-	if !ok || src == "" {
-		return diagnostic.ModuleMissingFieldError("transfer", "src", "file transfer")
+	if _, err := module.ParseRequiredStringField("transfer", cfg, "src"); err != nil {
+		return err
+	}
+	if _, err := module.ParseRequiredStringField("transfer", cfg, "dest"); err != nil {
+		return err
 	}
 
-	dest, ok := cfg["dest"].(string)
-	if !ok || dest == "" {
-		return diagnostic.ModuleMissingFieldError("transfer", "dest", "file transfer")
-	}
-
-	// Validate mode if provided
-	if mode, exists := cfg["mode"]; exists {
-		if modeStr, ok := mode.(string); ok {
-			if _, err := parseMode(modeStr); err != nil {
-				return diagnostic.ModuleValidationError("transfer",
-					fmt.Sprintf("invalid mode format '%s': %v", modeStr, err))
-			}
+	if mode, err := module.ParseOptionalStringField("transfer", cfg, "mode"); err != nil {
+		return err
+	} else if mode != "" {
+		if _, err := parseMode(mode); err != nil {
+			return diagnostic.ModuleValidationError("transfer",
+				fmt.Sprintf("invalid mode format '%s': %v", mode, err))
 		}
 	}
 
@@ -413,36 +409,39 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 }
 
 func (t *TransferModule) parseConfig(config any) (*TransferConfig, error) {
+	cfgMap, err := module.ValidateConfigMap("transfer", config)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &TransferConfig{}
 
-	rawCfg, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+	cfg.Src, err = module.ParseRequiredStringField("transfer", cfgMap, "src")
+	if err != nil {
+		return nil, err
 	}
 
-	if src, ok := rawCfg["src"].(string); ok {
-		cfg.Src = src
+	cfg.Dest, err = module.ParseRequiredStringField("transfer", cfgMap, "dest")
+	if err != nil {
+		return nil, err
 	}
 
-	if dest, ok := rawCfg["dest"].(string); ok {
-		cfg.Dest = dest
+	if cfg.Mode, err = module.ParseOptionalStringField("transfer", cfgMap, "mode"); err != nil {
+		return nil, err
 	}
 
-	if mode, ok := rawCfg["mode"].(string); ok {
-		cfg.Mode = mode
+	if cfg.Owner, err = module.ParseOptionalStringField("transfer", cfgMap, "owner"); err != nil {
+		return nil, err
 	}
 
-	if owner, ok := rawCfg["owner"].(string); ok {
-		cfg.Owner = owner
+	if cfg.Group, err = module.ParseOptionalStringField("transfer", cfgMap, "group"); err != nil {
+		return nil, err
 	}
 
-	if group, ok := rawCfg["group"].(string); ok {
-		cfg.Group = group
+	if cfg.Recursive, err = module.ParseOptionalBoolField("transfer", cfgMap, "recursive"); err != nil {
+		return nil, err
 	}
 
-	if recursive, ok := rawCfg["recursive"].(bool); ok {
-		cfg.Recursive = recursive
-	}
 	return cfg, nil
 }
 

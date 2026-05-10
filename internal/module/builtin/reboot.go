@@ -45,63 +45,35 @@ func (r *RebootModule) Version() string {
 }
 
 func (r *RebootModule) Validate(config any) error {
-	cfgMap, ok := config.(map[string]interface{})
-	if !ok {
-		return diagnostic.ModuleValidationError("reboot", "configuration must be a map")
+	cfgMap, err := module.ValidateConfigMap("reboot", config)
+	if err != nil {
+		return err
 	}
 
-	if delay, exists := cfgMap["delay"]; exists {
-		if delayFloat, ok := delay.(float64); ok {
-			if delayFloat < 0 {
-				return diagnostic.ModuleValidationError("reboot", "delay must be non-negative")
-			}
-		} else if delayInt, ok := delay.(int); ok {
-			if delayInt < 0 {
-				return diagnostic.ModuleValidationError("reboot", "delay must be non-negative")
-			}
-		} else {
-			return diagnostic.ModuleValidationError("reboot", "delay must be a number")
-		}
+	if delay, err := module.ParseOptionalIntField("reboot", cfgMap, "delay"); err != nil {
+		return err
+	} else if delay != nil && *delay < 0 {
+		return diagnostic.ModuleValidationError("reboot", "delay must be non-negative")
 	}
 
-	if timeout, exists := cfgMap["timeout"]; exists {
-		if timeoutFloat, ok := timeout.(float64); ok {
-			if timeoutFloat < 0 {
-				return diagnostic.ModuleValidationError("reboot", "timeout must be non-negative")
-			}
-		} else if timeoutInt, ok := timeout.(int); ok {
-			if timeoutInt < 0 {
-				return diagnostic.ModuleValidationError("reboot", "timeout must be non-negative")
-			}
-		} else {
-			return diagnostic.ModuleValidationError("reboot", "timeout must be a number")
-		}
+	if timeout, err := module.ParseOptionalIntField("reboot", cfgMap, "timeout"); err != nil {
+		return err
+	} else if timeout != nil && *timeout < 0 {
+		return diagnostic.ModuleValidationError("reboot", "timeout must be non-negative")
 	}
 
-	if force, exists := cfgMap["force"]; exists {
-		if _, ok := force.(bool); !ok {
-			return diagnostic.ModuleValidationError("reboot", "force must be a boolean")
-		}
+	if _, err := module.ParseOptionalBoolField("reboot", cfgMap, "force"); err != nil {
+		return err
 	}
 
-	if waitTimeout, exists := cfgMap["wait_timeout"]; exists {
-		if timeoutFloat, ok := waitTimeout.(float64); ok {
-			if timeoutFloat < 0 {
-				return diagnostic.ModuleValidationError("reboot", "wait_timeout must be non-negative")
-			}
-		} else if timeoutInt, ok := waitTimeout.(int); ok {
-			if timeoutInt < 0 {
-				return diagnostic.ModuleValidationError("reboot", "wait_timeout must be non-negative")
-			}
-		} else {
-			return diagnostic.ModuleValidationError("reboot", "wait_timeout must be a number")
-		}
+	if waitTimeout, err := module.ParseOptionalIntField("reboot", cfgMap, "wait_timeout"); err != nil {
+		return err
+	} else if waitTimeout != nil && *waitTimeout < 0 {
+		return diagnostic.ModuleValidationError("reboot", "wait_timeout must be non-negative")
 	}
 
-	if message, exists := cfgMap["message"]; exists {
-		if _, ok := message.(string); !ok {
-			return diagnostic.ModuleValidationError("reboot", "message must be a string")
-		}
+	if _, err := module.ParseOptionalStringField("reboot", cfgMap, "message"); err != nil {
+		return err
 	}
 
 	return nil
@@ -315,52 +287,41 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 }
 
 func (r *RebootModule) parseConfig(config any) (*RebootConfig, error) {
-	cfg := &RebootConfig{Force: nil}
-	mapCfg, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("configuration must be a map")
+	cfgMap, err := module.ValidateConfigMap("reboot", config)
+	if err != nil {
+		return nil, err
 	}
 
-	if delay, exists := mapCfg["delay"]; exists {
-		switch v := delay.(type) {
-		case int:
-			cfg.Delay = v
-		case int64:
-			cfg.Delay = int(v)
-		case float64:
-			cfg.Delay = int(v)
-		default:
-			return nil, fmt.Errorf("delay must be a number")
-		}
+	cfg := &RebootConfig{}
+
+	if delay, err := module.ParseOptionalIntField("reboot", cfgMap, "delay"); err != nil {
+		return nil, err
+	} else if delay != nil {
+		cfg.Delay = *delay
 	}
 
-	if timeout, exists := mapCfg["timeout"]; exists {
-		switch v := timeout.(type) {
-		case int:
-			cfg.Timeout = v
-		case int64:
-			cfg.Timeout = int(v)
-		case float64:
-			cfg.Timeout = int(v)
-		default:
-			return nil, fmt.Errorf("timeout must be a number")
-		}
+	if timeout, err := module.ParseOptionalIntField("reboot", cfgMap, "timeout"); err != nil {
+		return nil, err
+	} else if timeout != nil {
+		cfg.Timeout = *timeout
 	}
 
-	if message, exists := mapCfg["message"]; exists {
-		if msg, ok := message.(string); ok {
-			cfg.Message = strings.TrimSpace(msg)
-		} else {
-			return nil, fmt.Errorf("message must be a string")
-		}
+	if message, err := module.ParseOptionalStringField("reboot", cfgMap, "message"); err != nil {
+		return nil, err
+	} else {
+		cfg.Message = message
 	}
 
-	if force, exists := mapCfg["force"]; exists {
-		if forceBool, ok := force.(bool); ok {
-			cfg.Force = &forceBool
-		} else {
-			return nil, fmt.Errorf("force must be a boolean")
-		}
+	if force, err := module.ParseOptionalBoolPtrField("reboot", cfgMap, "force"); err != nil {
+		return nil, err
+	} else {
+		cfg.Force = force
+	}
+
+	if waitTimeout, err := module.ParseOptionalIntField("reboot", cfgMap, "wait_timeout"); err != nil {
+		return nil, err
+	} else if waitTimeout != nil {
+		cfg.WaitTimeout = *waitTimeout
 	}
 
 	return cfg, nil

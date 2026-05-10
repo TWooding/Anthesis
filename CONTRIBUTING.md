@@ -215,6 +215,29 @@ type Module interface {
 - **Testing:** Test modules on all supported platforms. Use CI or request help from maintainers if you lack access to a platform.
 - **Dependencies:** Minimize external dependencies. If required, ensure they are available and installable on all platforms.
 
+### 2.1 Module implementation best practices
+- Keep `Validate`, `Plan`, and `Apply` separate.
+  - `Validate(config interface{}) error` should verify configuration syntax and required values without side effects.
+  - `Plan(ctx context.Context, config interface{}) (*PlanResult, error)` should compute expected changes deterministically.
+  - `Apply(ctx context.Context, config interface{}) (*ApplyResult, error)` should perform only the minimal required changes and return a clear result.
+- Normalize incoming configuration into a typed struct using a helper like `parseConfig(config any) (*YourConfig, error)`.
+  - This keeps config handling consistent and avoids repeated `map[string]interface{}` logic.
+- Use shared module helpers from `internal/module/helper_config.go`:
+  - `module.ValidateConfigMap(moduleName, config)`
+  - `module.ParseRequiredStringField(...)`
+  - `module.ParseOptionalStringField(...)`
+  - `module.ParseOptionalBoolField(...)`
+  - `module.ParseOptionalBoolPtrField(...)`
+  - `module.ParseOptionalIntField(...)`
+  - `module.ParseOptionalStringSliceField(...)`
+  - `module.ParseOptionalStringMapField(...)`
+- Use `module.GetTargetHostCtx(ctx, config, connManager, logger)` to resolve host connection and OS metadata.
+- Prefer `connector.Connection` and `ExecuteEscalatedCommand` for command execution instead of raw SSH/WinRM plumbing.
+- Make modules idempotent by comparing current state to desired state before applying changes.
+- Avoid direct OS-specific assumptions; if a module only supports a platform, document that limitation clearly.
+- Return actionable diagnostic errors and include help or docs links when appropriate.
+- Keep module-specific code small and reusable by extracting repeated validation and parsing helpers.
+
 ### 3. Testing and Documentation
 - Add comprehensive unit and integration tests for your module.
 - Document the module configuration, expected behavior, and any platform-specific notes.

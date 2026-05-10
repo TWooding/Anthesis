@@ -229,18 +229,18 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 // -- Helpers --
 
 func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
-	m, ok := config.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("invalid config type")
+	cfgMap, err := module.ValidateConfigMap("firewall", config)
+	if err != nil {
+		return nil, err
 	}
 
 	cfg := &FirewallConfig{}
 
-	if v, ok := m["provider"].(string); ok {
-		cfg.Provider = v
+	if cfg.Provider, err = module.ParseOptionalStringField("firewall", cfgMap, "provider"); err != nil {
+		return nil, err
 	}
 
-	if rules, ok := m["rules"].([]interface{}); ok {
+	if rules, ok := cfgMap["rules"].([]interface{}); ok {
 		for _, r := range rules {
 			if rm, ok := r.(map[string]interface{}); ok {
 				rule := FirewallRule{
