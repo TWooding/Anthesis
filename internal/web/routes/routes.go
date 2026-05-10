@@ -17,6 +17,9 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	// Rate limiter: allow 10 login attempts per IP per 15 minutes
 	loginRL := middleware.NewRateLimiter(10, 15*time.Minute)
 
+	// Inject the setup-required middleware before auth routes
+	router.Use(s.(interface{ SetupRequiredMiddleware() gin.HandlerFunc }).SetupRequiredMiddleware())
+
 	// CSRF Middleware
 	router.Use(csrf.Middleware(csrf.Options{
 		Secret: sessionSecret,
@@ -30,6 +33,10 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 		c.Set("csrf", csrf.GetToken(c))
 		c.Next()
 	})
+
+	// Setup routes
+	router.GET("/setup", s.(interface{ SetupPage(*gin.Context) }).SetupPage)
+	router.POST("/setup", s.(interface{ ProcessSetup(*gin.Context) }).ProcessSetup)
 
 	// Public routes
 	router.GET("/login", s.(interface{ LoginPage(*gin.Context) }).LoginPage)

@@ -832,7 +832,7 @@
                     <p style="color: #666; margin-bottom: 1rem;">
                         This will permanently delete all data including playbooks, hosts, executions, scheduled jobs,
                         and users.
-                        The database will be reinitialized with the default user (anthesis/anthesis).
+                        The database will be reinitialized and you will be redirected to the setup wizard to create a new administrator account.
                     </p>
                     <button type="button" class="btn btn-danger" onclick="showResetDatabaseConfirmation()">
                         Reset Database
@@ -3192,7 +3192,7 @@ steps:
                 '• All hosts and inventory\n' +
                 '• All execution history\n' +
                 '• All scheduled jobs\n' +
-                '• All users (except default anthesis/anthesis)\n\n' +
+                '• All users\n\n' +
                 'To confirm, type: RESET DATABASE'
             );
 
@@ -3234,9 +3234,13 @@ steps:
                         resetBtn.disabled = false;
                         resetBtn.textContent = 'Reset Database';
                     } else {
-                        alert(result.message || 'Database reset successfully. You will be logged out.');
-                        // Redirect to login page after successful reset
-                        window.location.href = '/login';
+                        alert(result.message || 'Database reset successfully. You will be redirected.');
+                        // Redirect to the URL provided, or setup page
+                        if (result.redirect) {
+                            window.location.href = result.redirect;
+                        } else {
+                            window.location.href = '/setup';
+                        }
                     }
                 })
                 .catch(error => {

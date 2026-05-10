@@ -3247,7 +3247,7 @@ func (s *Server) ResetDatabase(c *gin.Context) {
 	s.restartComponentsAfterReset()
 
 	s.logger.Warn("Database reset completed successfully")
-	c.JSON(http.StatusOK, gin.H{"message": "Database reset successfully. All data has been deleted and database reinitialized with default user (anthesis/anthesis)."})
+	c.JSON(http.StatusOK, gin.H{"message": "Database reset successfully. All data has been deleted. You will be redirected to the setup wizard.", "redirect": "/setup"})
 }
 
 // restartComponentsAfterReset restarts the scheduler and database operation queue with the new database
