@@ -37,8 +37,9 @@ type Config struct {
 	InactivityTimeout int    // inactivity timeout in minutes (0 = disabled)
 
 	// Security
-	DisallowLocal bool // deny local execution via any connector
-	SecureCookies bool // set Secure flag on session cookies (requires HTTPS)
+	CredentialSecret string // Secret key used to encrypt/decrypt stored credentials
+	DisallowLocal    bool   // deny local execution via any connector
+	SecureCookies    bool   // set Secure flag on session cookies (requires HTTPS)
 
 	// Single Sign-On (OAuth2) configuration
 	SSOEnabled      bool
@@ -201,17 +202,10 @@ func (s *Service) fillMissingFields(configPath string) error {
 		viper.Set("security.disallow_local", false)
 	}
 	if !viper.IsSet("security.secure_cookies") {
-		viper.Set("security.secure_cookies", false)
+		viper.Set("security.secure_cookies", true)
 	}
 
-	// Always ensure session secret if missing
-	if !viper.IsSet("web.session_secret") || viper.GetString("web.session_secret") == "" {
-		secretBytes := make([]byte, 32)
-		if _, err := rand.Read(secretBytes); err != nil {
-			return fmt.Errorf("failed to generate session secret: %w", err)
-		}
-		viper.Set("web.session_secret", hex.EncodeToString(secretBytes))
-	}
+	// We no longer auto-generate the session secret here for security reasons.
 
 	// Save back if possible
 	if err := viper.WriteConfig(); err != nil {
@@ -233,6 +227,13 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	}
 	sessionSecret := hex.EncodeToString(secretBytes)
 
+	// Generate a secure random credential secret (64 characters = 32 bytes)
+	credSecretBytes := make([]byte, 32)
+	if _, err := rand.Read(credSecretBytes); err != nil {
+		return fmt.Errorf("failed to generate credential secret: %w", err)
+	}
+	credentialSecret := hex.EncodeToString(credSecretBytes)
+
 	// Set default values in viper
 	viper.Set("log_level", "info")
 	viper.Set("verbose", false)
@@ -242,11 +243,12 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	viper.Set("connection.ssh.keep_alive", false)
 	viper.Set("connection.ssh.keep_alive_duration", 300)
 	viper.Set("web.session_secret", sessionSecret)
+	viper.Set("security.credential_secret", credentialSecret)
 	viper.Set("web.session_timeout", 480)
 	viper.Set("web.inactivity_timeout", 30)
 	viper.Set("web.health_check.interval", 120)
 	viper.Set("security.disallow_local", false)
-	viper.Set("security.secure_cookies", false)
+	viper.Set("security.secure_cookies", true)
 	// SSO defaults (disabled)
 	viper.Set("web.sso.enabled", false)
 	viper.Set("web.sso.client_id", "")
@@ -327,6 +329,11 @@ func (s *Service) updateFromViper() {
 	}
 	if viper.IsSet("web.inactivity_timeout") {
 		s.config.InactivityTimeout = viper.GetInt("web.inactivity_timeout")
+	}
+	if viper.IsSet("security.credential_secret") {
+		s.config.CredentialSecret = viper.GetString("security.credential_secret")
+	} else if envSec := os.Getenv("ANTHESIS_CREDENTIAL_SECRET"); envSec != "" {
+		s.config.CredentialSecret = envSec
 	}
 	if viper.IsSet("security.disallow_local") {
 		s.config.DisallowLocal = viper.GetBool("security.disallow_local")
@@ -437,6 +444,16 @@ func (s *Service) Validate() error {
 	if len(s.config.SessionSecret) < 32 {
 		return fmt.Errorf("session_secret must be at least 32 characters long")
 	}
+	if s.config.CredentialSecret == "" {
+		if envSec := os.Getenv("ANTHESIS_CREDENTIAL_SECRET"); envSec != "" {
+			s.config.CredentialSecret = envSec
+		} else {
+			return fmt.Errorf("credential_secret must be set in config file or ANTHESIS_CREDENTIAL_SECRET environment variable")
+		}
+	}
+	if len(s.config.CredentialSecret) < 32 {
+		return fmt.Errorf("credential_secret must be at least 32 characters long")
+	}
 	if s.config.SessionTimeout < 0 {
 		return fmt.Errorf("session_timeout cannot be negative")
 	}
@@ -468,6 +485,7 @@ func (s *Service) Save() error {
 	viper.Set("web.session_secret", s.config.SessionSecret)
 	viper.Set("web.session_timeout", s.config.SessionTimeout)
 	viper.Set("web.inactivity_timeout", s.config.InactivityTimeout)
+	viper.Set("security.credential_secret", s.config.CredentialSecret)
 	viper.Set("security.disallow_local", s.config.DisallowLocal)
 	viper.Set("security.secure_cookies", s.config.SecureCookies)
 	// SSO

@@ -204,7 +204,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	}
 
 	// Initialize scheduler
-	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation, cfg.Get().SessionSecret)
+	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation, cfg.Get().CredentialSecret)
 	if err != nil {
 		logger.Error("Failed to create scheduler", "error", err)
 		panic(err) // In production, handle this better
@@ -1124,7 +1124,7 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				continue
 			}
 
-			creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, host.Password, host.SudoPassword, storedCreds)
+			creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, host.Password, host.SudoPassword, storedCreds)
 			if err != nil {
 				s.logger.Error("Failed to process host credentials during inventory import", "host_id", host.ID, "error", err)
 				skipped++
@@ -1986,7 +1986,7 @@ func (s *Server) resolveHostCredentialWriteValues(hostID, incomingPassword, inco
 	if err != nil {
 		return credentialWriteValues{}, err
 	}
-	return resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, incomingPassword, incomingSudo, existing)
+	return resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, incomingPassword, incomingSudo, existing)
 }
 
 // addHost adds a new host to the inventory
@@ -2034,7 +2034,7 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	if storedCreds != nil {
-		creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, req.Password, req.SudoPassword, storedCreds)
+		creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, storedCreds)
 		if err != nil {
 			s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -2060,7 +2060,7 @@ func (s *Server) AddHost(c *gin.Context) {
 		return
 	}
 
-	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, nil)
 	if err != nil {
 		s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -2367,7 +2367,7 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)
 
-	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().SessionSecret, req.Password, req.SudoPassword, nil)
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, nil)
 	if err != nil {
 		s.logger.Error("Failed to process host range credentials", "range_prefix", req.Prefix, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host range credentials"})
@@ -3282,7 +3282,7 @@ func (s *Server) restartComponentsAfterReset() {
 
 	// Restart the scheduler with new database
 	if s.scheduler != nil {
-		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation, s.config.Get().SessionSecret)
+		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation, s.config.Get().CredentialSecret)
 		if err != nil {
 			s.logger.Error("Failed to restart scheduler after database reset", "error", err)
 		} else {
@@ -3620,7 +3620,7 @@ func (s *Server) loadDatabaseHostsIntoInventory() error {
 			Tags:          tags,
 			ConnectorType: cType,
 			SSHJump:       sshJump,
-			CredentialKey: s.config.Get().SessionSecret,
+			CredentialKey: s.config.Get().CredentialSecret,
 		}
 
 		// Mark as database source

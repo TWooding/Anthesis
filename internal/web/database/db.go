@@ -2,12 +2,14 @@ package database
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/web/models"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/term"
 )
 
 // InitDB initializes the SQLite database and creates tables
@@ -196,19 +198,52 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	}
 
 	if count == 0 {
+		var pwdBytes []byte
+		var err error
+
+		// Fallback to env var if running non-interactively
+		if envPwd := os.Getenv("ANTHESIS_ADMIN_PASSWORD"); envPwd != "" {
+			pwdBytes = []byte(envPwd)
+			logger.Info("Using admin password from ANTHESIS_ADMIN_PASSWORD environment variable")
+		} else if !term.IsTerminal(int(os.Stdin.Fd())) {
+			logger.Info("Non-interactive mode detected. Using default 'anthesis' password. Please change it immediately.")
+			pwdBytes = []byte("anthesis")
+		} else {
+			fmt.Print("No admin user found. Enter password for new 'admin' user: ")
+			pwdBytes, err = term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Println()
+			if err != nil {
+				return fmt.Errorf("failed to read password: %w", err)
+			}
+			if len(pwdBytes) == 0 {
+				return fmt.Errorf("admin password cannot be empty")
+			}
+
+			fmt.Print("Confirm password: ")
+			pwdConfirm, err := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Println()
+			if err != nil {
+				return fmt.Errorf("failed to read password confirmation: %w", err)
+			}
+
+			if string(pwdBytes) != string(pwdConfirm) {
+				return fmt.Errorf("passwords do not match")
+			}
+		}
+
 		// Hash the password
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte("anthesis"), bcrypt.DefaultCost)
+		hashedPassword, err := bcrypt.GenerateFromPassword(pwdBytes, bcrypt.DefaultCost)
 		if err != nil {
 			return err
 		}
 
 		// Insert default user
 		_, err = db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-			"anthesis", string(hashedPassword), "admin")
+			"admin", string(hashedPassword), "admin")
 		if err != nil {
 			return err
 		}
-		logger.Info("Created default user")
+		logger.Info("Created default admin user")
 	}
 
 	return nil

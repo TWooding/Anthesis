@@ -21,6 +21,9 @@ func SecurityHeaders() gin.HandlerFunc {
 		// Prevent MIME type sniffing
 		h.Set("X-Content-Type-Options", "nosniff")
 
+		// HSTS (HTTP Strict Transport Security)
+		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
 		// XSS filter (legacy browsers)
 		h.Set("X-XSS-Protection", "1; mode=block")
 

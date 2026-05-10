@@ -120,6 +120,9 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 		h.lockout.RecordSuccess(username)
 	}
 
+	// Ensure previous session state is clear to prevent session fixation
+	session.Clear()
+
 	// Set session data
 	session.Set("user", username)
 	session.Set("role", role)
@@ -312,6 +315,7 @@ func (h *AuthHandlers) SSOCallback(c *gin.Context) {
 	}
 
 	// Successful SSO login — set session
+	session.Clear()
 	session.Set("user", username)
 	session.Set("role", role)
 	session.Set("last_activity", time.Now().Unix())
