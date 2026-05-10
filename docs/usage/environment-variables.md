@@ -35,7 +35,6 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 | `ANTHESIS_PORT` | Port the web server listens on. | `8080` |
 | `ANTHESIS_DB` | Path to the SQLite database file. | |
 | `ANTHESIS_WEB_SESSION_SECRET` | Secret key for session encryption. | (Auto-generated) |
-| `ANTHESIS_SESSION_SECRET` | Legacy alias for session secret. | |
 | `ANTHESIS_WEB_SESSION_TIMEOUT` | Session timeout in minutes. | `480` |
 | `ANTHESIS_WEB_INACTIVITY_TIMEOUT` | Inactivity timeout in minutes. | `30` |
 | `ANTHESIS_WEB_HEALTH_CHECK_INTERVAL`| Interval for background health checks in seconds. | `120` |

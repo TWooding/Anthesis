@@ -434,12 +434,7 @@ func (s *Service) Validate() error {
 
 	// Validate web session configuration
 	if s.config.SessionSecret == "" {
-		// Try to get from environment variable
-		if envSecret := os.Getenv("ANTHESIS_SESSION_SECRET"); envSecret != "" {
-			s.config.SessionSecret = envSecret
-		} else {
-			return fmt.Errorf("session_secret must be set in config file or ANTHESIS_SESSION_SECRET environment variable")
-		}
+		return fmt.Errorf("session_secret must be set in config file or ANTHESIS_WEB_SESSION_SECRET environment variable")
 	}
 	if len(s.config.SessionSecret) < 32 {
 		return fmt.Errorf("session_secret must be at least 32 characters long")

@@ -122,7 +122,7 @@ func normalizeMapInterface(mRaw interface{}) map[string]interface{} {
 	return nil
 }
 
-// UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields
+// UnmarshalYAML custom unmarshaler for Host
 func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	// First, try to unmarshal into a map to handle both old and new formats
 	var raw map[string]interface{}
@@ -184,17 +184,13 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 					if port, ok := jmap["port"].(int); ok {
 						hop.Port = port
 					}
-					if user, ok := jmap["username"].(string); ok {
-						hop.User = user
-					} else if user, ok := jmap["user"].(string); ok {
+					if user, ok := jmap["user"].(string); ok {
 						hop.User = user
 					}
 					if auth, ok := jmap["auth_method"].(string); ok {
 						hop.AuthMethod = auth
 					}
 					if key, ok := jmap["key_file"].(string); ok {
-						hop.KeyFile = key
-					} else if key, ok := jmap["private_key"].(string); ok {
 						hop.KeyFile = key
 					}
 					if pass, ok := jmap["password"].(string); ok {
@@ -212,17 +208,13 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 			if port, ok := jumps["port"].(int); ok {
 				hop.Port = port
 			}
-			if user, ok := jumps["username"].(string); ok {
-				hop.User = user
-			} else if user, ok := jumps["user"].(string); ok {
+			if user, ok := jumps["user"].(string); ok {
 				hop.User = user
 			}
 			if auth, ok := jumps["auth_method"].(string); ok {
 				hop.AuthMethod = auth
 			}
 			if key, ok := jumps["key_file"].(string); ok {
-				hop.KeyFile = key
-			} else if key, ok := jumps["private_key"].(string); ok {
 				hop.KeyFile = key
 			}
 			if pass, ok := jumps["password"].(string); ok {
@@ -267,18 +259,11 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		h.Tags = make(map[string]string)
 	}
 
-	// Handle metadata/vars - check for both 'metadata' and 'vars' fields
+	// Handle metadata
 	h.Metadata = make(map[string]string)
 
 	if metadataRaw, ok := raw["metadata"]; ok {
 		if m := normalizeStringMap(metadataRaw); m != nil {
-			for k, v := range m {
-				h.Metadata[k] = v
-			}
-		}
-	}
-	if varsRaw, ok := raw["vars"]; ok {
-		if m := normalizeStringMap(varsRaw); m != nil {
 			for k, v := range m {
 				h.Metadata[k] = v
 			}

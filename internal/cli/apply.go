@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -20,11 +19,8 @@ It will show a plan of what changes will be made before applying them.`,
 	},
 }
 
-var planOnly bool
-
 func init() {
 	rootCmd.AddCommand(applyCmd)
-	applyCmd.Flags().BoolVar(&planOnly, "plan", false, "show execution plan without applying changes")
 }
 
 func runApply(ctx context.Context, playbookPath string) error {
@@ -48,23 +44,6 @@ func runApply(ctx context.Context, playbookPath string) error {
 	log.Info("Playbook loaded successfully", "name", pb.Metadata.Name, "version", pb.Metadata.Version, "steps", len(pb.Steps))
 	if pb.Metadata.Description != "" {
 		log.Info("Description", "text", pb.Metadata.Description)
-	}
-
-	if planOnly {
-		// Generate and display plan
-		plan, err := executor.Plan(ctx, pb)
-		if err != nil {
-			log.Error("Failed to generate plan", "error", err)
-			return err
-		}
-		// Log each line of the plan
-		for _, line := range strings.Split(plan.String(), "\n") {
-			if line == "" {
-				continue
-			}
-			log.Info(line)
-		}
-		return nil
 	}
 
 	// Execute playbook

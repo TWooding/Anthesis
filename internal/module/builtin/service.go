@@ -25,7 +25,6 @@ type ServiceConfig struct {
 	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"` // true, false, nil for no change
 	Handler string `yaml:"handler,omitempty" json:"handler,omitempty"` // systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
 	RunAs   string `yaml:"run_as,omitempty" json:"run_as,omitempty"`   // optional user context
-	User    string `yaml:"user,omitempty" json:"user,omitempty"`       // alias for run_as
 }
 
 // NewServiceModule creates a new service module
@@ -218,14 +217,6 @@ func (s *ServiceModule) parseConfig(config any) (*ServiceConfig, error) {
 
 	if cfg.RunAs, err = module.ParseOptionalStringField("service", configMap, "run_as"); err != nil {
 		return nil, err
-	}
-
-	if cfg.User, err = module.ParseOptionalStringField("service", configMap, "user"); err != nil {
-		return nil, err
-	}
-
-	if cfg.RunAs == "" {
-		cfg.RunAs = cfg.User
 	}
 
 	return cfg, nil

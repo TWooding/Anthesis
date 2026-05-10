@@ -31,7 +31,7 @@ hosts:
 - `hosts[].password`: Optional password for auth_method password
 - `hosts[].sudo_password`: Optional sudo elevation password
 - `hosts[].tags`: Optional key/value tags for selector matching
-- `hosts[].metadata` / `hosts[].vars`: Optional custom host metadata
+- `hosts[].metadata`: Optional custom host metadata
 - `hosts[].groups`: Optional list of group names for explicit grouping
 
 ## Complete Inventory Structure

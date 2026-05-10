@@ -94,9 +94,9 @@ func TestServiceModule_ParseConfig(t *testing.T) {
 	sm := &ServiceModule{}
 
 	cfg, err := sm.parseConfig(map[string]interface{}{
-		"name":  "test-service",
-		"state": "started",
-		"user":  "testuser",
+		"name":   "test-service",
+		"state":  "started",
+		"run_as": "testuser",
 	})
 
 	if err != nil {
@@ -110,7 +110,6 @@ func TestServiceModule_ParseConfig(t *testing.T) {
 		"name":   "test-service2",
 		"state":  "stopped",
 		"run_as": "anotheruser",
-		"user":   "ignored",
 	})
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)

@@ -71,8 +71,6 @@ See the [Syntax Guide](syntax/index.md) for detailed instructions on creating pl
 **Run the playbook**:
 
 ```bash
-# Show execution plan first
-anthesis apply playbook.yaml --plan
 
 # Apply the playbook
 anthesis apply playbook.yaml --inventories inventory.yaml
@@ -95,7 +93,6 @@ All commands support these global flags:
 Apply a playbook to target infrastructure. The playbook file can contain both inventory and playbook definitions in a single YAML file using document separators (`---`).
 
 **Flags:**
-- `--plan`: Show execution plan without applying changes (legacy flag, use `anthesis plan` instead)
 - `--inventory string`: Specify inventory file to use (optional if inventories are defined in the playbook file)
 
 **Examples:**

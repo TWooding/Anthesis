@@ -21,7 +21,6 @@ The Service module manages system services across different init systems and ope
     enabled: true                       # Optional: Enable/disable service at boot
     handler: "systemd"                  # Optional: systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
     run_as: "username"                  # Optional: Run the service management command under a specific user context (systemd only)
-    user: "username"                    # Optional: Alias for run_as
 ```
 
 ## Handler Field
