@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/twooding/anthesis/internal/container"
+	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
 // CLI flags
@@ -37,7 +38,7 @@ with better performance, developer experience, and cloud-native architecture.`,
 		// Initialize the container with configuration
 		appContainer = container.New()
 		if err := appContainer.Initialize(cfgFile, verbose, inventoriesFile); err != nil {
-			return fmt.Errorf("failed to initialize application: %w", err)
+			return diagnostic.SystemError("failed to initialize application", err)
 		}
 
 		// Use the logger from the container

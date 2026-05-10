@@ -63,7 +63,7 @@ func (a *Agent) runOnce(ctx context.Context) error {
 	// Create temp file
 	tmpFile, err := os.CreateTemp("", "anthesis-agent-*.yaml")
 	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
+		return diagnostic.SystemError("failed to create temp file", err)
 	}
 	defer os.Remove(tmpFile.Name())
 
@@ -79,7 +79,7 @@ func (a *Agent) runOnce(ctx context.Context) error {
 		if diag, ok := diagnostic.As(err); ok {
 			a.logger.ErrorDiagnostic(diag)
 		}
-		return fmt.Errorf("failed to load playbook: %w", err)
+		return diagnostic.SystemError("failed to load playbook", err)
 	}
 
 	// Calculate Plan first (to see if changes are needed)
@@ -87,7 +87,7 @@ func (a *Agent) runOnce(ctx context.Context) error {
 	// For now, we plan every time.
 	plan, err := a.executor.Plan(ctx, pb)
 	if err != nil {
-		return fmt.Errorf("failed to plan: %w", err)
+		return diagnostic.SystemError("failed to plan", err)
 	}
 
 	hasChanges := false
@@ -111,7 +111,7 @@ func (a *Agent) runOnce(ctx context.Context) error {
 	a.logger.Info("Applying changes", "playbook", pb.Metadata.Name)
 	result, err := a.executor.Apply(ctx, pb)
 	if err != nil {
-		return fmt.Errorf("apply failed: %w", err)
+		return diagnostic.SystemError("apply failed", err)
 	}
 
 	a.logger.Info("Apply completed", "changed", result.Changed, "failed", result.Failed)
@@ -133,12 +133,12 @@ func (a *Agent) fetchPlaybook(source string, dst io.Writer) error {
 	// Handle HTTP
 	resp, err := http.Get(source)
 	if err != nil {
-		return fmt.Errorf("failed to fetch url: %w", err)
+		return diagnostic.SystemError("failed to fetch url", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("bad status: %s", resp.Status)
+		return diagnostic.SystemError(fmt.Sprintf("bad status: %s", resp.Status), nil)
 	}
 
 	_, err = io.Copy(dst, resp.Body)

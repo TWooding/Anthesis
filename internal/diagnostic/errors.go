@@ -57,6 +57,10 @@ const (
 	ErrCodeVariableInvalidType = "E501"
 	ErrCodeConditionInvalid    = "E502"
 	ErrCodeConditionEvaluation = "E503"
+
+	// System and Config errors (E600-E699)
+	ErrCodeConfigError = "E601"
+	ErrCodeSystemError = "E602"
 )
 
 // Predefined diagnostic builders for common errors
@@ -562,4 +566,15 @@ func RegisterVariableAccessError(varName, attemptedAccess string) *Diagnostic {
 		WithSimilarIssue("Variables from 'register' are objects with multiple fields, not simple values").
 		WithRelatedError(ErrCodeVariableInvalidType).
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#registered-variables")
+}
+
+func ConfigError(message string, err error) *Diagnostic {
+	return NewError(ErrCodeConfigError, message).
+		WithNote(fmt.Sprintf("Error: %v", err)).
+		WithHelp("Check your configuration settings and environment variables.")
+}
+
+func SystemError(message string, err error) *Diagnostic {
+	return NewError(ErrCodeSystemError, message).
+		WithNote(fmt.Sprintf("Error: %v", err))
 }

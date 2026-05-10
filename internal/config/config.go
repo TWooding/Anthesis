@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,16 +137,16 @@ func (s *Service) Load(cfgFile string) error {
 
 		if shouldCreate {
 			if err := s.createDefaultConfig(configPath); err != nil {
-				return fmt.Errorf("failed to create default config: %w", err)
+				return diagnostic.ConfigError("failed to create default config", err)
 			}
 			// Now try to read the newly created config
 			if err := viper.ReadInConfig(); err != nil {
-				return fmt.Errorf("failed to read newly created config: %w", err)
+				return diagnostic.ConfigError("failed to read newly created config", err)
 			}
 		}
 
 		if !shouldCreate {
-			return fmt.Errorf("failed to read config file: %w", err)
+			return diagnostic.ConfigError("failed to read config file", err)
 		}
 	} else {
 		// File exists, check if critical fields are missing (e.g. session_secret)
@@ -157,7 +158,7 @@ func (s *Service) Load(cfgFile string) error {
 			}
 			// Re-read after filling
 			if err := viper.ReadInConfig(); err != nil {
-				return fmt.Errorf("failed to re-read config after filling missing fields: %w", err)
+				return diagnostic.ConfigError("failed to re-read config after filling missing fields", err)
 			}
 		}
 	}
@@ -211,7 +212,7 @@ func (s *Service) fillMissingFields(configPath string) error {
 	if err := viper.WriteConfig(); err != nil {
 		// If WriteConfig fails (e.g. read-only file), we should at least warn
 		// In some environments, the file might exist but not be writable.
-		return fmt.Errorf("failed to save config with missing fields: %w", err)
+		return diagnostic.ConfigError("failed to save config with missing fields", err)
 	}
 
 	fmt.Printf("Updated configuration file %s with missing required fields.\n", configPath)
@@ -223,14 +224,14 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	// Generate a secure random session secret (64 characters = 32 bytes)
 	secretBytes := make([]byte, 32)
 	if _, err := rand.Read(secretBytes); err != nil {
-		return fmt.Errorf("failed to generate session secret: %w", err)
+		return diagnostic.ConfigError("failed to generate session secret", err)
 	}
 	sessionSecret := hex.EncodeToString(secretBytes)
 
 	// Generate a secure random credential secret (64 characters = 32 bytes)
 	credSecretBytes := make([]byte, 32)
 	if _, err := rand.Read(credSecretBytes); err != nil {
-		return fmt.Errorf("failed to generate credential secret: %w", err)
+		return diagnostic.ConfigError("failed to generate credential secret", err)
 	}
 	credentialSecret := hex.EncodeToString(credSecretBytes)
 
@@ -271,7 +272,7 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	// Ensure the directory exists for requested config path
 	if dir := filepath.Dir(configPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("failed to create config directory: %w", err)
+			return diagnostic.ConfigError("failed to create config directory", err)
 		}
 	}
 
@@ -279,7 +280,7 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	// We use a temporary method or just standard os call if needed, but viper usually uses 0644.
 	// Let's ensure restricted permissions AFTER viper writes it if possible.
 	if err := viper.WriteConfigAs(configPath); err != nil {
-		return fmt.Errorf("failed to write default config file: %w", err)
+		return diagnostic.ConfigError("failed to write default config file", err)
 	}
 
 	// Restrict permissions to owner only (0600)
@@ -417,49 +418,49 @@ func (s *Service) Validate() error {
 	}
 
 	if !validLogLevels[s.config.LogLevel] && !s.config.Verbose {
-		return fmt.Errorf("invalid log level: %s", s.config.LogLevel)
+		return diagnostic.ConfigError(fmt.Sprintf("invalid log level: %s", s.config.LogLevel), nil)
 	}
 
 	if s.config.MaxParallel < 1 {
-		return fmt.Errorf("max_parallel must be at least 1")
+		return diagnostic.ConfigError("max_parallel must be at least 1", nil)
 	}
 
 	if s.config.SSHTimeout < 1 {
-		return fmt.Errorf("ssh_timeout must be at least 1 second")
+		return diagnostic.ConfigError("ssh_timeout must be at least 1 second", nil)
 	}
 
 	if s.config.HealthCheckInterval < 10 {
-		return fmt.Errorf("health_check_interval must be at least 10 seconds")
+		return diagnostic.ConfigError("health_check_interval must be at least 10 seconds", nil)
 	}
 
 	// Validate web session configuration
 	if s.config.SessionSecret == "" {
-		return fmt.Errorf("session_secret must be set in config file or ANTHESIS_WEB_SESSION_SECRET environment variable")
+		return diagnostic.ConfigError("session_secret must be set in config file or ANTHESIS_WEB_SESSION_SECRET environment variable", nil)
 	}
 	if len(s.config.SessionSecret) < 32 {
-		return fmt.Errorf("session_secret must be at least 32 characters long")
+		return diagnostic.ConfigError("session_secret must be at least 32 characters long", nil)
 	}
 	if s.config.CredentialSecret == "" {
 		if envSec := os.Getenv("ANTHESIS_CREDENTIAL_SECRET"); envSec != "" {
 			s.config.CredentialSecret = envSec
 		} else {
-			return fmt.Errorf("credential_secret must be set in config file or ANTHESIS_CREDENTIAL_SECRET environment variable")
+			return diagnostic.ConfigError("credential_secret must be set in config file or ANTHESIS_CREDENTIAL_SECRET environment variable", nil)
 		}
 	}
 	if len(s.config.CredentialSecret) < 32 {
-		return fmt.Errorf("credential_secret must be at least 32 characters long")
+		return diagnostic.ConfigError("credential_secret must be at least 32 characters long", nil)
 	}
 	if s.config.SessionTimeout < 0 {
-		return fmt.Errorf("session_timeout cannot be negative")
+		return diagnostic.ConfigError("session_timeout cannot be negative", nil)
 	}
 	if s.config.InactivityTimeout < 0 {
-		return fmt.Errorf("inactivity_timeout cannot be negative")
+		return diagnostic.ConfigError("inactivity_timeout cannot be negative", nil)
 	}
 
 	// Validate inventories file exists if specified
 	if s.config.InventoriesFile != "" {
 		if _, err := os.Stat(s.config.InventoriesFile); os.IsNotExist(err) {
-			return fmt.Errorf("inventories file not found: %s", s.config.InventoriesFile)
+			return diagnostic.ConfigError(fmt.Sprintf("inventories file not found: %s", s.config.InventoriesFile), nil)
 		}
 	}
 

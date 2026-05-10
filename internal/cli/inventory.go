@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
 var inventoriesCmd = &cobra.Command{
@@ -127,7 +128,7 @@ func runInventoriesValidate(cmd *cobra.Command, inventoryName string) error {
 	}
 
 	if foundErr {
-		return fmt.Errorf("validation failed with errors")
+		return diagnostic.InventoryValidationError(inventoryName, "validation failed with errors", "")
 	}
 	if warnings > 0 {
 		fmt.Printf("\nValidation complete with %d warning(s).\n", warnings)
@@ -190,7 +191,7 @@ func runInventoriesList(cmd *cobra.Command, inventoryName string) error {
 
 	inventory, exists := invMgr.GetInventory(inventoryName)
 	if !exists {
-		return fmt.Errorf("inventory '%s' not found. Use --inventories <file> flag", inventoryName)
+		return diagnostic.InventoryNotFoundError(inventoryName)
 	}
 
 	config, _ := invMgr.GetInventoryConfig(inventoryName)
@@ -230,7 +231,7 @@ func runInventoriesDiscover(cmd *cobra.Command, inventoryName string) error {
 
 	inventory, exists := invMgr.GetInventory(inventoryName)
 	if !exists {
-		return fmt.Errorf("inventory '%s' not found", inventoryName)
+		return diagnostic.InventoryNotFoundError(inventoryName)
 	}
 
 	log.Info("Running discovery", "inventory", inventoryName)
@@ -241,12 +242,13 @@ func runInventoriesGroups(cmd *cobra.Command, inventoryName string) error {
 	invMgr := appContainer.InventoryManager()
 
 	if inventoryName == "" {
-		return fmt.Errorf("inventory name is required. Use: anthesis inventories groups <inventory-name>")
+		return diagnostic.NewError(diagnostic.ErrCodeInventoryNotFound, "inventory name is required").
+			WithHelp("Use: anthesis inventories groups <inventory-name>")
 	}
 
 	inventory, exists := invMgr.GetInventory(inventoryName)
 	if !exists {
-		return fmt.Errorf("inventory '%s' not found", inventoryName)
+		return diagnostic.InventoryNotFoundError(inventoryName)
 	}
 
 	config, _ := invMgr.GetInventoryConfig(inventoryName)
