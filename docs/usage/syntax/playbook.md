@@ -49,6 +49,19 @@ vars:                                # Optional: Playbook-level variables
   app_port: 8080
   environment: "production"
 
+import_macros:                       # Optional: Import shared macros from external files
+  - ./shared_macros.yaml
+
+macros:                              # Optional: Define reusable step templates locally
+  setup_app:
+    params: [app_name]
+    steps:
+      - name: "Install {{ app_name }}"
+        module: package
+        config:
+          name: "{{ app_name }}"
+          state: present
+
 parallel: 10                         # Optional: Max concurrent hosts (default: 0 = unlimited)
 
 targets:                             # Which inventories, hosts, or groups to target

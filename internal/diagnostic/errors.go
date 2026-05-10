@@ -143,6 +143,14 @@ func PlaybookValidationError(filename string, reason string, source string) *Dia
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#complete-playbook-structure")
 }
 
+func PlaybookMacroError(filename string, reason string, source string) *Diagnostic {
+	return NewError(ErrCodePlaybookValidation, fmt.Sprintf("macro expansion failed: %s", reason)).
+		WithLocation(Location{File: filename, Line: 1, Column: 1}).
+		WithSource(source).
+		WithHelp("Check the macro definition and invocation. Ensure the macro name exists under 'macros:' and that any 'with_items' values are valid lists.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#macros")
+}
+
 func PlaybookNoStepsError(filename string, source string) *Diagnostic {
 	return NewError(ErrCodePlaybookNoSteps, "playbook has no steps defined").
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).

@@ -11,12 +11,21 @@ import (
 	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
+// Macro represents a reusable step template
+type Macro struct {
+	Params []string `yaml:"params,omitempty"`
+	Steps  []Step   `yaml:"steps" validate:"required,dive"`
+	Expose []string `yaml:"expose,omitempty"`
+}
+
 // Playbook represents the main configuration structure
 type Playbook struct {
 	APIVersion          string                 `yaml:"apiVersion,omitempty"`
 	Kind                string                 `yaml:"kind,omitempty"`
 	Metadata            Metadata               `yaml:"metadata" validate:"required"`
 	Vars                map[string]interface{} `yaml:"vars,omitempty"`
+	ImportMacros        []string               `yaml:"import_macros,omitempty"`
+	Macros              map[string]Macro       `yaml:"macros,omitempty"`
 	Targets             []string               `yaml:"targets" validate:"required,dive,required"`
 	Parallel            int                    `yaml:"parallel,omitempty"`
 	Steps               []Step                 `yaml:"steps" validate:"required,dive"`
@@ -38,6 +47,9 @@ type Step struct {
 	Name      string                 `yaml:"name,omitempty"`
 	Module    string                 `yaml:"module,omitempty"`
 	Playbook  interface{}            `yaml:"playbook,omitempty"`
+	Use       string                 `yaml:"use,omitempty"`
+	Args      map[string]interface{} `yaml:"args,omitempty"`
+	WithItems interface{}            `yaml:"with_items,omitempty"`
 	Targets   []string               `yaml:"targets,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
@@ -61,16 +73,26 @@ func loadFromFile(filename string, allowMissingTargets bool) (*Playbook, error) 
 		return nil, fmt.Errorf("failed to read file %s: %w", filename, err)
 	}
 
-	// Use a stable, user-facing filename in diagnostics.
-	// For logs and diagnostics, basenames are usually clearer than full paths.
-	sourceName := filepath.Base(filename)
-	pb, err := loadFromBytesWithSource(data, sourceName, allowMissingTargets)
+	// Use the full absolute path as sourceName for resolving cross-file imports properly
+	absPath, err := filepath.Abs(filename)
+	if err == nil {
+		filename = absPath
+	}
+	pb, err := loadFromBytesWithSource(data, filename, allowMissingTargets)
 	if err != nil {
 		return nil, err
 	}
 
-	// Store filename for better error messages
-	pb.Filename = filename
+	// Store filename for better error messages & resolution
+	if filepath.IsAbs(filename) {
+		pb.Filename = filename
+	} else {
+		if abs, err := filepath.Abs(filename); err == nil {
+			pb.Filename = abs
+		} else {
+			pb.Filename = filename
+		}
+	}
 	return pb, nil
 }
 
@@ -141,12 +163,34 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 
 		var pb Playbook
 		pb.source = data
-		pb.Filename = sourceName
+		if filepath.IsAbs(sourceName) {
+			pb.Filename = sourceName
+		} else {
+			if abs, err := filepath.Abs(sourceName); err == nil {
+				pb.Filename = abs
+			} else {
+				pb.Filename = sourceName
+			}
+		}
 		pb.allowMissingTargets = allowMissingTargets
 
 		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
 		if err := decoder2.Decode(&pb); err != nil {
 			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
+		}
+
+		if err := resolveImportMacros(&pb); err != nil {
+			if diag, ok := diagnostic.As(err); ok {
+				return nil, diag
+			}
+			return nil, diagnostic.PlaybookValidationError(sourceName, err.Error(), source)
+		}
+
+		if err := ExpandMacros(&pb); err != nil {
+			if diag, ok := diagnostic.As(err); ok {
+				return nil, diag
+			}
+			return nil, diagnostic.PlaybookValidationError(sourceName, err.Error(), source)
 		}
 
 		if err := pb.Validate(); err != nil {
@@ -164,6 +208,52 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 	}
 
 	return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, fmt.Errorf("no Playbook document found in YAML"), source)
+}
+
+func resolveImportMacros(pb *Playbook) error {
+	if len(pb.ImportMacros) == 0 {
+		return nil
+	}
+
+	if pb.Macros == nil {
+		pb.Macros = make(map[string]Macro)
+	}
+
+	baseDir := "."
+	if pb.Filename != "" && pb.Filename != "playbook.yaml" && filepath.IsAbs(pb.Filename) {
+		baseDir = filepath.Dir(pb.Filename)
+	} else if pb.Filename != "" && pb.Filename != "playbook.yaml" {
+		// Attempt to resolve caller's real caller info context if available, otherwise strict base
+		baseDir = filepath.Dir(pb.Filename)
+	}
+
+	for _, importPath := range pb.ImportMacros {
+		fullPath := importPath
+		if !filepath.IsAbs(importPath) {
+			fullPath = filepath.Join(baseDir, importPath)
+		}
+
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("failed to read imported macro file '%s': %v", importPath, err), string(pb.source))
+		}
+
+		var libPb Playbook
+		// Use unmarshal gracefully. Since this is an import, we skip Validate() so it
+		// functions as a raw macro library regardless of empty steps/targets.
+		if err := yaml.Unmarshal(data, &libPb); err != nil {
+			return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("failed to parse imported macro file '%s': %v", importPath, err), string(pb.source))
+		}
+
+		for name, macro := range libPb.Macros {
+			if _, exists := pb.Macros[name]; !exists {
+				pb.Macros[name] = macro
+			}
+			// Note: If macro already exists in the current file, it acts as an override
+		}
+	}
+
+	return nil
 }
 
 // Validate validates the playbook structure
@@ -213,7 +303,7 @@ func (p *Playbook) Validate() error {
 		if step.Name != "" {
 			if seenSteps[step.Name] {
 				return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("duplicate step name: '%s'", step.Name), source).
-					WithHelp("Step names must be unique within a playbook to ensure reliable logging and referencing in 'depends_on'.")
+					WithHelp("Step names must be unique within a playbook to ensure reliable logging and referencing in 'depends_on'. Macros generate step names dynamically, check macro invocations.")
 			}
 			seenSteps[step.Name] = true
 		}

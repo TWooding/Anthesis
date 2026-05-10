@@ -5,6 +5,7 @@ Complete reference for Anthesis playbook and inventory syntax.
 This section covers the syntax requirements and capabilities for playbooks, inventories, variables, and common workflows.
 
 *   [Playbook Syntax](playbook.md) - Learn how to define tasks and structure playbooks.
+*   [Macro Syntax](macros.md) - Reuse step templates with parameterized macro invocations.
 *   [Inventory Syntax](inventory.md) - Learn how to set up targeting and hosts.
 *   [Host Range Syntax](ranges.md) - Manage multiple hosts efficiently with numeric ranges.
 *   [Selector Syntax](selectors.md) - Organize hosts dynamically.
