@@ -61,18 +61,18 @@ func TestWinRMConnectionManager_GetConnection_ExactAndHostMatch(t *testing.T) {
 func TestWinRMConnectionManager_CloseConnectionAndCloseAll(t *testing.T) {
 	cm := NewConnectionManagerWithConfig(logger.NewWithLevel("error"), 5*time.Second, 5*time.Second)
 	ctx := context.Background()
-	cfg := connector.ConnectionConfig{Host: "1.2.3.4", Port: 5985, User: "user", Password: "pass", ConnectorType: connector.ConnectionTypeWinRM}
+	cfg := connector.ConnectionConfig{Host: "127.0.0.1", Port: 5985, User: "user", Password: "pass", ConnectorType: connector.ConnectionTypeWinRM}
 
 	conn, err := cm.Connect(ctx, cfg)
 	if err != nil {
 		t.Fatalf("Connect failed: %v", err)
 	}
 
-	if err := cm.CloseConnection("1.2.3.4"); err != nil {
+	if err := cm.CloseConnection("127.0.0.1"); err != nil {
 		t.Fatalf("CloseConnection by host failed: %v", err)
 	}
 
-	if _, err := cm.GetConnection("1.2.3.4"); err == nil {
+	if _, err := cm.GetConnection("127.0.0.1"); err == nil {
 		t.Fatalf("expected no connection after close")
 	}
 
@@ -87,12 +87,12 @@ func TestWinRMConnectionManager_CloseConnectionAndCloseAll(t *testing.T) {
 	if _, err := cm.GetConnection("10.0.0.5"); err == nil {
 		t.Fatalf("expected no connection after CloseAll")
 	}
-	if _, err := cm.GetConnection("1.2.3.4"); err == nil {
+	if _, err := cm.GetConnection("127.0.0.1"); err == nil {
 		t.Fatalf("expected no connection after CloseAll")
 	}
 
 	// Reclose should return error
-	if err := cm.CloseConnection("1.2.3.4"); err == nil {
+	if err := cm.CloseConnection("127.0.0.1"); err == nil {
 		t.Fatalf("expected error closing missing connection")
 	}
 

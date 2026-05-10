@@ -607,6 +607,16 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 						Timeout:       5 * time.Second, // Short timeout
 						ConnectorType: connType,
 					}
+
+					if host.Metadata != nil {
+						if strings.ToLower(host.Metadata["insecure"]) == "true" || strings.ToLower(host.Metadata["winrm_insecure"]) == "true" {
+							testConfig.Insecure = true
+						}
+						if strings.ToLower(host.Metadata["winrm_use_https"]) == "true" {
+							testConfig.UseHTTPS = true
+						}
+					}
+
 					if connType == connector.ConnectionTypeSSH {
 						if host.KeyFile != "" {
 							expanded := host.KeyFile
@@ -645,6 +655,15 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
 		AuthMethod:    host.AuthMethod,
+	}
+
+	if host.Metadata != nil {
+		if strings.ToLower(host.Metadata["insecure"]) == "true" || strings.ToLower(host.Metadata["winrm_insecure"]) == "true" {
+			config.Insecure = true
+		}
+		if strings.ToLower(host.Metadata["winrm_use_https"]) == "true" {
+			config.UseHTTPS = true
+		}
 	}
 
 	if config.Port == 0 {
@@ -770,6 +789,15 @@ func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, t
 		Timeout:       10 * time.Second,
 		ConnectorType: connType,
 		AuthMethod:    host.AuthMethod,
+	}
+
+	if host.Metadata != nil {
+		if strings.ToLower(host.Metadata["insecure"]) == "true" || strings.ToLower(host.Metadata["winrm_insecure"]) == "true" {
+			config.Insecure = true
+		}
+		if strings.ToLower(host.Metadata["winrm_use_https"]) == "true" {
+			config.UseHTTPS = true
+		}
 	}
 
 	if config.Port == 0 {

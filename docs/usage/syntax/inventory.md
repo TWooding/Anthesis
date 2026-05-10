@@ -88,6 +88,8 @@ hosts:
     user: ubuntu
     auth_method: ssh_key             # Recommended
     key_file: ~/.ssh/id_rsa
+    metadata:
+      insecure: "false"              # Must be set to true to ignore unknown host keys
 ```
 
 **SSH Hop (Jump Host) Connection:**
@@ -129,7 +131,7 @@ hosts:
     password: "windows-password"
     metadata:
       winrm_use_https: "true"
-      winrm_insecure: "false"
+      insecure: "false"
 ```
 
 **Local Execution:**

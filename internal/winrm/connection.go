@@ -22,6 +22,8 @@ type Connection struct {
 	port     int
 	user     string
 	password string
+	useHTTPS bool
+	insecure bool
 	client   *winrm.Client // TODO: Enable when WinRM library is available
 	lastUsed time.Time
 	mutex    sync.RWMutex
@@ -134,6 +136,8 @@ func (cm *ConnectionManager) createConnection(ctx context.Context, config connec
 		port:     port,
 		user:     config.User,
 		password: config.Password,
+		useHTTPS: config.UseHTTPS,
+		insecure: config.Insecure,
 		client:   setupClient,
 		lastUsed: time.Now(),
 		logger:   cm.logger,
@@ -326,16 +330,24 @@ func (c *Connection) buildCopyFilePowerShellScript(localPath, remotePath string)
 		return strings.ReplaceAll(s, "'", "''")
 	}
 
+	sessionOpts := ""
+	if c.useHTTPS {
+		sessionOpts += "-UseSSL "
+	}
+	if c.insecure {
+		sessionOpts += "-SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck) "
+	}
+
 	script := fmt.Sprintf(`
 $p = ConvertTo-SecureString '%s' -AsPlainText -Force
 $c = New-Object Management.Automation.PSCredential ('%s', $p)
-$s = New-PSSession -ComputerName '%s' -Port %d -Credential $c -SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck)
+$s = New-PSSession -ComputerName '%s' -Port %d -Credential $c %s
 try {
     Copy-Item -Path '%s' -Destination '%s' -ToSession $s -Force -Recurse
 } finally {
     Remove-PSSession $s
 }
-`, escape(c.password), escape(c.user), escape(c.host), c.port, escape(absSrc), escape(remotePath))
+`, escape(c.password), escape(c.user), escape(c.host), c.port, sessionOpts, escape(absSrc), escape(remotePath))
 
 	return script, nil
 }

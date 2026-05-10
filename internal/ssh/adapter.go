@@ -78,7 +78,8 @@ func (cm *ConnectionManager) Connect(ctx context.Context, cfg connector.Connecti
 		Timeout:         cfg.Timeout,
 		UseAgent:        cfg.UseAgent,
 		AuthMethod:      cfg.AuthMethod,
-		HostKeyCallback: nil, // Will use default
+		HostKeyCallback: nil, // Will be set in connection.go
+		Insecure:        cfg.Insecure,
 		SSHJump:         cfg.SSHJump,
 	}
 
