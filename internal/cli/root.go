@@ -61,7 +61,7 @@ func init() {
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.anthesis.yaml)")
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
-	rootCmd.PersistentFlags().StringVar(&inventoriesFile, "inventories", "", "inventories file containing multiple inventory configurations")
+	rootCmd.PersistentFlags().StringVarP(&inventoriesFile, "inventories", "i", "", "inventories file containing multiple inventory configurations")
 
 	// Version flag
 	rootCmd.Flags().BoolVarP(&versionFlag, "version", "V", false, "Print version information")
