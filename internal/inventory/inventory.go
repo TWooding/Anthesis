@@ -72,6 +72,56 @@ type Host struct {
 	CredentialKey string `json:"-" yaml:"-"` // Used for Just-In-Time decryption
 }
 
+// normalizeStringMap gracefully extracts a map[string]string from various unmarshaled types
+func normalizeStringMap(mRaw interface{}) map[string]string {
+	if mRaw == nil {
+		return nil
+	}
+	result := make(map[string]string)
+	if m, ok := mRaw.(map[string]interface{}); ok {
+		for k, v := range m {
+			if vs, ok := v.(string); ok {
+				result[k] = vs
+			}
+		}
+	} else if m, ok := mRaw.(map[string]string); ok {
+		for k, v := range m {
+			result[k] = v
+		}
+	} else if m, ok := mRaw.(map[interface{}]interface{}); ok {
+		for k, v := range m {
+			if ks, ok := k.(string); ok {
+				if vs, ok := v.(string); ok {
+					result[ks] = vs
+				}
+			}
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+// normalizeMapInterface gracefully extracts a map[string]interface{} from various unmarshaled types
+func normalizeMapInterface(mRaw interface{}) map[string]interface{} {
+	if mRaw == nil {
+		return nil
+	}
+	if m, ok := mRaw.(map[string]interface{}); ok {
+		return m
+	} else if m, ok := mRaw.(map[interface{}]interface{}); ok {
+		result := make(map[string]interface{})
+		for k, v := range m {
+			if ks, ok := k.(string); ok {
+				result[ks] = v
+			}
+		}
+		return result
+	}
+	return nil
+}
+
 // UnmarshalYAML custom unmarshaler for Host to handle both 'vars' and 'metadata' fields
 func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	// First, try to unmarshal into a map to handle both old and new formats
@@ -207,59 +257,32 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	}
 
 	// Handle tags
-	h.Tags = make(map[string]string)
 	if tagsRaw, ok := raw["tags"]; ok {
-		if tags, ok := tagsRaw.(map[string]interface{}); ok {
-			for k, v := range tags {
-				if vs, ok := v.(string); ok {
-					h.Tags[k] = vs
-				}
-			}
-		} else if tagsMap, ok := tagsRaw.(map[string]string); ok {
-			for k, v := range tagsMap {
-				h.Tags[k] = v
-			}
-		} else if tagsMapI, ok := tagsRaw.(map[interface{}]interface{}); ok {
-			for k, v := range tagsMapI {
-				if ks, ok := k.(string); ok {
-					if vs, ok := v.(string); ok {
-						h.Tags[ks] = vs
-					}
-				}
-			}
+		if tags := normalizeStringMap(tagsRaw); tags != nil {
+			h.Tags = tags
+		} else {
+			h.Tags = make(map[string]string)
 		}
+	} else {
+		h.Tags = make(map[string]string)
 	}
 
 	// Handle metadata/vars - check for both 'metadata' and 'vars' fields
 	h.Metadata = make(map[string]string)
 
-	processMap := func(mRaw interface{}) {
-		if m, ok := mRaw.(map[string]interface{}); ok {
-			for k, v := range m {
-				if vs, ok := v.(string); ok {
-					h.Metadata[k] = vs
-				}
-			}
-		} else if m, ok := mRaw.(map[string]string); ok {
+	if metadataRaw, ok := raw["metadata"]; ok {
+		if m := normalizeStringMap(metadataRaw); m != nil {
 			for k, v := range m {
 				h.Metadata[k] = v
 			}
-		} else if m, ok := mRaw.(map[interface{}]interface{}); ok {
-			for k, v := range m {
-				if ks, ok := k.(string); ok {
-					if vs, ok := v.(string); ok {
-						h.Metadata[ks] = vs
-					}
-				}
-			}
 		}
 	}
-
-	if metadataRaw, ok := raw["metadata"]; ok {
-		processMap(metadataRaw)
-	}
 	if varsRaw, ok := raw["vars"]; ok {
-		processMap(varsRaw)
+		if m := normalizeStringMap(varsRaw); m != nil {
+			for k, v := range m {
+				h.Metadata[k] = v
+			}
+		}
 	}
 
 	// Handle except list for ranged host definitions
@@ -365,50 +388,23 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 	switch v := raw.Hosts.(type) {
 	case []interface{}:
 		for _, item := range v {
-			if m, ok := item.(map[string]interface{}); ok {
+			if m := normalizeMapInterface(item); m != nil {
 				rawHostsList = append(rawHostsList, m)
-			} else if m, ok := item.(map[interface{}]interface{}); ok {
-				// handles map[interface{}]interface{} returned by yaml parsing sometimes
-				strMap := make(map[string]interface{})
-				for k, val := range m {
-					if ks, ok := k.(string); ok {
-						strMap[ks] = val
-					}
-				}
-				rawHostsList = append(rawHostsList, strMap)
 			}
 		}
 	case map[string]interface{}:
 		for k, val := range v {
-			if m, ok := val.(map[string]interface{}); ok {
+			if m := normalizeMapInterface(val); m != nil {
 				m["hostname"] = k
 				rawHostsList = append(rawHostsList, m)
-			} else if m, ok := val.(map[interface{}]interface{}); ok {
-				strMap := make(map[string]interface{})
-				for mk, mv := range m {
-					if mks, ok := mk.(string); ok {
-						strMap[mks] = mv
-					}
-				}
-				strMap["hostname"] = k
-				rawHostsList = append(rawHostsList, strMap)
 			}
 		}
 	case map[interface{}]interface{}:
 		for key, val := range v {
 			if ks, ok := key.(string); ok {
-				if m, ok := val.(map[string]interface{}); ok {
+				if m := normalizeMapInterface(val); m != nil {
 					m["hostname"] = ks
 					rawHostsList = append(rawHostsList, m)
-				} else if m, ok := val.(map[interface{}]interface{}); ok {
-					strMap := make(map[string]interface{})
-					for mk, mv := range m {
-						if mks, ok := mk.(string); ok {
-							strMap[mks] = mv
-						}
-					}
-					strMap["hostname"] = ks
-					rawHostsList = append(rawHostsList, strMap)
 				}
 			}
 		}
