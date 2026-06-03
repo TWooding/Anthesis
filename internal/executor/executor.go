@@ -1017,6 +1017,16 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					e.conditionEvaluator.RegisterVariable("facts", map[string]interface{}{})
 				}
 
+				// Inject host-specific vars for condition
+				varsVarName := fmt.Sprintf("host_%s_vars", h.ID)
+				if varsVal, exists := e.conditionEvaluator.GetVariable(varsVarName); exists {
+					if varsMap, ok := varsVal.(map[string]interface{}); ok {
+						for k, v := range varsMap {
+							e.conditionEvaluator.RegisterVariable(k, v)
+						}
+					}
+				}
+
 				conditionMet, err := e.conditionEvaluator.Evaluate(step.When)
 				if err != nil {
 					// Logic to handle error - maybe log valid warning only if strict
@@ -1106,6 +1116,42 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 
 		// Register result if specified
 		if step.Register != "" {
+			if len(moduleResult.HostResults) > 0 {
+				// Register per host
+				for hostID, resInterface := range moduleResult.HostResults {
+					if applyRes, ok := resInterface.(*module.ApplyResult); ok {
+						hostDetails := applyRes.Details
+						if hostDetails == nil {
+							hostDetails = make(map[string]interface{})
+						}
+						// Create a copy to prevent accidental sharing
+						detailsCopy := make(map[string]interface{})
+						for k, v := range hostDetails {
+							detailsCopy[k] = v
+						}
+						detailsCopy["changed"] = applyRes.Changed
+						detailsCopy["success"] = true
+
+						varName := fmt.Sprintf("host_%s_vars", hostID)
+						// get existing
+						existingVars, exists := e.variableSubstitutor.GetVariable(varName)
+						var hostVarsMap map[string]interface{}
+						if exists && existingVars != nil {
+							if m, ok := existingVars.(map[string]interface{}); ok {
+								hostVarsMap = m
+							} else {
+								hostVarsMap = make(map[string]interface{})
+							}
+						} else {
+							hostVarsMap = make(map[string]interface{})
+						}
+						hostVarsMap[step.Register] = detailsCopy
+						e.variableSubstitutor.RegisterVariable(varName, hostVarsMap)
+						e.conditionEvaluator.RegisterVariable(varName, hostVarsMap)
+					}
+				}
+			}
+
 			details := moduleResult.Details
 			if details == nil {
 				details = make(map[string]interface{})
@@ -1293,6 +1339,16 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
 			if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
 				hostScope["facts"] = facts
+			}
+
+			// Inject host-specific vars into substitution scope
+			varsVarName := fmt.Sprintf("host_%s_vars", h.ID)
+			if varsVal, ok := e.variableSubstitutor.GetVariable(varsVarName); ok {
+				if varsMap, ok := varsVal.(map[string]interface{}); ok {
+					for k, v := range varsMap {
+						hostScope[k] = v
+					}
+				}
 			}
 
 			// Substitute variables in config using host scope
