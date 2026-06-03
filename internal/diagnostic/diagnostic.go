@@ -182,6 +182,9 @@ func (d *Diagnostic) WithSource(source string) *Diagnostic {
 
 // Error implements the error interface
 func (d *Diagnostic) Error() string {
+	if len(d.Notes) > 0 {
+		return fmt.Sprintf("%s: %s", d.Message, d.Notes[0])
+	}
 	return d.Message
 }
 

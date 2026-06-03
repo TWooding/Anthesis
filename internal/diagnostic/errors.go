@@ -577,12 +577,18 @@ func RegisterVariableAccessError(varName, attemptedAccess string) *Diagnostic {
 }
 
 func ConfigError(message string, err error) *Diagnostic {
-	return NewError(ErrCodeConfigError, message).
-		WithNote(fmt.Sprintf("Error: %v", err)).
+	d := NewError(ErrCodeConfigError, message).
 		WithHelp("Check your configuration settings and environment variables.")
+	if err != nil {
+		d = d.WithNote(fmt.Sprintf("Error: %v", err))
+	}
+	return d
 }
 
 func SystemError(message string, err error) *Diagnostic {
-	return NewError(ErrCodeSystemError, message).
-		WithNote(fmt.Sprintf("Error: %v", err))
+	d := NewError(ErrCodeSystemError, message)
+	if err != nil {
+		d = d.WithNote(fmt.Sprintf("Error: %v", err))
+	}
+	return d
 }
