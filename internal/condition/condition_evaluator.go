@@ -461,15 +461,14 @@ func valueToString(value interface{}) string {
 }
 
 func compareNumeric(actual, expected, op string) (bool, error) {
-	a, err := strconv.ParseFloat(actual, 64)
+	a, err := strconv.ParseFloat(strings.TrimSpace(actual), 64)
 	if err != nil {
 		return false, fmt.Errorf("invalid number: %s", actual)
 	}
-	b, err := strconv.ParseFloat(expected, 64)
+	b, err := strconv.ParseFloat(strings.TrimSpace(expected), 64)
 	if err != nil {
 		return false, fmt.Errorf("invalid number: %s", expected)
 	}
-
 	switch op {
 	case ">":
 		return a > b, nil
