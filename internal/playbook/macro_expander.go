@@ -126,14 +126,43 @@ func cloneStepAndSubstitute(original Step, args map[string]interface{}) (Step, e
 		return Step{}, err
 	}
 
-	s := string(b)
-	for key, val := range args {
-		if valStr, ok := val.(string); ok {
-			s = strings.ReplaceAll(s, fmt.Sprintf("{{ %s }}", key), valStr)
-		}
+	var intermediate interface{}
+	if err := json.Unmarshal(b, &intermediate); err != nil {
+		return Step{}, err
+	}
+
+	substituted := substitutePlaceholders(intermediate, args)
+
+	finalBytes, err := json.Marshal(substituted)
+	if err != nil {
+		return Step{}, err
 	}
 
 	var cloned Step
-	err = json.Unmarshal([]byte(s), &cloned)
+	err = json.Unmarshal(finalBytes, &cloned)
 	return cloned, err
+}
+
+func substitutePlaceholders(value interface{}, args map[string]interface{}) interface{} {
+	switch v := value.(type) {
+	case string:
+		for key, val := range args {
+			if valStr, ok := val.(string); ok {
+				v = strings.ReplaceAll(v, fmt.Sprintf("{{ %s }}", key), valStr)
+			}
+		}
+		return v
+	case map[string]interface{}:
+		for key, item := range v {
+			v[key] = substitutePlaceholders(item, args)
+		}
+		return v
+	case []interface{}:
+		for idx, item := range v {
+			v[idx] = substitutePlaceholders(item, args)
+		}
+		return v
+	default:
+		return v
+	}
 }

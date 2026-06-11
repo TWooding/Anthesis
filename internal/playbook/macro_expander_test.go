@@ -164,7 +164,40 @@ steps:
 			},
 		},
 		{
-			name: "macro with_items invalid type",
+			name: "macro with multiline string arg",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-macro
+  version: "1.0.0"
+targets:
+  - localhost
+macros:
+  create_file:
+    params: [content]
+    steps:
+      - name: "Write file"
+        module: file
+        config:
+          path: /tmp/test.txt
+          state: file
+          content: "{{ content }}"
+steps:
+  - use: create_file
+    args:
+      content: |
+        line1
+        line2
+        line3
+`,
+			wantErr: false,
+			check: func(t *testing.T, pb *Playbook) {
+				assert.Len(t, pb.Steps, 1)
+				assert.Equal(t, "line1\nline2\nline3\n", pb.Steps[0].Config["content"])
+			},
+		},
+		{
 			yaml: `
 apiVersion: anthesis/v1
 kind: Playbook
