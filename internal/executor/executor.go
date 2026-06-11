@@ -195,20 +195,17 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 		// If this is a nested playbook step instead of a module:
 		if moduleConfig.Playbook != nil && moduleConfig.Module == "" {
-			// Calculate empty plan for each host to maintain structure
-			hostPlans := make(map[string]HostPlan)
-			for _, host := range hosts {
-				hostPlans[host.ID] = HostPlan{
-					Changes:    []string{"Nested playbook execution (changes unknown during plan)"},
-					WillChange: true,
-				}
+			nestedPlan, err := e.planPlaybookStep(ctx, moduleConfig, hosts, pb.Filename)
+			if err != nil {
+				e.logger.Error("Failed to plan nested playbook", "step", stepName, "error", err)
+				return nil, err
 			}
 
-			plan.Modules = append(plan.Modules, PlannedModule{
-				Name:      stepName,
-				Type:      "playbook",
-				HostPlans: hostPlans,
-			})
+			// Prefix nested modules with parent step name for better reporting
+			for _, nestedMod := range nestedPlan.Modules {
+				nestedMod.Name = fmt.Sprintf("%s -> %s", stepName, nestedMod.Name)
+				plan.Modules = append(plan.Modules, nestedMod)
+			}
 			continue
 		}
 

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -195,7 +196,7 @@ cat /etc/os-release 2>/dev/null
 			}
 
 			if osReleaseStarted {
-				osReleaseContent.WriteString(line + "\n")
+				fmt.Fprintln(&osReleaseContent, line)
 				continue
 			}
 
