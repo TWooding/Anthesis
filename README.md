@@ -13,7 +13,7 @@ Anthesis is a next-generation infrastructure automation tool built with Go, desi
 
 ```bash
 # 1. Build
-go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
+go build -ldflags="-s -w" -o anthesis ./cmd/anthesis
 
 # 2. Create playbook.yaml
 cat > playbook.yaml << 'EOF'

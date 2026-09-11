@@ -8,7 +8,7 @@
 
 ```bash
 # Build the binary
-go build -ldflags="-s -w" -o anthesis cmd/anthesis/main.go
+go build -ldflags="-s -w" -o anthesis ./cmd/anthesis
 ```
 
 ### Verify Installation

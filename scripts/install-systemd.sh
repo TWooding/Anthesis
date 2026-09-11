@@ -84,7 +84,7 @@ if [[ -z "${BINARY_PATH}" ]]; then
     echo "Building Anthesis from source..."
     (
       cd "${REPO_ROOT}"
-      go build -ldflags="-s -w" -trimpath -o "${TMP_BIN}" cmd/anthesis/main.go
+      go build -ldflags="-s -w" -trimpath -o "${TMP_BIN}" ./cmd/anthesis
     )
     BINARY_PATH="${TMP_BIN}"
   fi

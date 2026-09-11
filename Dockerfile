@@ -13,7 +13,7 @@ RUN go mod download
 COPY . .
 
 # Build the binary
-RUN go build -ldflags="-s -w" -trimpath -o anthesis cmd/anthesis/main.go
+RUN go build -ldflags="-s -w" -trimpath -o anthesis ./cmd/anthesis
 
 # Runtime stage
 FROM alpine:latest
