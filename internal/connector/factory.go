@@ -15,58 +15,6 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 )
 
-// DefaultFactory is the default connector factory implementation
-type DefaultFactory struct {
-	logger    logger.Logger
-	timeout   time.Duration
-	keepAlive time.Duration
-}
-
-// NewFactory creates a new connector factory
-func NewFactory(logger logger.Logger) Factory {
-	return &DefaultFactory{
-		logger:    logger,
-		timeout:   30 * time.Second,
-		keepAlive: 300 * time.Second,
-	}
-}
-
-// NewFactoryWithConfig creates a new connector factory with custom configuration
-func NewFactoryWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) Factory {
-	return &DefaultFactory{
-		logger:    logger,
-		timeout:   timeout,
-		keepAlive: keepAlive,
-	}
-}
-
-// CreateManager creates a connector manager for the given type
-func (f *DefaultFactory) CreateManager(connType ConnectionType) (Manager, error) {
-	switch connType {
-	case ConnectionTypeSSH:
-		// Import is done at runtime to avoid circular dependencies
-		// This will be handled by the calling code that imports ssh package
-		return nil, fmt.Errorf("SSH manager must be created directly using ssh.NewSSHManager()")
-	case ConnectionTypeWinRM:
-		// Import is done at runtime to avoid circular dependencies
-		// This will be handled by the calling code that imports winrm package
-		return nil, fmt.Errorf("WinRM manager must be created directly using winrm.NewWinRMManager()")
-	case ConnectionTypeLocal:
-		return NewLocalManager(f.logger), nil
-	default:
-		return nil, fmt.Errorf("unsupported connector type: %s", connType)
-	}
-}
-
-// SupportedTypes returns all supported connector types
-func (f *DefaultFactory) SupportedTypes() []ConnectionType {
-	return []ConnectionType{
-		ConnectionTypeSSH,
-		ConnectionTypeWinRM,
-		ConnectionTypeLocal,
-	}
-}
-
 // LocalConnection implements a local connection (no actual network connection)
 type LocalConnection struct {
 	logger logger.Logger

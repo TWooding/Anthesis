@@ -169,41 +169,37 @@ func (s *Service) Load(cfgFile string) error {
 	return nil
 }
 
+// defaultViperKeys maps viper keys to their default values, used both when
+// creating a fresh config file and when filling in missing fields.
+var defaultViperKeys = map[string]any{
+	"log_level":                          "info",
+	"verbose":                            false,
+	"max_parallel":                       10,
+	"connection.ssh.timeout":             30,
+	"connection.ssh.keep_alive":          false,
+	"connection.ssh.keep_alive_duration": 300,
+	"web.health_check.interval":          120,
+	"web.session_timeout":                480,
+	"web.inactivity_timeout":             30,
+	"security.disallow_local":            false,
+	"security.secure_cookies":            true,
+	"web.sso.enabled":                    false,
+	"web.sso.client_id":                  "",
+	"web.sso.client_secret":              "",
+	"web.sso.auth_url":                   "",
+	"web.sso.token_url":                  "",
+	"web.sso.userinfo_url":               "",
+	"web.sso.redirect_url":               "",
+	"web.sso.scopes":                     "",
+}
+
 // fillMissingFields populates missing configuration fields with defaults and saves
 func (s *Service) fillMissingFields(configPath string) error {
 	// Only set defaults if they aren't already set in the existing file
-	if !viper.IsSet("log_level") {
-		viper.Set("log_level", "info")
-	}
-	if !viper.IsSet("verbose") {
-		viper.Set("verbose", false)
-	}
-	if !viper.IsSet("max_parallel") {
-		viper.Set("max_parallel", 10)
-	}
-	if !viper.IsSet("connection.ssh.timeout") {
-		viper.Set("connection.ssh.timeout", 30)
-	}
-	if !viper.IsSet("connection.ssh.keep_alive") {
-		viper.Set("connection.ssh.keep_alive", false)
-	}
-	if !viper.IsSet("connection.ssh.keep_alive_duration") {
-		viper.Set("connection.ssh.keep_alive_duration", 300)
-	}
-	if !viper.IsSet("web.health_check.interval") {
-		viper.Set("web.health_check.interval", 120)
-	}
-	if !viper.IsSet("web.session_timeout") {
-		viper.Set("web.session_timeout", 480)
-	}
-	if !viper.IsSet("web.inactivity_timeout") {
-		viper.Set("web.inactivity_timeout", 30)
-	}
-	if !viper.IsSet("security.disallow_local") {
-		viper.Set("security.disallow_local", false)
-	}
-	if !viper.IsSet("security.secure_cookies") {
-		viper.Set("security.secure_cookies", true)
+	for key, value := range defaultViperKeys {
+		if !viper.IsSet(key) {
+			viper.Set(key, value)
+		}
 	}
 
 	// We no longer auto-generate the session secret here for security reasons.
@@ -236,29 +232,12 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	credentialSecret := hex.EncodeToString(credSecretBytes)
 
 	// Set default values in viper
-	viper.Set("log_level", "info")
-	viper.Set("verbose", false)
 	viper.Set("inventories", "")
-	viper.Set("max_parallel", 10)
-	viper.Set("connection.ssh.timeout", 30)
-	viper.Set("connection.ssh.keep_alive", false)
-	viper.Set("connection.ssh.keep_alive_duration", 300)
 	viper.Set("web.session_secret", sessionSecret)
 	viper.Set("security.credential_secret", credentialSecret)
-	viper.Set("web.session_timeout", 480)
-	viper.Set("web.inactivity_timeout", 30)
-	viper.Set("web.health_check.interval", 120)
-	viper.Set("security.disallow_local", false)
-	viper.Set("security.secure_cookies", true)
-	// SSO defaults (disabled)
-	viper.Set("web.sso.enabled", false)
-	viper.Set("web.sso.client_id", "")
-	viper.Set("web.sso.client_secret", "")
-	viper.Set("web.sso.auth_url", "")
-	viper.Set("web.sso.token_url", "")
-	viper.Set("web.sso.userinfo_url", "")
-	viper.Set("web.sso.redirect_url", "")
-	viper.Set("web.sso.scopes", "")
+	for key, value := range defaultViperKeys {
+		viper.Set(key, value)
+	}
 
 	// Determine config file path
 	var configPath string

@@ -99,27 +99,6 @@ func TestWinRMConnectionManager_CloseConnectionAndCloseAll(t *testing.T) {
 	_ = conn.Close()
 }
 
-func TestWinRMConnectionManager_CleanupConnections(t *testing.T) {
-	cm := NewConnectionManagerWithConfig(logger.NewWithLevel("error"), 5*time.Second, 100*time.Millisecond)
-	ctx := context.Background()
-	cfg := connector.ConnectionConfig{Host: "cleanup-host", Port: 5985, User: "user", Password: "pass", ConnectorType: connector.ConnectionTypeWinRM}
-
-	conn, err := cm.Connect(ctx, cfg)
-	if err != nil {
-		t.Fatalf("Connect failed: %v", err)
-	}
-
-	backend := conn.(*Connection)
-	backend.mutex.Lock()
-	backend.lastUsed = time.Now().Add(-200 * time.Millisecond)
-	backend.mutex.Unlock()
-
-	cm.CleanupConnections()
-	if _, err := cm.GetConnection("cleanup-host"); err == nil {
-		t.Fatalf("expected cleaned-up connection not found")
-	}
-}
-
 func TestWinRMConnection_ExecuteCommandNotImplemented(t *testing.T) {
 	t.Skip("ExecuteCommand is implemented but test initializes nil client which causes a panic")
 }

@@ -39,10 +39,6 @@ func (s *ServiceModule) Name() string {
 	return "service"
 }
 
-func (s *ServiceModule) Version() string {
-	return "1.0.0"
-}
-
 func (s *ServiceModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("service", config)
 	if err != nil {

@@ -2,7 +2,6 @@ package inventory
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -20,11 +19,10 @@ import (
 // NewInventory creates a new inventory instance
 func NewInventory(logger logger.Logger) *Inventory {
 	return &Inventory{
-		metadata:  nil,
-		hosts:     make(map[string]*Host),
-		groups:    make(map[string]*Group),
-		providers: make([]Provider, 0),
-		logger:    logger,
+		metadata: nil,
+		hosts:    make(map[string]*Host),
+		groups:   make(map[string]*Group),
+		logger:   logger,
 	}
 }
 
@@ -304,21 +302,6 @@ type Metadata struct {
 	Labels      map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
 }
 
-// DiscoveryConfig represents discovery configuration for an environment
-type DiscoveryConfig struct {
-	Type       string                 `yaml:"type" json:"type"`
-	Regions    []string               `yaml:"regions,omitempty" json:"regions,omitempty"`
-	Clusters   []string               `yaml:"clusters,omitempty" json:"clusters,omitempty"`
-	Namespaces []string               `yaml:"namespaces,omitempty" json:"namespaces,omitempty"`
-	Containers map[string]interface{} `yaml:"containers,omitempty" json:"containers,omitempty"`
-	Filters    map[string]interface{} `yaml:"filters,omitempty" json:"filters,omitempty"`
-}
-
-// Environment represents an environment configuration
-type Environment struct {
-	Discovery []DiscoveryConfig `yaml:"discovery" json:"discovery"`
-}
-
 // GroupConfig represents group configuration with scaling and constraints
 type GroupConfig struct {
 	Selector    []string               `yaml:"selector" json:"selector"`
@@ -336,22 +319,20 @@ type ScalingConfig struct {
 
 // InventoryConfig represents the configuration structure for a single inventory
 type InventoryConfig struct {
-	APIVersion   string                 `yaml:"apiVersion" json:"apiVersion"`
-	Kind         string                 `yaml:"kind" json:"kind"`
-	Metadata     Metadata               `yaml:"metadata" json:"metadata"`
-	Environments map[string]Environment `yaml:"environments,omitempty" json:"environments,omitempty"`
-	Groups       map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
-	Hosts        []Host                 `yaml:"hosts,omitempty" json:"hosts,omitempty"`
+	APIVersion string                 `yaml:"apiVersion" json:"apiVersion"`
+	Kind       string                 `yaml:"kind" json:"kind"`
+	Metadata   Metadata               `yaml:"metadata" json:"metadata"`
+	Groups     map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
+	Hosts      []Host                 `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 }
 
 // UnmarshalYAML custom unmarshaler for InventoryConfig to handle host range expansion
 func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	type BaseConfig struct {
-		APIVersion   string                 `yaml:"apiVersion" json:"apiVersion"`
-		Kind         string                 `yaml:"kind" json:"kind"`
-		Metadata     Metadata               `yaml:"metadata" json:"metadata"`
-		Environments map[string]Environment `yaml:"environments,omitempty" json:"environments,omitempty"`
-		Groups       map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
+		APIVersion string                 `yaml:"apiVersion" json:"apiVersion"`
+		Kind       string                 `yaml:"kind" json:"kind"`
+		Metadata   Metadata               `yaml:"metadata" json:"metadata"`
+		Groups     map[string]GroupConfig `yaml:"groups,omitempty" json:"groups,omitempty"`
 	}
 	type RawConfig struct {
 		BaseConfig `yaml:",inline"`
@@ -366,7 +347,6 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 	c.APIVersion = raw.APIVersion
 	c.Kind = raw.Kind
 	c.Metadata = raw.Metadata
-	c.Environments = raw.Environments
 	c.Groups = raw.Groups
 
 	var rawHostsList []map[string]interface{}
@@ -564,12 +544,11 @@ func hasLeadingZero(value string) bool {
 
 // Inventory manages hosts and groups
 type Inventory struct {
-	metadata  *Metadata
-	hosts     map[string]*Host
-	groups    map[string]*Group
-	providers []Provider
-	logger    logger.Logger
-	mutex     sync.RWMutex
+	metadata *Metadata
+	hosts    map[string]*Host
+	groups   map[string]*Group
+	logger   logger.Logger
+	mutex    sync.RWMutex
 }
 
 func (i *Inventory) GetAllHosts() []*Host {
@@ -581,19 +560,6 @@ func (i *Inventory) GetAllHosts() []*Host {
 		hosts = append(hosts, host)
 	}
 	return hosts
-}
-
-// Provider defines the interface for inventory providers
-type Provider interface {
-	Name() string
-	Discover(ctx context.Context, config map[string]interface{}) ([]*Host, error)
-	Watch(ctx context.Context, config map[string]interface{}) (<-chan InventoryEvent, error)
-}
-
-// InventoryEvent represents a change in the inventory
-type InventoryEvent struct {
-	Type string `json:"type"` // "add", "update", "remove"
-	Host *Host  `json:"host"`
 }
 
 // Selector represents a parsed selector expression used to filter hosts.
@@ -856,65 +822,6 @@ func (i *Inventory) ApplySelectors() error {
 
 	i.logger.Debug("Selectors applied successfully")
 	return nil
-}
-
-// AddProvider adds an inventory provider
-func (i *Inventory) AddProvider(provider Provider) {
-	i.mutex.Lock()
-	defer i.mutex.Unlock()
-
-	i.providers = append(i.providers, provider)
-}
-
-// Discover runs discovery on all providers
-func (i *Inventory) Discover(ctx context.Context) error {
-	i.mutex.RLock()
-	providers := make([]Provider, len(i.providers))
-	copy(providers, i.providers)
-	i.mutex.RUnlock()
-
-	i.logger.Info("Starting inventory discovery", "providers", len(providers))
-
-	totalHosts := 0
-	for _, provider := range providers {
-		i.logger.Debug("Running discovery", "provider", provider.Name())
-		// For now, use empty config - in real implementation,
-		// this would come from inventory configuration
-		hosts, err := provider.Discover(ctx, make(map[string]interface{}))
-		if err != nil {
-			i.logger.Error("Provider discovery failed", "provider", provider.Name(), "error", err)
-			return fmt.Errorf("provider %s discovery failed: %w", provider.Name(), err)
-		}
-
-		for _, host := range hosts {
-			i.AddHost(host)
-			totalHosts++
-		}
-		i.logger.Debug("Provider discovery completed", "provider", provider.Name(), "hosts_found", len(hosts))
-	}
-
-	i.logger.Info("Inventory discovery completed", "total_hosts", totalHosts)
-	return nil
-}
-
-// StaticProvider provides static inventory from configuration
-type StaticProvider struct{}
-
-func (p *StaticProvider) Name() string {
-	return "static"
-}
-
-func (p *StaticProvider) Discover(ctx context.Context, config map[string]interface{}) ([]*Host, error) {
-	// Implementation would parse static inventory configuration
-	// For now, return empty list
-	return []*Host{}, nil
-}
-
-func (p *StaticProvider) Watch(ctx context.Context, config map[string]interface{}) (<-chan InventoryEvent, error) {
-	// Static inventory doesn't change, so return a closed channel
-	ch := make(chan InventoryEvent)
-	close(ch)
-	return ch, nil
 }
 
 // MultiInventoryManager manages multiple inventories from a single file
@@ -1210,37 +1117,6 @@ func (m *MultiInventoryManager) GetInventoriesByLabel(labelSelector map[string]s
 		result = append(result, inv)
 	}
 	return result
-}
-
-// DiscoverAll runs discovery on all inventories
-func (m *MultiInventoryManager) DiscoverAll(ctx context.Context) error {
-	m.logger.Info("Starting discovery for all inventories")
-
-	m.mutex.RLock()
-	inventories := make(map[string]*Inventory)
-	for name, inv := range m.inventories {
-		inventories[name] = inv
-	}
-	m.mutex.RUnlock()
-
-	var errs []error
-	for name, inventory := range inventories {
-		m.logger.Debug("Running discovery", "inventory", name)
-		if err := inventory.Discover(ctx); err != nil {
-			m.logger.Error("Discovery failed", "inventory", name, "error", err)
-			errs = append(errs, fmt.Errorf("discovery failed for inventory %s: %w", name, err))
-		} else {
-			m.logger.Debug("Discovery completed", "inventory", name)
-		}
-	}
-
-	if len(errs) > 0 {
-		m.logger.Error("Discovery completed with errors", "error_count", len(errs))
-		return fmt.Errorf("discovery errors: %v", errs)
-	}
-
-	m.logger.Info("Discovery completed successfully for all inventories")
-	return nil
 }
 
 // GetAllHosts returns all hosts from all inventories

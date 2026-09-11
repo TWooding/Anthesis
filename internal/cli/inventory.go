@@ -7,11 +7,18 @@ import (
 	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
+// firstArg returns the first argument or an empty string
+func firstArg(args []string) string {
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
+}
+
 var inventoriesCmd = &cobra.Command{
 	Use:   "inventories",
-	Short: "Manage multiple inventories and host discovery",
-	Long: `Inventories commands allow you to manage multiple inventories in a single file,
-discover infrastructure from cloud providers, and maintain dynamic inventory configurations.
+	Short: "Manage multiple inventories",
+	Long: `Inventories commands allow you to manage multiple inventories in a single file.
 This is an improvement over Ansible's approach of separate inventory files.`,
 }
 
@@ -21,25 +28,7 @@ var inventoriesListCmd = &cobra.Command{
 	Long:  "List all discovered hosts and their groups from a specific inventory",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var inventoryName string
-		if len(args) > 0 {
-			inventoryName = args[0]
-		}
-		return runInventoriesList(cmd, inventoryName)
-	},
-}
-
-var inventoriesDiscoverCmd = &cobra.Command{
-	Use:   "discover [inventory-name]",
-	Short: "Run inventory discovery on specific or all inventories",
-	Long:  "Discover hosts from configured providers for a specific inventory or all inventories",
-	Args:  cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		var inventoryName string
-		if len(args) > 0 {
-			inventoryName = args[0]
-		}
-		return runInventoriesDiscover(cmd, inventoryName)
+		return runInventoriesList(cmd, firstArg(args))
 	},
 }
 
@@ -49,11 +38,7 @@ var inventoriesGroupsCmd = &cobra.Command{
 	Long:  "List all groups and their associated hosts for a specific inventory",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var inventoryName string
-		if len(args) > 0 {
-			inventoryName = args[0]
-		}
-		return runInventoriesGroups(cmd, inventoryName)
+		return runInventoriesGroups(cmd, firstArg(args))
 	},
 }
 
@@ -72,18 +57,13 @@ var inventoriesValidateCmd = &cobra.Command{
 	Long:  "Parses the inventory and reports any warnings such as unused except keys in host ranges or validation errors.",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var inventoryName string
-		if len(args) > 0 {
-			inventoryName = args[0]
-		}
-		return runInventoriesValidate(cmd, inventoryName)
+		return runInventoriesValidate(cmd, firstArg(args))
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(inventoriesCmd)
 	inventoriesCmd.AddCommand(inventoriesListCmd)
-	inventoriesCmd.AddCommand(inventoriesDiscoverCmd)
 	inventoriesCmd.AddCommand(inventoriesGroupsCmd)
 	inventoriesCmd.AddCommand(inventoriesValidateCmd)
 
@@ -217,25 +197,6 @@ func runInventoriesList(cmd *cobra.Command, inventoryName string) error {
 	}
 
 	return nil
-}
-
-func runInventoriesDiscover(cmd *cobra.Command, inventoryName string) error {
-	log := appContainer.Logger()
-	invMgr := appContainer.InventoryManager()
-
-	if inventoryName == "" {
-		// Run discovery on all inventories
-		log.Info("Running discovery on all inventories")
-		return invMgr.DiscoverAll(cmd.Context())
-	}
-
-	inventory, exists := invMgr.GetInventory(inventoryName)
-	if !exists {
-		return diagnostic.InventoryNotFoundError(inventoryName)
-	}
-
-	log.Info("Running discovery", "inventory", inventoryName)
-	return inventory.Discover(cmd.Context())
 }
 
 func runInventoriesGroups(cmd *cobra.Command, inventoryName string) error {

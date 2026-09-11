@@ -40,10 +40,6 @@ func (r *RebootModule) Name() string {
 	return "reboot"
 }
 
-func (r *RebootModule) Version() string {
-	return "1.0.0"
-}
-
 func (r *RebootModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("reboot", config)
 	if err != nil {

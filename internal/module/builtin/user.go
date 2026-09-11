@@ -57,10 +57,6 @@ func (u *UserModule) Name() string {
 	return "user"
 }
 
-func (u *UserModule) Version() string {
-	return "1.0.0"
-}
-
 func (u *UserModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("user", config)
 	if err != nil {

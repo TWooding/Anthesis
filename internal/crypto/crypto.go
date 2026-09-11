@@ -17,22 +17,29 @@ func deriveCredentialKey(secret string) [32]byte {
 	return sha256.Sum256([]byte(secret))
 }
 
+func credentialCipher(secret string) (cipher.AEAD, error) {
+	key := deriveCredentialKey(secret)
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, diagnostic.NewError("E600", "failed to initialize credential cipher").
+			WithNote(err.Error())
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, diagnostic.NewError("E601", "failed to initialize credential cipher mode").
+			WithNote(err.Error())
+	}
+	return gcm, nil
+}
+
 func EncryptCredential(secret, plain string) (string, error) {
 	if plain == "" {
 		return "", nil
 	}
 
-	key := deriveCredentialKey(secret)
-	block, err := aes.NewCipher(key[:])
+	gcm, err := credentialCipher(secret)
 	if err != nil {
-		return "", diagnostic.NewError("E600", "failed to initialize credential cipher").
-			WithNote(err.Error())
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", diagnostic.NewError("E601", "failed to initialize credential cipher mode").
-			WithNote(err.Error())
+		return "", err
 	}
 
 	nonce := make([]byte, gcm.NonceSize())
@@ -63,17 +70,9 @@ func DecryptCredential(secret, stored string) (string, error) {
 			WithHelp("The encrypted credential format is invalid or corrupted.")
 	}
 
-	key := deriveCredentialKey(secret)
-	block, err := aes.NewCipher(key[:])
+	gcm, err := credentialCipher(secret)
 	if err != nil {
-		return "", diagnostic.NewError("E600", "failed to initialize credential cipher").
-			WithNote(err.Error())
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", diagnostic.NewError("E601", "failed to initialize credential cipher mode").
-			WithNote(err.Error())
+		return "", err
 	}
 
 	nonceSize := gcm.NonceSize()

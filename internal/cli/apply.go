@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/spf13/cobra"
-	"github.com/twooding/anthesis/internal/diagnostic"
-	// "github.com/twooding/anthesis/internal/playbook" // Removed unused import
 )
 
 var applyCmd = &cobra.Command{
@@ -30,14 +28,8 @@ func runApply(ctx context.Context, playbookPath string) error {
 	log.Info("Loading playbook", "path", playbookPath)
 
 	// Load playbook with context (including any bundled inventories)
-	pb, err := loadPlaybookWithContext(playbookPath)
+	pb, err := loadPlaybook(playbookPath, log)
 	if err != nil {
-		// Check if it's a diagnostic error
-		if diag, ok := diagnostic.As(err); ok {
-			log.ErrorDiagnostic(diag)
-			return err
-		}
-		log.Error("Failed to load playbook", "error", err)
 		return err
 	}
 

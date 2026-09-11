@@ -64,10 +64,6 @@ func (t *TransferModule) Name() string {
 	return "transfer"
 }
 
-func (t *TransferModule) Version() string {
-	return "1.0.0"
-}
-
 func (t *TransferModule) Validate(config any) error {
 	cfg, err := module.ValidateConfigMap("transfer", config)
 	if err != nil {

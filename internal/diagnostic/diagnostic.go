@@ -10,21 +10,12 @@ type Severity int
 
 const (
 	SeverityError Severity = iota
-	SeverityWarning
-	SeverityInfo
-	SeverityHint
 )
 
 func (s Severity) String() string {
 	switch s {
 	case SeverityError:
 		return "error"
-	case SeverityWarning:
-		return "warning"
-	case SeverityInfo:
-		return "info"
-	case SeverityHint:
-		return "hint"
 	default:
 		return "unknown"
 	}
@@ -49,33 +40,11 @@ type Location struct {
 	Column int
 }
 
-// Span represents a range in source file
-type Span struct {
-	Start Location
-	End   Location
-}
-
-// Label represents an annotation on a span of code
-type Label struct {
-	Span    Span
-	Message string
-	Style   LabelStyle
-}
-
-// LabelStyle defines how a label should be displayed
-type LabelStyle int
-
-const (
-	LabelStylePrimary LabelStyle = iota
-	LabelStyleSecondary
-)
-
 // Diagnostic represents a rich, Rust-like diagnostic message
 type Diagnostic struct {
 	Code        string    // Error code (e.g., "E001")
 	Severity    Severity  // Error, Warning, Info, Hint
 	Message     string    // Primary error message
-	Labels      []Label   // Code annotations
 	Notes       []string  // Additional notes
 	Help        string    // Suggestion on how to fix
 	DocsURL     string    // Link to documentation
@@ -96,18 +65,6 @@ func NewError(code, message string) *Diagnostic {
 		Code:     code,
 		Severity: SeverityError,
 		Message:  message,
-		Labels:   []Label{},
-		Notes:    []string{},
-	}
-}
-
-// NewWarning creates a new warning diagnostic
-func NewWarning(code, message string) *Diagnostic {
-	return &Diagnostic{
-		Code:     code,
-		Severity: SeverityWarning,
-		Message:  message,
-		Labels:   []Label{},
 		Notes:    []string{},
 	}
 }
@@ -115,16 +72,6 @@ func NewWarning(code, message string) *Diagnostic {
 // WithLocation sets the primary location
 func (d *Diagnostic) WithLocation(loc Location) *Diagnostic {
 	d.Location = &loc
-	return d
-}
-
-// WithLabel adds a labeled span
-func (d *Diagnostic) WithLabel(span Span, message string, style LabelStyle) *Diagnostic {
-	d.Labels = append(d.Labels, Label{
-		Span:    span,
-		Message: message,
-		Style:   style,
-	})
 	return d
 }
 
@@ -209,12 +156,6 @@ func (d *Diagnostic) RenderWithVerbose(useColor bool, verbose bool) string {
 		switch d.Severity {
 		case SeverityError:
 			return color(ColorRed)
-		case SeverityWarning:
-			return color(ColorYellow)
-		case SeverityInfo:
-			return color(ColorBlue)
-		case SeverityHint:
-			return color(ColorCyan)
 		default:
 			return color(ColorWhite)
 		}
@@ -285,15 +226,6 @@ func (d *Diagnostic) RenderWithVerbose(useColor bool, verbose bool) string {
 					severityColor(),
 					color(ColorReset),
 				)
-
-				// Add error message on the same line if there's a label
-				if len(d.Labels) > 0 {
-					fmt.Fprintf(&b, " %s%s%s",
-						severityColor(),
-						d.Labels[0].Message,
-						color(ColorReset),
-					)
-				}
 				b.WriteString("\n")
 			}
 		}

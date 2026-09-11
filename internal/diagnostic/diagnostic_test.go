@@ -235,36 +235,6 @@ func TestMissingDiagnosticBuilders(t *testing.T) {
 	if !contains(inventoryGroup.Message, "group 'web' not found") {
 		t.Errorf("Unexpected inventory invalid group message: %s", inventoryGroup.Message)
 	}
-
-	moduleExecution := ModuleExecutionError("shell", "host1", fmt.Errorf("command failed"))
-	if moduleExecution.Code != ErrCodeModuleExecution {
-		t.Errorf("Expected code %s, got %s", ErrCodeModuleExecution, moduleExecution.Code)
-	}
-
-	connHostKey := ConnectionHostKeyError("host1", "ssh-rsa AAAAB3Nza...")
-	if connHostKey.Code != ErrCodeConnectionHostKey {
-		t.Errorf("Expected code %s, got %s", ErrCodeConnectionHostKey, connHostKey.Code)
-	}
-
-	connClosed := ConnectionClosedError("host1", "during command execution")
-	if connClosed.Code != ErrCodeConnectionClosed {
-		t.Errorf("Expected code %s, got %s", ErrCodeConnectionClosed, connClosed.Code)
-	}
-
-	connUnsupported := ConnectionUnsupportedError("telnet", "host1")
-	if connUnsupported.Code != ErrCodeConnectionUnsupported {
-		t.Errorf("Expected code %s, got %s", ErrCodeConnectionUnsupported, connUnsupported.Code)
-	}
-
-	execTimeout := ExecutionTimeoutError("shell", "host1", "30s")
-	if execTimeout.Code != ErrCodeExecutionTimeout {
-		t.Errorf("Expected code %s, got %s", ErrCodeExecutionTimeout, execTimeout.Code)
-	}
-
-	execPermission := ExecutionPermissionError("shell", "host1")
-	if execPermission.Code != ErrCodeExecutionPermission {
-		t.Errorf("Expected code %s, got %s", ErrCodeExecutionPermission, execPermission.Code)
-	}
 }
 
 func TestModuleUnsupportedFieldsError(t *testing.T) {
@@ -369,54 +339,6 @@ func TestEnhancedDiagnosticFeatures(t *testing.T) {
 	}
 }
 
-func TestMigrationHelpers(t *testing.T) {
-	// Test package single config error
-	diag := PackageSingleConfigError("package", "install-nginx")
-	if diag.Code != ErrCodeModuleDeprecated {
-		t.Errorf("Expected code %s, got %s", ErrCodeModuleDeprecated, diag.Code)
-	}
-	if len(diag.SuggestedFixes) == 0 {
-		t.Error("Expected suggested fix for migration")
-	}
-
-	// Test file source parameter error
-	diag2 := FileSourceParameterError("deploy-file")
-	if len(diag2.SuggestedFixes) == 0 {
-		t.Error("Expected suggested fix for file module migration")
-	}
-
-	// Test step target field error
-	diag3 := StepTargetFieldError("my-step")
-	if len(diag3.SuggestedFixes) == 0 {
-		t.Error("Expected suggested fix for target field migration")
-	}
-
-	// Test register variable access error
-	diag4 := RegisterVariableAccessError("result", "{{ result }}")
-	if len(diag4.SuggestedFixes) < 3 {
-		t.Error("Expected multiple suggested fixes for variable access")
-	}
-}
-
-func TestEnhancedConnectionError(t *testing.T) {
-	diag := ConnectionFailedError("test-host", "ssh", nil)
-
-	if len(diag.SuggestedFixes) == 0 {
-		t.Error("Expected suggested fixes")
-	}
-
-	if len(diag.SimilarIssues) == 0 {
-		t.Error("Expected similar issues")
-	}
-
-	if len(diag.RelatedErrors) == 0 {
-		t.Error("Expected related errors")
-	}
-
-	if len(diag.DebugInfo) == 0 {
-		t.Error("Expected debug info")
-	}
-}
 func TestFuzzyModuleSuggestions(t *testing.T) {
 	availableModules := []string{"debug", "file", "package", "service", "shell", "transfer"}
 

@@ -7,57 +7,10 @@ import (
 	"time"
 
 	"github.com/twooding/anthesis/internal/connector"
-	"github.com/twooding/anthesis/internal/logger"
 )
-
-// SSHConnectionWrapper wraps ssh.Connection to implement connector.Connection interface
-type SSHConnectionWrapper struct {
-	*Connection
-}
-
-// Ensure SSHConnectionWrapper implements connector.Connection interface
-var _ connector.Connection = (*SSHConnectionWrapper)(nil)
 
 // Ensure ConnectionManager implements connector.Manager interface
 var _ connector.Manager = (*ConnectionManager)(nil)
-
-// ExecuteCommand wraps the SSH ExecuteCommand to match connector interface
-func (w *SSHConnectionWrapper) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
-	result, err := w.Connection.ExecuteCommand(ctx, command)
-	if err != nil {
-		return nil, err
-	}
-
-	// Convert SSH CommandResult to connector.CommandResult
-	return &connector.CommandResult{
-		ExitCode: result.ExitCode,
-		Stdout:   result.Stdout,
-		Stderr:   result.Stderr,
-		Duration: result.Duration,
-	}, nil
-}
-
-// Host returns the host identifier
-func (w *SSHConnectionWrapper) Host() string {
-	return w.Connection.host
-}
-
-// User returns the username
-func (w *SSHConnectionWrapper) User() string {
-	return w.Connection.user
-}
-
-// IsAlive checks if the connection is still active
-func (w *SSHConnectionWrapper) IsAlive() bool {
-	w.Connection.mutex.RLock()
-	defer w.Connection.mutex.RUnlock()
-	return w.Connection.client != nil
-}
-
-// Close closes the SSH connection
-func (w *SSHConnectionWrapper) Close() error {
-	return w.Connection.Close()
-}
 
 // Type returns the connector type
 func (cm *ConnectionManager) Type() connector.ConnectionType {
@@ -83,24 +36,12 @@ func (cm *ConnectionManager) Connect(ctx context.Context, cfg connector.Connecti
 		SSHJump:         cfg.SSHJump,
 	}
 
-	conn, err := cm.connectSSH(ctx, sshConfig, cfg.HostID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Wrap the connection
-	return &SSHConnectionWrapper{Connection: conn}, nil
+	return cm.connectSSH(ctx, sshConfig, cfg.HostID)
 }
 
 // GetConnection retrieves an existing connection (connector.Manager interface)
 func (cm *ConnectionManager) GetConnection(hostID string) (connector.Connection, error) {
-	conn, err := cm.getConnection(hostID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Wrap the connection
-	return &SSHConnectionWrapper{Connection: conn}, nil
+	return cm.getConnection(hostID)
 }
 
 // getConnection is the internal method to retrieve a connection
@@ -225,19 +166,4 @@ func (cm *ConnectionManager) CloseAll() error {
 	}
 
 	return lastErr
-}
-
-// NewSSHManager creates a new SSH connection manager that implements connector.Manager
-func NewSSHManager(logger logger.Logger) connector.Manager {
-	return NewConnectionManager(logger)
-}
-
-// NewSSHManagerWithConfig creates a new SSH connection manager with custom config
-func NewSSHManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) connector.Manager {
-	return NewConnectionManagerWithConfigAndInteractive(logger, timeout, keepAlive, true) // Default to interactive
-}
-
-// NewSSHManagerWithConfigAndInteractive creates a new SSH connection manager with custom config and interactive flag
-func NewSSHManagerWithConfigAndInteractive(logger logger.Logger, timeout, keepAlive time.Duration, interactive bool) connector.Manager {
-	return NewConnectionManagerWithConfigAndInteractive(logger, timeout, keepAlive, interactive)
 }

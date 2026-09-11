@@ -45,11 +45,6 @@ var _ connector.Connection = (*Connection)(nil)
 // Ensure ConnectionManager implements connector.Manager interface
 var _ connector.Manager = (*ConnectionManager)(nil)
 
-// NewConnectionManager creates a new WinRM connection manager
-func NewConnectionManager(logger logger.Logger) *ConnectionManager {
-	return NewConnectionManagerWithConfig(logger, 30*time.Second, 300*time.Second)
-}
-
 // NewConnectionManagerWithConfig creates a new WinRM connection manager with custom config
 func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) *ConnectionManager {
 	return &ConnectionManager{
@@ -303,16 +298,6 @@ func (c *Connection) User() string {
 	return c.user
 }
 
-// Password returns the password
-func (c *Connection) Password() string {
-	return c.password
-}
-
-// Port returns the port
-func (c *Connection) Port() int {
-	return c.port
-}
-
 // IsAlive checks if the connection is still active
 func (c *Connection) IsAlive() bool {
 	c.mutex.RLock()
@@ -376,31 +361,6 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	}
 
 	return nil
-}
-
-// CleanupConnections closes idle connections
-func (cm *ConnectionManager) CleanupConnections() {
-	cm.mutex.Lock()
-	defer cm.mutex.Unlock()
-
-	cutoff := time.Now().Add(-cm.keepAlive)
-
-	for key, conn := range cm.connections {
-		conn.mutex.RLock()
-		if conn.lastUsed.Before(cutoff) {
-			conn.mutex.RUnlock()
-			conn.Close()
-			delete(cm.connections, key)
-			cm.logger.Debug("Closed idle WinRM connection", "key", key)
-		} else {
-			conn.mutex.RUnlock()
-		}
-	}
-}
-
-// NewWinRMManager creates a new WinRM connection manager that implements connector.Manager
-func NewWinRMManager(logger logger.Logger) connector.Manager {
-	return NewConnectionManager(logger)
 }
 
 // NewWinRMManagerWithConfig creates a new WinRM connection manager with custom config

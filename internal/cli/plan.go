@@ -31,9 +31,8 @@ func runPlan(ctx context.Context, playbookPath string) error {
 	log.Info("Loading playbook for planning", "path", playbookPath)
 
 	// Load playbook with context
-	pb, err := loadPlaybookWithContext(playbookPath)
+	pb, err := loadPlaybook(playbookPath, log)
 	if err != nil {
-		log.Error("Failed to load playbook", "error", err)
 		return err
 	}
 

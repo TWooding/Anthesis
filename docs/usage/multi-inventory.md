@@ -100,25 +100,6 @@ This loads the inventory and executes the playbook from the same file.
 
 Inventories can be filtered by their metadata labels. For example, you can select all inventories with `environment: production` or `team: platform`. This is useful for targeting specific environments programmatically or via the API.
 
-### Per-Environment Discovery
-
-Each inventory can define its own discovery sources:
-
-```yaml
-environments:
-  production:
-    discovery:
-      - type: aws-ec2
-        regions: [us-east-1, eu-west-1]
-
-  development:
-    discovery:
-      - type: docker
-        containers:
-          filters:
-            label:env: development
-```
-
 ### Per-Environment Scaling
 
 ```yaml

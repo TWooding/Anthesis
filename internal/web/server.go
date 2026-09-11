@@ -220,7 +220,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	r.SetHTMLTemplate(tmpl)
 
 	// Setup routes with inactivity timeout
-	routes.SetupRoutes(r, server, cfg.Get().InactivityTimeout, cfg.Get().SessionSecret)
+	routes.SetupRoutes(r, server, server.handlers, cfg.Get().InactivityTimeout, cfg.Get().SessionSecret)
 
 	return server
 }
@@ -575,59 +575,11 @@ func (s *Server) Logout(c *gin.Context) {
 	s.handlers.Auth.Logout(c)
 }
 
-func (s *Server) Dashboard(c *gin.Context) {
-	s.handlers.Dashboard.Dashboard(c)
-}
-
-// --- User Management delegates ---
-
 func (s *Server) ManageUsers(c *gin.Context) {
 	session := sessions.Default(c)
 	username := session.Get("user")
 	ctx := s.pageContext(c, "Title", "User Management", "User", username)
 	c.HTML(http.StatusOK, "users.html", ctx)
-}
-
-func (s *Server) ListUsers(c *gin.Context) {
-	s.handlers.Users.ListUsers(c)
-}
-
-func (s *Server) CreateUser(c *gin.Context) {
-	s.handlers.Users.CreateUser(c)
-}
-
-func (s *Server) UpdateUser(c *gin.Context) {
-	s.handlers.Users.UpdateUser(c)
-}
-
-func (s *Server) DeleteUser(c *gin.Context) {
-	s.handlers.Users.DeleteUser(c)
-}
-
-func (s *Server) GetRoles(c *gin.Context) {
-	s.handlers.Users.GetRoles(c)
-}
-
-// --- Custom Role Management delegates ---
-
-func (s *Server) ListAllRoles(c *gin.Context) {
-	s.handlers.Roles.ListRoles(c)
-}
-
-func (s *Server) ListPermissions(c *gin.Context) {
-	s.handlers.Roles.ListPermissions(c)
-}
-
-func (s *Server) CreateRole(c *gin.Context) {
-	s.handlers.Roles.CreateRole(c)
-}
-
-func (s *Server) UpdateRole(c *gin.Context) {
-	s.handlers.Roles.UpdateRole(c)
-}
-
-func (s *Server) DeleteRole(c *gin.Context) {
-	s.handlers.Roles.DeleteRole(c)
 }
 
 // getStatsHandler is an HTTP handler that returns dashboard statistics as JSON
@@ -2712,49 +2664,6 @@ func (s *Server) cleanupStaleExecutions() error {
 	})
 }
 
-// executeWithRetry executes a database operation with retry logic for lock errors
-func (s *Server) executeWithRetry(operationName string, operation func() error) error {
-	delay := initialRetryDelay
-	var lastErr error
-
-	for attempt := 0; attempt < maxDBRetries; attempt++ {
-		err := operation()
-		if err == nil {
-			return nil
-		}
-
-		lastErr = err
-
-		// Check if this is a database lock error
-		if !isSQLiteBusyError(err) {
-			// Not a lock error, return immediately without wrapping
-			return err
-		}
-
-		// Log the retry attempt with context
-		s.logger.Warn("Database operation failed due to lock, retrying",
-			"operation", operationName,
-			"attempt", attempt+1,
-			"max_attempts", maxDBRetries,
-			"delay", delay,
-			"error", err)
-
-		// Wait before retrying with exponential backoff
-		time.Sleep(delay)
-		delay *= 2
-		if delay > maxRetryDelay {
-			delay = maxRetryDelay
-		}
-	}
-
-	// All retries exhausted, return structured error
-	return &DBRetryError{
-		Operation: operationName,
-		Attempts:  maxDBRetries,
-		LastError: lastErr,
-	}
-}
-
 // clearExecutions deletes all execution records
 func (s *Server) ClearExecutions(c *gin.Context) {
 	_, err := s.db.Exec("DELETE FROM executions")
@@ -3498,149 +3407,7 @@ func (s *Server) Start() error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Server) loadDatabaseHostsIntoInventory() error {
-	rows, err := s.db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump FROM hosts")
-	if err != nil {
-		return fmt.Errorf("failed to query hosts from database: %w", err)
-	}
-	defer rows.Close()
-
-	// Get or create a "database" inventory
-	_, exists := s.inventoryManager.GetInventory("database")
-	if !exists {
-		// Create a new inventory for database hosts
-		// dbInventory = inventory.NewInventory(s.logger)
-		// dbInventory.SetMetadata(&inventory.Metadata{
-		// 	Name:        "database",
-		// 	Description: "Hosts loaded from database",
-		// 	Version:     "1.0.0",
-		// })
-
-		// Add the inventory to the manager by creating a config and adding it
-		config := &inventory.InventoryConfig{
-			APIVersion: "v1",
-			Kind:       "Inventory",
-			Metadata: inventory.Metadata{
-				Name:        "database",
-				Description: "Hosts loaded from database",
-				Version:     "1.0.0",
-			},
-			Hosts: []inventory.Host{},
-		}
-		if err := s.inventoryManager.AddInventoryConfig(config); err != nil {
-			return fmt.Errorf("failed to create database inventory: %w", err)
-		}
-		// dbInventory, exists = s.inventoryManager.GetInventory("database")
-		// if !exists {
-		// 	return fmt.Errorf("failed to retrieve database inventory after creation")
-		// }
-	}
-
-	// Clear existing hosts from database inventory and re-add them
-	// This ensures we have the latest data
-	dbInventory := inventory.NewInventory(s.logger)
-	dbInventory.SetMetadata(&inventory.Metadata{
-		Name:        "database",
-		Description: "Hosts loaded from database",
-		Version:     "1.0.0",
-	})
-
-	for rows.Next() {
-		var id, address, user, password, keyFile, authMethod, groupsStr string
-		var sudoPassword, connectorType, sshJumpStr, metadataStr, tagsStr sql.NullString
-		var port int
-		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr, &tagsStr, &connectorType, &sshJumpStr)
-		if err != nil {
-			s.logger.Error("Failed to scan host row", "error", err)
-			continue
-		}
-
-		// Parse groups
-		var groups []string
-		if groupsStr != "" {
-			groups = strings.Split(groupsStr, ",")
-			// Trim whitespace from each group
-			for i, g := range groups {
-				groups[i] = strings.TrimSpace(g)
-			}
-		}
-
-		// Parse metadata
-		var metadata map[string]string
-		if metadataStr.Valid && metadataStr.String != "" {
-			if err := json.Unmarshal([]byte(metadataStr.String), &metadata); err != nil {
-				s.logger.Error("Failed to parse metadata", "host_id", id, "error", err)
-				metadata = make(map[string]string)
-			}
-		}
-
-		// Parse tags
-		var tags map[string]string
-		if tagsStr.Valid && tagsStr.String != "" {
-			if err := json.Unmarshal([]byte(tagsStr.String), &tags); err != nil {
-				s.logger.Error("Failed to parse tags", "host_id", id, "error", err)
-				tags = make(map[string]string)
-			}
-		}
-
-		// Extract sudo password if valid
-		sudoPass := ""
-		if sudoPassword.Valid {
-			sudoPass = sudoPassword.String
-		}
-
-		decryptedPassword := password
-		if sudoPass == "" {
-			sudoPass = decryptedPassword
-		}
-
-		// Extract connector type if valid
-		cType := ""
-		if connectorType.Valid {
-			cType = connectorType.String
-		}
-
-		var sshJump []inventory.SSHHop
-		if sshJumpStr.Valid && sshJumpStr.String != "" {
-			if err := json.Unmarshal([]byte(sshJumpStr.String), &sshJump); err != nil {
-				s.logger.Error("Failed to parse ssh_jump", "host_id", id, "error", err)
-			}
-		}
-
-		host := &inventory.Host{
-			ID:            id,
-			Address:       address,
-			Port:          port,
-			User:          user,
-			Password:      decryptedPassword,
-			SudoPassword:  sudoPass,
-			KeyFile:       keyFile,
-			AuthMethod:    authMethod,
-			Groups:        groups,
-			Metadata:      metadata,
-			Tags:          tags,
-			ConnectorType: cType,
-			SSHJump:       sshJump,
-			CredentialKey: s.config.Get().CredentialSecret,
-		}
-
-		// Mark as database source
-		if host.Metadata == nil {
-			host.Metadata = make(map[string]string)
-		}
-		host.Metadata["_source"] = "database"
-
-		dbInventory.AddHost(host)
-	}
-
-	if err = rows.Err(); err != nil {
-		return fmt.Errorf("error iterating host rows: %w", err)
-	}
-
-	// Replace the database inventory in the manager
-	s.inventoryManager.ReplaceInventory("database", dbInventory)
-
-	s.logger.Debug("Loaded database hosts into inventory", "count", len(dbInventory.GetHosts()))
-	return nil
+	return loadDatabaseHostsIntoInventory(s.db, s.logger, s.inventoryManager, s.config.Get().CredentialSecret)
 }
 
 // startDBOperationQueue starts a goroutine that processes database operations sequentially

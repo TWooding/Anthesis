@@ -16,30 +16,6 @@ import (
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
-const (
-	// maxDBRetries is the maximum number of retry attempts for database operations
-	maxDBRetries = 5
-	// initialRetryDelay is the initial delay between retry attempts
-	initialRetryDelay = 100 * time.Millisecond
-	// maxRetryDelay is the maximum delay between retry attempts
-	maxRetryDelay = 2 * time.Second
-)
-
-// DBRetryError represents an error that occurred after exhausting all retry attempts
-type DBRetryError struct {
-	Operation string
-	Attempts  int
-	LastError error
-}
-
-func (e *DBRetryError) Error() string {
-	return fmt.Sprintf("database operation '%s' failed after %d retries: %v", e.Operation, e.Attempts, e.LastError)
-}
-
-func (e *DBRetryError) Unwrap() error {
-	return e.LastError
-}
-
 // ScheduledJob represents a scheduled job
 type ScheduledJob struct {
 	ID          int        `json:"id"`
@@ -307,30 +283,9 @@ func (s *Scheduler) updateNextRunTime(jobID int) {
 	}
 }
 
-// executeWithRetry executes a database operation with retry logic for lock errors
+// executeWithRetry submits a database operation to the serialized queue
 func (s *Scheduler) executeWithRetry(operationName string, operation func() error) error {
-	if s.submitDBOp != nil {
-		return s.submitDBOp(operationName, operation)
-	}
-	// Fallback: direct execution with basic error handling
-	err := operation()
-	if err != nil && isSQLiteBusyError(err) {
-		s.logger.Warn("Database operation failed due to lock, but no queue available", "operation", operationName, "error", err)
-	}
-	return err
-}
-
-// isSQLiteBusyError checks if an error is a SQLite busy/locked error
-func isSQLiteBusyError(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	// Check error message for database lock indicators
-	errMsg := err.Error()
-	return strings.Contains(errMsg, "database is locked") ||
-		strings.Contains(errMsg, "SQLITE_BUSY") ||
-		strings.Contains(errMsg, "SQLITE_LOCKED")
+	return s.submitDBOp(operationName, operation)
 }
 
 // CreateScheduledJob creates a new scheduled job
@@ -526,14 +481,19 @@ func (s *Scheduler) DeleteScheduledJob(id int) error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
-	rows, err := s.db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata FROM hosts")
+	return loadDatabaseHostsIntoInventory(s.db, s.logger, s.inventoryManager, s.credentialSecret)
+}
+
+// loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager.
+// Shared by Server and Scheduler; the "database" inventory is created or replaced on every load.
+func loadDatabaseHostsIntoInventory(db *sql.DB, log logger.Logger, invMgr *inventory.MultiInventoryManager, credentialSecret string) error {
+	rows, err := db.Query("SELECT id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump FROM hosts")
 	if err != nil {
 		return fmt.Errorf("failed to query hosts from database: %w", err)
 	}
 	defer rows.Close()
 
-	// Create a new inventory for database hosts
-	dbInventory := inventory.NewInventory(s.logger)
+	dbInventory := inventory.NewInventory(log)
 	dbInventory.SetMetadata(&inventory.Metadata{
 		Name:        "database",
 		Description: "Hosts loaded from database",
@@ -541,12 +501,12 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 	})
 
 	for rows.Next() {
-		var id, address, user, password, keyFile, authMethod, groupsStr, metadataStr string
-		var sudoPassword sql.NullString
+		var id, address, user, password, keyFile, authMethod, groupsStr string
+		var sudoPassword, connectorType, sshJumpStr, metadataStr, tagsStr sql.NullString
 		var port int
-		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr)
+		err := rows.Scan(&id, &address, &port, &user, &password, &sudoPassword, &keyFile, &authMethod, &groupsStr, &metadataStr, &tagsStr, &connectorType, &sshJumpStr)
 		if err != nil {
-			s.logger.Error("Failed to scan host row", "error", err)
+			log.Error("Failed to scan host row", "error", err)
 			continue
 		}
 
@@ -562,10 +522,19 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 
 		// Parse metadata
 		var metadata map[string]string
-		if metadataStr != "" {
-			if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
-				s.logger.Error("Failed to parse metadata", "host_id", id, "error", err)
+		if metadataStr.Valid && metadataStr.String != "" {
+			if err := json.Unmarshal([]byte(metadataStr.String), &metadata); err != nil {
+				log.Error("Failed to parse metadata", "host_id", id, "error", err)
 				metadata = make(map[string]string)
+			}
+		}
+
+		// Parse tags
+		var tags map[string]string
+		if tagsStr.Valid && tagsStr.String != "" {
+			if err := json.Unmarshal([]byte(tagsStr.String), &tags); err != nil {
+				log.Error("Failed to parse tags", "host_id", id, "error", err)
+				tags = make(map[string]string)
 			}
 		}
 
@@ -576,9 +545,21 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 		}
 
 		decryptedPassword := password
-
 		if sudoPass == "" {
 			sudoPass = decryptedPassword
+		}
+
+		// Extract connector type if valid
+		cType := ""
+		if connectorType.Valid {
+			cType = connectorType.String
+		}
+
+		var sshJump []inventory.SSHHop
+		if sshJumpStr.Valid && sshJumpStr.String != "" {
+			if err := json.Unmarshal([]byte(sshJumpStr.String), &sshJump); err != nil {
+				log.Error("Failed to parse ssh_jump", "host_id", id, "error", err)
+			}
 		}
 
 		host := &inventory.Host{
@@ -592,7 +573,10 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 			AuthMethod:    authMethod,
 			Groups:        groups,
 			Metadata:      metadata,
-			CredentialKey: s.credentialSecret,
+			Tags:          tags,
+			ConnectorType: cType,
+			SSHJump:       sshJump,
+			CredentialKey: credentialSecret,
 		}
 
 		// Mark as database source
@@ -608,10 +592,10 @@ func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
 		return fmt.Errorf("error iterating host rows: %w", err)
 	}
 
-	// Replace the database inventory in the manager
-	s.inventoryManager.ReplaceInventory("database", dbInventory)
+	// Replace (or create) the database inventory in the manager
+	invMgr.ReplaceInventory("database", dbInventory)
 
-	s.logger.Debug("Loaded database hosts into inventory for scheduled job", "count", len(dbInventory.GetHosts()))
+	log.Debug("Loaded database hosts into inventory", "count", len(dbInventory.GetHosts()))
 	return nil
 }
 

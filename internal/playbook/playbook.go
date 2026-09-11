@@ -83,28 +83,13 @@ func loadFromFile(filename string, allowMissingTargets bool) (*Playbook, error) 
 		return nil, err
 	}
 
-	// Store filename for better error messages & resolution
-	if filepath.IsAbs(filename) {
-		pb.Filename = filename
-	} else {
-		if abs, err := filepath.Abs(filename); err == nil {
-			pb.Filename = abs
-		} else {
-			pb.Filename = filename
-		}
-	}
+	pb.Filename = filename
 	return pb, nil
 }
 
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
 	return loadFromBytesWithSource(data, "playbook.yaml", false)
-}
-
-// LoadFromBytesWithSource loads a playbook from YAML bytes and uses sourceName for diagnostics.
-// sourceName should be something user-facing (e.g. a filename, "<input>", or a database identifier).
-func LoadFromBytesWithSource(data []byte, sourceName string) (*Playbook, error) {
-	return loadFromBytesWithSource(data, sourceName, false)
 }
 
 func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets bool) (*Playbook, error) {

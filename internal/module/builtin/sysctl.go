@@ -43,10 +43,6 @@ func (s *SysctlModule) Name() string {
 	return "sysctl"
 }
 
-func (s *SysctlModule) Version() string {
-	return "1.0.0"
-}
-
 func (s *SysctlModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("sysctl", config)
 	if err != nil {

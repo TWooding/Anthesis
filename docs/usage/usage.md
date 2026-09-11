@@ -163,19 +163,6 @@ anthesis inventories list
 anthesis inventories list production
 ```
 
-#### `anthesis inventories discover [inventory-name]`
-
-Run inventory discovery on specific or all inventories.
-
-**Examples:**
-```bash
-# Discover all inventories
-anthesis inventories discover
-
-# Discover specific inventory
-anthesis inventories discover production
-```
-
 #### `anthesis inventories groups [inventory-name]`
 
 List groups in a specific inventory.

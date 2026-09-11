@@ -22,7 +22,6 @@ type Logger interface {
 	Warn(msg string, keysAndValues ...interface{})
 	Error(msg string, keysAndValues ...interface{})
 	Fatal(msg string, keysAndValues ...interface{})
-	Diagnostic(diag Diagnostic)
 	ErrorDiagnostic(diag Diagnostic)
 	PrintDiagnostic(diag Diagnostic)
 }
@@ -84,34 +83,6 @@ func NewWithLevel(level string) Logger {
 		useColor: useColor,
 	}
 }
-func NewDevelopment() Logger {
-	config := zap.NewDevelopmentConfig()
-	config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
-	config.EncoderConfig.ConsoleSeparator = " "
-
-	// Simplify output format for better readability
-	config.EncoderConfig.TimeKey = ""       // Remove timestamp for cleaner output
-	config.EncoderConfig.CallerKey = ""     // Remove caller info
-	config.EncoderConfig.StacktraceKey = "" // Remove stacktrace
-	config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	config.EncoderConfig.EncodeDuration = zapcore.StringDurationEncoder
-
-	logger, err := config.Build()
-	if err != nil {
-		panic(err)
-	}
-
-	// Check if we should use colors (typically yes for TTY)
-	useColor := true
-	if os.Getenv("NO_COLOR") != "" {
-		useColor = false
-	}
-
-	return &zapLogger{
-		zap:      logger.Sugar(),
-		useColor: useColor,
-	}
-}
 
 func (l *zapLogger) Debug(msg string, keysAndValues ...interface{}) {
 	l.zap.Debugw(msg, keysAndValues...)
@@ -131,11 +102,6 @@ func (l *zapLogger) Error(msg string, keysAndValues ...interface{}) {
 
 func (l *zapLogger) Fatal(msg string, keysAndValues ...interface{}) {
 	l.zap.Fatalw(msg, keysAndValues...)
-}
-
-// Diagnostic logs a diagnostic message (auto-determines severity)
-func (l *zapLogger) Diagnostic(diag Diagnostic) {
-	fmt.Println(diag.Render(l.useColor))
 }
 
 // ErrorDiagnostic logs a diagnostic as an error and adds to zap logs

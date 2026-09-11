@@ -48,10 +48,6 @@ func (f *FirewallModule) Name() string {
 	return "firewall"
 }
 
-func (f *FirewallModule) Version() string {
-	return "1.0.0"
-}
-
 func (f *FirewallModule) Validate(config any) error {
 	cfg, err := f.parseConfig(config)
 	if err != nil {

@@ -78,16 +78,6 @@ type ConnectionConfig struct {
 // }
 // Use connector.CommandResult instead
 
-// NewConnectionManager creates a new SSH connection manager
-func NewConnectionManager(logger logger.Logger) *ConnectionManager {
-	return NewConnectionManagerWithConfig(logger, 30*time.Second, 300*time.Second) // Default values
-}
-
-// NewConnectionManagerWithConfig creates a new SSH connection manager with custom config
-func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) *ConnectionManager {
-	return NewConnectionManagerWithConfigAndInteractive(logger, timeout, keepAlive, true) // Default to interactive for backward compatibility
-}
-
 // NewConnectionManagerWithConfigAndInteractive creates a new SSH connection manager with custom config and interactive flag
 func NewConnectionManagerWithConfigAndInteractive(logger logger.Logger, timeout, keepAlive time.Duration, interactive bool) *ConnectionManager {
 	manager := &ConnectionManager{
@@ -99,8 +89,7 @@ func NewConnectionManagerWithConfigAndInteractive(logger logger.Logger, timeout,
 	}
 
 	// Initialize and start the signal handler
-	signalHandler := GetGlobalSignalHandler(manager)
-	signalHandler.Start()
+	NewSignalHandler(manager).Start()
 
 	return manager
 }
@@ -835,26 +824,6 @@ func (c *Connection) Close() error {
 	}
 
 	return nil
-}
-
-// CleanupConnections closes idle connections
-func (cm *ConnectionManager) CleanupConnections() {
-	cm.mutex.Lock()
-	defer cm.mutex.Unlock()
-
-	cutoff := time.Now().Add(-cm.keepAlive)
-
-	for key, conn := range cm.connections {
-		conn.mutex.RLock()
-		if conn.lastUsed.Before(cutoff) {
-			conn.mutex.RUnlock()
-			conn.Close()
-			delete(cm.connections, key)
-			cm.logger.Debug("Closed idle SSH connection", "key", key)
-		} else {
-			conn.mutex.RUnlock()
-		}
-	}
 }
 
 // readPasswordFromTerminal reads a password from the terminal without echoing

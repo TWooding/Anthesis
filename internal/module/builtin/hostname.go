@@ -34,11 +34,6 @@ func (h *HostnameModule) Name() string {
 	return "hostname"
 }
 
-// Version returns the module version.
-func (h *HostnameModule) Version() string {
-	return "1.0.0"
-}
-
 // Validate validates the module configuration.
 func (h *HostnameModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("hostname", config)

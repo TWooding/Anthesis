@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"github.com/twooding/anthesis/internal/diagnostic"
+	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
@@ -21,4 +23,18 @@ func loadPlaybookWithContext(playbookPath string) (*playbook.Playbook, error) {
 	// 2. Load the playbook
 	// Any serious errors with the file (like it not existing) will be caught here
 	return playbook.LoadFromFile(playbookPath)
+}
+
+// loadPlaybook loads a playbook with bundled inventories and logs errors uniformly
+func loadPlaybook(playbookPath string, log logger.Logger) (*playbook.Playbook, error) {
+	pb, err := loadPlaybookWithContext(playbookPath)
+	if err != nil {
+		if diag, ok := diagnostic.As(err); ok {
+			log.ErrorDiagnostic(diag)
+		} else {
+			log.Error("Failed to load playbook", "error", err)
+		}
+		return nil, err
+	}
+	return pb, nil
 }

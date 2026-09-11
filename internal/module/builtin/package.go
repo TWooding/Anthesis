@@ -115,10 +115,6 @@ func (p *PackageModule) Name() string {
 	return "package"
 }
 
-func (p *PackageModule) Version() string {
-	return "1.0.0"
-}
-
 func (p *PackageModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("package", config)
 	if err != nil {

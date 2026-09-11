@@ -364,7 +364,8 @@ steps:
 			}
 
 			if tt.name == "invalid targets" || tt.name == "invalid targets mixed" {
-				_, err := executor.ResolveTargets(pb, invMgr)
+				resolver := executor.NewTargetResolver(invMgr, logger.New(), false)
+				_, err := resolver.Resolve(pb)
 				tt.check(t, pb, exec, err)
 				return
 			}

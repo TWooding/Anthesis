@@ -159,12 +159,59 @@ func (e *Executor) registerPlaybookVars(pb *playbook.Playbook) {
 	e.logger.Debug("Registered playbook vars", "count", len(pb.Vars))
 }
 
-// ResolveTargets resolves a target string to a list of hosts using the inventory manager.
-// Deprecated: Use TargetResolver.Resolve instead
-func ResolveTargets(pb *playbook.Playbook, invMgr *inventory.MultiInventoryManager) ([]*inventory.Host, error) {
-	logger := logger.New()
-	resolver := NewTargetResolver(invMgr, logger, false)
-	return resolver.Resolve(pb)
+// orderStepsByDependency orders steps so each step runs after the steps named
+// in its depends_on (Kahn's algorithm, stable in document order). Unknown
+// dependency names are ignored; on a cycle the remaining steps keep document
+// order. Returns cyclic=true when a cycle was detected.
+func orderStepsByDependency(steps []playbook.Step) ([]playbook.Step, bool) {
+	byName := make(map[string]int, len(steps))
+	for i := range steps {
+		if steps[i].Name != "" {
+			byName[steps[i].Name] = i
+		}
+	}
+
+	indegree := make([]int, len(steps))
+	dependents := make([][]int, len(steps))
+	for i := range steps {
+		for _, dep := range steps[i].DependsOn {
+			if j, ok := byName[dep]; ok && j != i {
+				indegree[i]++
+				dependents[j] = append(dependents[j], i)
+			}
+		}
+	}
+
+	ready := make([]int, 0, len(steps))
+	for i := range steps {
+		if indegree[i] == 0 {
+			ready = append(ready, i)
+		}
+	}
+
+	ordered := make([]playbook.Step, 0, len(steps))
+	seen := make([]bool, len(steps))
+	for len(ready) > 0 {
+		i := ready[0]
+		ready = ready[1:]
+		ordered = append(ordered, steps[i])
+		seen[i] = true
+		for _, j := range dependents[i] {
+			indegree[j]--
+			if indegree[j] == 0 {
+				ready = append(ready, j)
+			}
+		}
+	}
+
+	cyclic := false
+	for i := range steps {
+		if !seen[i] {
+			cyclic = true
+			ordered = append(ordered, steps[i])
+		}
+	}
+	return ordered, cyclic
 }
 
 // Plan generates an execution plan for the playbook
@@ -187,7 +234,12 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	// We ignore the ModuleResult as we only want the side effect of registering facts
 	_, _ = e.collectFactsForHosts(ctx, hosts)
 
-	for _, moduleConfig := range pb.Steps {
+	steps, cyclic := orderStepsByDependency(pb.Steps)
+	if cyclic {
+		e.logger.Warn("Cyclic depends_on detected, running remaining steps in document order", "playbook", pb.Metadata.Name)
+	}
+
+	for _, moduleConfig := range steps {
 		stepName := moduleConfig.Name
 		if stepName == "" {
 			stepName = moduleConfig.Module
@@ -742,110 +794,6 @@ func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) 
 	return err
 }
 
-// getConnectionManagerAndConfigWithHost is like getConnectionManagerAndConfig but with custom host
-func (e *Executor) getConnectionManagerAndConfigWithHost(host *inventory.Host, targetHost string) (connector.Manager, connector.ConnectionConfig, error) {
-	// Determine connector type
-	connType := connector.ConnectionTypeSSH
-	if host.ConnectorType != "" {
-		connType = connector.ConnectionType(host.ConnectorType)
-	}
-
-	connManager, exists := e.connManagers[connType]
-	if !exists {
-		return nil, connector.ConnectionConfig{}, fmt.Errorf("unsupported connector type: %s", connType)
-	}
-
-	if e.disallowLocal && e.targetResolver.isHostLocal(host) {
-		return nil, connector.ConnectionConfig{}, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
-	}
-
-	// Perform JIT decryption for the password if one is provided
-	// For SSH password auth, we fall back to SudoPassword if Password is not set
-	var decryptedPassword string
-	passwordToDecrypt := host.Password
-	if passwordToDecrypt == "" && strings.EqualFold(host.AuthMethod, "password") {
-		passwordToDecrypt = host.SudoPassword
-	}
-
-	if passwordToDecrypt != "" {
-		dec, err := crypto.DecryptCredential(host.CredentialKey, passwordToDecrypt)
-		if err != nil {
-			e.logger.Warn("Failed to decrypt host password", "host", host.ID, "error", err)
-		} else {
-			decryptedPassword = dec
-		}
-	}
-
-	// Create connection config
-	config := connector.ConnectionConfig{
-		HostID:        host.ID,
-		Host:          targetHost,
-		Port:          host.Port,
-		User:          host.User,
-		Password:      decryptedPassword,
-		Timeout:       10 * time.Second,
-		ConnectorType: connType,
-		AuthMethod:    host.AuthMethod,
-	}
-
-	if host.Metadata != nil {
-		if strings.ToLower(host.Metadata["insecure"]) == "true" || strings.ToLower(host.Metadata["winrm_insecure"]) == "true" {
-			config.Insecure = true
-		}
-		if strings.ToLower(host.Metadata["winrm_use_https"]) == "true" {
-			config.UseHTTPS = true
-		}
-	}
-
-	if config.Port == 0 {
-		switch connType {
-		case connector.ConnectionTypeSSH:
-			config.Port = 22
-		case connector.ConnectionTypeWinRM:
-			config.Port = 5985
-		}
-	}
-
-	if connType == connector.ConnectionTypeSSH {
-		if host.KeyFile != "" {
-			expanded := host.KeyFile
-			if strings.HasPrefix(host.KeyFile, "~") {
-				if exp, err := expandTilde(host.KeyFile); err == nil {
-					expanded = exp
-				}
-			}
-			config.PrivateKeyPath = expanded
-		} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
-			config.PrivateKeyPath = defaultKey
-		}
-
-		if len(host.SSHJump) > 0 {
-			for _, jump := range host.SSHJump {
-				var hopConfig connector.SSHHopConfig
-				hopConfig.Host = jump.Host
-				hopConfig.Port = jump.Port
-				if hopConfig.Port == 0 {
-					hopConfig.Port = 22
-				}
-				hopConfig.User = jump.User
-				hopConfig.Password = jump.Password
-				hopConfig.AuthMethod = jump.AuthMethod
-				hopConfig.PrivateKeyPath = jump.KeyFile
-				if jump.KeyFile != "" {
-					if strings.HasPrefix(jump.KeyFile, "~") {
-						if exp, err := expandTilde(jump.KeyFile); err == nil {
-							hopConfig.PrivateKeyPath = exp
-						}
-					}
-				}
-				config.SSHJump = append(config.SSHJump, hopConfig)
-			}
-		}
-	}
-
-	return connManager, config, nil
-}
-
 // executeModules executes modules respecting dependencies
 func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult, initialHosts []*inventory.Host) error {
 	// Keep track of active hosts. If a host fails, remove it from this list.
@@ -856,7 +804,11 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 	failedHostIDs := make(map[string]bool)
 
 	// Execute each step using the resolved targets
-	for _, step := range pb.Steps {
+	steps, cyclic := orderStepsByDependency(pb.Steps)
+	if cyclic {
+		e.logger.Warn("Cyclic depends_on detected, running remaining steps in document order", "playbook", pb.Metadata.Name)
+	}
+	for _, step := range steps {
 		// If no hosts are left, we should probably stop or mark remaining steps as skipped/failed
 		if len(activeHosts) == 0 {
 			e.logger.Warn("No active hosts left for execution, stopping playbook")

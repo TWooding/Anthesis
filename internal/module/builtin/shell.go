@@ -43,10 +43,6 @@ func (s *ShellModule) Name() string {
 	return "shell"
 }
 
-func (s *ShellModule) Version() string {
-	return "1.0.0"
-}
-
 func (s *ShellModule) Validate(config any) error {
 	cfg, err := module.ValidateConfigMap("shell", config)
 	if err != nil {

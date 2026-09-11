@@ -8,25 +8,35 @@ import (
 	"github.com/twooding/anthesis/internal/web/models"
 )
 
+// checkPermission verifies the session role grants the permission.
+// On denial it calls onDenied and returns false. Must be applied after AuthRequired.
+func checkPermission(c *gin.Context, perm models.Permission, onDenied func(c *gin.Context)) bool {
+	session := sessions.Default(c)
+	roleVal := session.Get("role")
+	if roleVal == nil {
+		onDenied(c)
+		return false
+	}
+
+	role := models.Role(roleVal.(string))
+	if !models.RoleHasPermission(role, perm) {
+		onDenied(c)
+		return false
+	}
+
+	return true
+}
+
 // RequirePermission returns middleware that checks whether the current user's
 // role grants the specified permission. It must be applied after AuthRequired.
 func RequirePermission(perm models.Permission) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		session := sessions.Default(c)
-		roleVal := session.Get("role")
-		if roleVal == nil {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: no role assigned"})
-			c.Abort()
-			return
-		}
-
-		role := models.Role(roleVal.(string))
-		if !models.RoleHasPermission(role, perm) {
+		if !checkPermission(c, perm, func(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: insufficient permissions"})
 			c.Abort()
+		}) {
 			return
 		}
-
 		c.Next()
 	}
 }
@@ -36,21 +46,12 @@ func RequirePermission(perm models.Permission) gin.HandlerFunc {
 // Pass "/" to redirect to the dashboard, or "/logout" for the dashboard route itself.
 func RequirePermissionPage(perm models.Permission, redirectTo string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		session := sessions.Default(c)
-		roleVal := session.Get("role")
-		if roleVal == nil {
+		if !checkPermission(c, perm, func(c *gin.Context) {
 			c.Redirect(http.StatusFound, redirectTo)
 			c.Abort()
+		}) {
 			return
 		}
-
-		role := models.Role(roleVal.(string))
-		if !models.RoleHasPermission(role, perm) {
-			c.Redirect(http.StatusFound, redirectTo)
-			c.Abort()
-			return
-		}
-
 		c.Next()
 	}
 }

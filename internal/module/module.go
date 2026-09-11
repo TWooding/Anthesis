@@ -11,9 +11,6 @@ type Module interface {
 	// Name returns the module name
 	Name() string
 
-	// Version returns the module version
-	Version() string
-
 	// Apply executes the module with the given configuration
 	Apply(ctx context.Context, config any) (*ApplyResult, error)
 

@@ -4,13 +4,63 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/twooding/anthesis/internal/web/handlers"
 	"github.com/twooding/anthesis/internal/web/middleware"
 	"github.com/twooding/anthesis/internal/web/models"
 	csrf "github.com/utrack/gin-csrf"
 )
 
+// ServerAPI is the subset of *Server methods the routes need
+type ServerAPI interface {
+	SetupRequiredMiddleware() gin.HandlerFunc
+	SetupPage(*gin.Context)
+	ProcessSetup(*gin.Context)
+	LoginPage(*gin.Context)
+	SSOLogin(*gin.Context)
+	SSOCallback(*gin.Context)
+	SSODiscover(*gin.Context)
+	ManageUsers(*gin.Context)
+	GetStatsHandler(*gin.Context)
+	HealthCheck(*gin.Context)
+	ListPlaybooks(*gin.Context)
+	GetPlaybook(*gin.Context)
+	CreatePlaybook(*gin.Context)
+	UpdatePlaybook(*gin.Context)
+	DeletePlaybook(*gin.Context)
+	ImportPlaybook(*gin.Context)
+	ExecutePlaybook(*gin.Context)
+	PlanPlaybook(*gin.Context)
+	ManagePlaybooks(*gin.Context)
+	GetInventory(*gin.Context)
+	AddHost(*gin.Context)
+	UpdateHost(*gin.Context)
+	DeleteHost(*gin.Context)
+	AddHostRange(*gin.Context)
+	UpdateHostRange(*gin.Context)
+	DeleteHostRange(*gin.Context)
+	ImportInventory(*gin.Context)
+	AddInventoryGroup(*gin.Context)
+	UpdateInventoryGroup(*gin.Context)
+	DeleteInventoryGroup(*gin.Context)
+	ManageInventory(*gin.Context)
+	GetExecutions(*gin.Context)
+	ClearExecutions(*gin.Context)
+	StopExecution(*gin.Context)
+	ManageExecutions(*gin.Context)
+	ListScheduledJobs(*gin.Context)
+	GetScheduledJob(*gin.Context)
+	CreateScheduledJob(*gin.Context)
+	UpdateScheduledJob(*gin.Context)
+	DeleteScheduledJob(*gin.Context)
+	ManageScheduledJobs(*gin.Context)
+	UpdateSettings(*gin.Context)
+	ManageSettings(*gin.Context)
+	ResetDatabase(*gin.Context)
+	ListSSHKeys(*gin.Context)
+}
+
 // SetupRoutes configures the API routes
-func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessionSecret string) {
+func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, inactivityTimeout int, sessionSecret string) {
 	// Serve static files (CSS, JS, etc.)
 	router.Static("/static", "./internal/web/static")
 
@@ -18,7 +68,7 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	loginRL := middleware.NewRateLimiter(10, 15*time.Minute)
 
 	// Inject the setup-required middleware before auth routes
-	router.Use(s.(interface{ SetupRequiredMiddleware() gin.HandlerFunc }).SetupRequiredMiddleware())
+	router.Use(s.SetupRequiredMiddleware())
 
 	// CSRF Middleware
 	router.Use(csrf.Middleware(csrf.Options{
@@ -35,17 +85,17 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	})
 
 	// Setup routes
-	router.GET("/setup", s.(interface{ SetupPage(*gin.Context) }).SetupPage)
-	router.POST("/setup", s.(interface{ ProcessSetup(*gin.Context) }).ProcessSetup)
+	router.GET("/setup", s.SetupPage)
+	router.POST("/setup", s.ProcessSetup)
 
 	// Public routes
-	router.GET("/login", s.(interface{ LoginPage(*gin.Context) }).LoginPage)
-	router.POST("/login", middleware.RateLimit(loginRL), s.(interface{ Login(*gin.Context) }).Login)
-	router.POST("/logout", s.(interface{ Logout(*gin.Context) }).Logout)
+	router.GET("/login", s.LoginPage)
+	router.POST("/login", middleware.RateLimit(loginRL), h.Auth.Login)
+	router.POST("/logout", h.Auth.Logout)
 
 	// OAuth2 / SSO endpoints
-	router.GET("/sso/login", s.(interface{ SSOLogin(*gin.Context) }).SSOLogin)
-	router.GET("/sso/callback", s.(interface{ SSOCallback(*gin.Context) }).SSOCallback)
+	router.GET("/sso/login", s.SSOLogin)
+	router.GET("/sso/callback", s.SSOCallback)
 
 	// Protected routes (require authentication)
 	protected := router.Group("/")
@@ -53,31 +103,31 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	protected.Use(middleware.InjectUserContext())
 	{
 		// Dashboard — handles its own permission checks and redirects
-		protected.GET("/", s.(interface{ Dashboard(*gin.Context) }).Dashboard)
+		protected.GET("/", h.Dashboard.Dashboard)
 
 		// Playbook pages
-		protected.GET("/manage/playbooks", middleware.RequirePermissionPage(models.PermPlaybookRead, "/"), s.(interface{ ManagePlaybooks(*gin.Context) }).ManagePlaybooks)
+		protected.GET("/manage/playbooks", middleware.RequirePermissionPage(models.PermPlaybookRead, "/"), s.ManagePlaybooks)
 
 		// Inventory pages
-		protected.GET("/manage/inventory", middleware.RequirePermissionPage(models.PermInventoryRead, "/"), s.(interface{ ManageInventory(*gin.Context) }).ManageInventory)
+		protected.GET("/manage/inventory", middleware.RequirePermissionPage(models.PermInventoryRead, "/"), s.ManageInventory)
 
 		// Execution pages
-		protected.GET("/manage/executions", middleware.RequirePermissionPage(models.PermExecutionsRead, "/"), s.(interface{ ManageExecutions(*gin.Context) }).ManageExecutions)
+		protected.GET("/manage/executions", middleware.RequirePermissionPage(models.PermExecutionsRead, "/"), s.ManageExecutions)
 
 		// Scheduled jobs pages
-		protected.GET("/manage/scheduled-jobs", middleware.RequirePermissionPage(models.PermScheduledJobsRead, "/"), s.(interface{ ManageScheduledJobs(*gin.Context) }).ManageScheduledJobs)
+		protected.GET("/manage/scheduled-jobs", middleware.RequirePermissionPage(models.PermScheduledJobsRead, "/"), s.ManageScheduledJobs)
 
 		// Settings page (admin only)
-		protected.GET("/manage/settings", middleware.RequirePermissionPage(models.PermSettingsManage, "/"), s.(interface{ ManageSettings(*gin.Context) }).ManageSettings)
+		protected.GET("/manage/settings", middleware.RequirePermissionPage(models.PermSettingsManage, "/"), s.ManageSettings)
 
 		// Users page (admin only)
-		protected.GET("/manage/users", middleware.RequirePermissionPage(models.PermUsersManage, "/"), s.(interface{ ManageUsers(*gin.Context) }).ManageUsers)
+		protected.GET("/manage/users", middleware.RequirePermissionPage(models.PermUsersManage, "/"), s.ManageUsers)
 	}
 
 	// API v1 routes (some protected)
 	v1 := router.Group("/api/v1")
 	{
-		v1.GET("/health", s.(interface{ HealthCheck(*gin.Context) }).HealthCheck)
+		v1.GET("/health", s.HealthCheck)
 	}
 
 	// Protected API routes
@@ -86,77 +136,77 @@ func SetupRoutes(router *gin.Engine, s interface{}, inactivityTimeout int, sessi
 	protectedAPI.Use(middleware.InjectUserContext())
 	{
 		// Playbook read operations
-		protectedAPI.GET("/playbooks", middleware.RequirePermission(models.PermPlaybookRead), s.(interface{ ListPlaybooks(*gin.Context) }).ListPlaybooks)
-		protectedAPI.GET("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookRead), s.(interface{ GetPlaybook(*gin.Context) }).GetPlaybook)
+		protectedAPI.GET("/playbooks", middleware.RequirePermission(models.PermPlaybookRead), s.ListPlaybooks)
+		protectedAPI.GET("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookRead), s.GetPlaybook)
 
 		// Inventory read operations
-		protectedAPI.GET("/inventory", middleware.RequirePermission(models.PermInventoryRead), s.(interface{ GetInventory(*gin.Context) }).GetInventory)
+		protectedAPI.GET("/inventory", middleware.RequirePermission(models.PermInventoryRead), s.GetInventory)
 
 		// Execution read operations
-		protectedAPI.GET("/executions", middleware.RequirePermission(models.PermExecutionsRead), s.(interface{ GetExecutions(*gin.Context) }).GetExecutions)
+		protectedAPI.GET("/executions", middleware.RequirePermission(models.PermExecutionsRead), s.GetExecutions)
 
 		// Stats endpoint (dashboard read)
-		protectedAPI.GET("/stats", middleware.RequirePermission(models.PermDashboardRead), s.(interface{ GetStatsHandler(*gin.Context) }).GetStatsHandler)
+		protectedAPI.GET("/stats", middleware.RequirePermission(models.PermDashboardRead), s.GetStatsHandler)
 
 		// Scheduled jobs read operations
-		protectedAPI.GET("/scheduled-jobs", middleware.RequirePermission(models.PermScheduledJobsRead), s.(interface{ ListScheduledJobs(*gin.Context) }).ListScheduledJobs)
-		protectedAPI.GET("/scheduled-jobs/:id", middleware.RequirePermission(models.PermScheduledJobsRead), s.(interface{ GetScheduledJob(*gin.Context) }).GetScheduledJob)
+		protectedAPI.GET("/scheduled-jobs", middleware.RequirePermission(models.PermScheduledJobsRead), s.ListScheduledJobs)
+		protectedAPI.GET("/scheduled-jobs/:id", middleware.RequirePermission(models.PermScheduledJobsRead), s.GetScheduledJob)
 
 		// Operator-only read operations
-		protectedAPI.GET("/ssh-keys", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ ListSSHKeys(*gin.Context) }).ListSSHKeys) // Reusing write perm as "elevated read" for keys
+		protectedAPI.GET("/ssh-keys", middleware.RequirePermission(models.PermInventoryWrite), s.ListSSHKeys) // Reusing write perm as "elevated read" for keys
 
 		// Playbook write operations (admin + operator)
-		protectedAPI.POST("/playbooks", middleware.RequirePermission(models.PermPlaybookWrite), s.(interface{ CreatePlaybook(*gin.Context) }).CreatePlaybook)
-		protectedAPI.POST("/playbooks/import", middleware.RequirePermission(models.PermPlaybookWrite), s.(interface{ ImportPlaybook(*gin.Context) }).ImportPlaybook)
-		protectedAPI.PUT("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.(interface{ UpdatePlaybook(*gin.Context) }).UpdatePlaybook)
-		protectedAPI.DELETE("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.(interface{ DeletePlaybook(*gin.Context) }).DeletePlaybook)
+		protectedAPI.POST("/playbooks", middleware.RequirePermission(models.PermPlaybookWrite), s.CreatePlaybook)
+		protectedAPI.POST("/playbooks/import", middleware.RequirePermission(models.PermPlaybookWrite), s.ImportPlaybook)
+		protectedAPI.PUT("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.UpdatePlaybook)
+		protectedAPI.DELETE("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.DeletePlaybook)
 
 		// Playbook execution (admin + operator)
-		protectedAPI.POST("/playbooks/:id/execute", middleware.RequirePermission(models.PermPlaybookExecute), s.(interface{ ExecutePlaybook(*gin.Context) }).ExecutePlaybook)
-		protectedAPI.POST("/playbooks/:id/plan", middleware.RequirePermission(models.PermPlaybookExecute), s.(interface{ PlanPlaybook(*gin.Context) }).PlanPlaybook)
+		protectedAPI.POST("/playbooks/:id/execute", middleware.RequirePermission(models.PermPlaybookExecute), s.ExecutePlaybook)
+		protectedAPI.POST("/playbooks/:id/plan", middleware.RequirePermission(models.PermPlaybookExecute), s.PlanPlaybook)
 
 		// Inventory write operations (admin + operator)
-		protectedAPI.POST("/inventory", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ AddHost(*gin.Context) }).AddHost)
-		protectedAPI.POST("/inventory/import", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ ImportInventory(*gin.Context) }).ImportInventory)
-		protectedAPI.POST("/inventory/range", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ AddHostRange(*gin.Context) }).AddHostRange)
-		protectedAPI.PUT("/inventory/range/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ UpdateHostRange(*gin.Context) }).UpdateHostRange)
-		protectedAPI.DELETE("/inventory/range/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ DeleteHostRange(*gin.Context) }).DeleteHostRange)
-		protectedAPI.POST("/inventory/groups", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ AddInventoryGroup(*gin.Context) }).AddInventoryGroup)
-		protectedAPI.PUT("/inventory/groups/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ UpdateInventoryGroup(*gin.Context) }).UpdateInventoryGroup)
-		protectedAPI.DELETE("/inventory/groups/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ DeleteInventoryGroup(*gin.Context) }).DeleteInventoryGroup)
-		protectedAPI.PUT("/inventory/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ UpdateHost(*gin.Context) }).UpdateHost)
-		protectedAPI.DELETE("/inventory/:id", middleware.RequirePermission(models.PermInventoryWrite), s.(interface{ DeleteHost(*gin.Context) }).DeleteHost)
+		protectedAPI.POST("/inventory", middleware.RequirePermission(models.PermInventoryWrite), s.AddHost)
+		protectedAPI.POST("/inventory/import", middleware.RequirePermission(models.PermInventoryWrite), s.ImportInventory)
+		protectedAPI.POST("/inventory/range", middleware.RequirePermission(models.PermInventoryWrite), s.AddHostRange)
+		protectedAPI.PUT("/inventory/range/:id", middleware.RequirePermission(models.PermInventoryWrite), s.UpdateHostRange)
+		protectedAPI.DELETE("/inventory/range/:id", middleware.RequirePermission(models.PermInventoryWrite), s.DeleteHostRange)
+		protectedAPI.POST("/inventory/groups", middleware.RequirePermission(models.PermInventoryWrite), s.AddInventoryGroup)
+		protectedAPI.PUT("/inventory/groups/:id", middleware.RequirePermission(models.PermInventoryWrite), s.UpdateInventoryGroup)
+		protectedAPI.DELETE("/inventory/groups/:id", middleware.RequirePermission(models.PermInventoryWrite), s.DeleteInventoryGroup)
+		protectedAPI.PUT("/inventory/:id", middleware.RequirePermission(models.PermInventoryWrite), s.UpdateHost)
+		protectedAPI.DELETE("/inventory/:id", middleware.RequirePermission(models.PermInventoryWrite), s.DeleteHost)
 
 		// Execution management (admin + operator)
-		protectedAPI.DELETE("/executions", middleware.RequirePermission(models.PermExecutionsManage), s.(interface{ ClearExecutions(*gin.Context) }).ClearExecutions)
-		protectedAPI.POST("/executions/:id/stop", middleware.RequirePermission(models.PermExecutionsManage), s.(interface{ StopExecution(*gin.Context) }).StopExecution)
+		protectedAPI.DELETE("/executions", middleware.RequirePermission(models.PermExecutionsManage), s.ClearExecutions)
+		protectedAPI.POST("/executions/:id/stop", middleware.RequirePermission(models.PermExecutionsManage), s.StopExecution)
 
 		// Scheduled jobs write (admin + operator)
-		protectedAPI.POST("/scheduled-jobs", middleware.RequirePermission(models.PermScheduledJobsWrite), s.(interface{ CreateScheduledJob(*gin.Context) }).CreateScheduledJob)
-		protectedAPI.PUT("/scheduled-jobs/:id", middleware.RequirePermission(models.PermScheduledJobsWrite), s.(interface{ UpdateScheduledJob(*gin.Context) }).UpdateScheduledJob)
-		protectedAPI.DELETE("/scheduled-jobs/:id", middleware.RequirePermission(models.PermScheduledJobsWrite), s.(interface{ DeleteScheduledJob(*gin.Context) }).DeleteScheduledJob)
+		protectedAPI.POST("/scheduled-jobs", middleware.RequirePermission(models.PermScheduledJobsWrite), s.CreateScheduledJob)
+		protectedAPI.PUT("/scheduled-jobs/:id", middleware.RequirePermission(models.PermScheduledJobsWrite), s.UpdateScheduledJob)
+		protectedAPI.DELETE("/scheduled-jobs/:id", middleware.RequirePermission(models.PermScheduledJobsWrite), s.DeleteScheduledJob)
 
 		// Settings (admin only)
-		protectedAPI.POST("/settings", middleware.RequirePermission(models.PermSettingsManage), s.(interface{ UpdateSettings(*gin.Context) }).UpdateSettings)
+		protectedAPI.POST("/settings", middleware.RequirePermission(models.PermSettingsManage), s.UpdateSettings)
 
 		// SSO discovery for auto-filling OAuth2 endpoints (admin only)
-		protectedAPI.POST("/sso/discover", middleware.RequirePermission(models.PermSettingsManage), s.(interface{ SSODiscover(*gin.Context) }).SSODiscover)
+		protectedAPI.POST("/sso/discover", middleware.RequirePermission(models.PermSettingsManage), s.SSODiscover)
 
 		// Database reset (admin only)
-		protectedAPI.POST("/database/reset", middleware.RequirePermission(models.PermDatabaseReset), s.(interface{ ResetDatabase(*gin.Context) }).ResetDatabase)
+		protectedAPI.POST("/database/reset", middleware.RequirePermission(models.PermDatabaseReset), s.ResetDatabase)
 
 		// User management (admin only)
-		protectedAPI.GET("/users", middleware.RequirePermission(models.PermUsersManage), s.(interface{ ListUsers(*gin.Context) }).ListUsers)
-		protectedAPI.POST("/users", middleware.RequirePermission(models.PermUsersManage), s.(interface{ CreateUser(*gin.Context) }).CreateUser)
-		protectedAPI.PUT("/users/:id", middleware.RequirePermission(models.PermUsersManage), s.(interface{ UpdateUser(*gin.Context) }).UpdateUser)
-		protectedAPI.DELETE("/users/:id", middleware.RequirePermission(models.PermUsersManage), s.(interface{ DeleteUser(*gin.Context) }).DeleteUser)
-		protectedAPI.GET("/roles", middleware.RequirePermission(models.PermUsersManage), s.(interface{ GetRoles(*gin.Context) }).GetRoles)
+		protectedAPI.GET("/users", middleware.RequirePermission(models.PermUsersManage), h.Users.ListUsers)
+		protectedAPI.POST("/users", middleware.RequirePermission(models.PermUsersManage), h.Users.CreateUser)
+		protectedAPI.PUT("/users/:id", middleware.RequirePermission(models.PermUsersManage), h.Users.UpdateUser)
+		protectedAPI.DELETE("/users/:id", middleware.RequirePermission(models.PermUsersManage), h.Users.DeleteUser)
+		protectedAPI.GET("/roles", middleware.RequirePermission(models.PermUsersManage), h.Users.GetRoles)
 
 		// Custom role management (admin only)
-		protectedAPI.GET("/custom-roles", middleware.RequirePermission(models.PermRolesManage), s.(interface{ ListAllRoles(*gin.Context) }).ListAllRoles)
-		protectedAPI.GET("/permissions", middleware.RequirePermission(models.PermRolesManage), s.(interface{ ListPermissions(*gin.Context) }).ListPermissions)
-		protectedAPI.POST("/custom-roles", middleware.RequirePermission(models.PermRolesManage), s.(interface{ CreateRole(*gin.Context) }).CreateRole)
-		protectedAPI.PUT("/custom-roles/:id", middleware.RequirePermission(models.PermRolesManage), s.(interface{ UpdateRole(*gin.Context) }).UpdateRole)
-		protectedAPI.DELETE("/custom-roles/:id", middleware.RequirePermission(models.PermRolesManage), s.(interface{ DeleteRole(*gin.Context) }).DeleteRole)
+		protectedAPI.GET("/custom-roles", middleware.RequirePermission(models.PermRolesManage), h.Roles.ListRoles)
+		protectedAPI.GET("/permissions", middleware.RequirePermission(models.PermRolesManage), h.Roles.ListPermissions)
+		protectedAPI.POST("/custom-roles", middleware.RequirePermission(models.PermRolesManage), h.Roles.CreateRole)
+		protectedAPI.PUT("/custom-roles/:id", middleware.RequirePermission(models.PermRolesManage), h.Roles.UpdateRole)
+		protectedAPI.DELETE("/custom-roles/:id", middleware.RequirePermission(models.PermRolesManage), h.Roles.DeleteRole)
 	}
 }

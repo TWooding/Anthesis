@@ -40,10 +40,6 @@ func (g *GroupModule) Name() string {
 	return "group"
 }
 
-func (g *GroupModule) Version() string {
-	return "1.0.0"
-}
-
 func (g *GroupModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("group", config)
 	if err != nil {

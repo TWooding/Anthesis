@@ -226,3 +226,46 @@ steps:
 	assert.True(t, result.Success)
 	assert.NoError(t, result.Error)
 }
+
+func stepNames(steps []playbook.Step) []string {
+	names := make([]string, len(steps))
+	for i, s := range steps {
+		names[i] = s.Name
+	}
+	return names
+}
+
+func TestOrderStepsByDependency(t *testing.T) {
+	t.Run("honors depends_on in stable order", func(t *testing.T) {
+		steps := []playbook.Step{
+			{Name: "a"},
+			{Name: "b", DependsOn: []string{"a", "c"}},
+			{Name: "c", DependsOn: []string{"a"}},
+			{Name: "d"},
+		}
+		ordered, cyclic := orderStepsByDependency(steps)
+		assert.False(t, cyclic)
+		assert.Equal(t, []string{"a", "d", "c", "b"}, stepNames(ordered))
+	})
+
+	t.Run("ignores unknown dependency names", func(t *testing.T) {
+		steps := []playbook.Step{
+			{Name: "a", DependsOn: []string{"ghost"}},
+			{Name: "b"},
+		}
+		ordered, cyclic := orderStepsByDependency(steps)
+		assert.False(t, cyclic)
+		assert.Equal(t, []string{"a", "b"}, stepNames(ordered))
+	})
+
+	t.Run("falls back to document order on cycle", func(t *testing.T) {
+		steps := []playbook.Step{
+			{Name: "x", DependsOn: []string{"y"}},
+			{Name: "y", DependsOn: []string{"x"}},
+			{Name: "z"},
+		}
+		ordered, cyclic := orderStepsByDependency(steps)
+		assert.True(t, cyclic)
+		assert.Equal(t, []string{"z", "x", "y"}, stepNames(ordered))
+	})
+}

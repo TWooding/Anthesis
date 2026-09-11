@@ -87,10 +87,6 @@ func (f *FileModule) Name() string {
 	return "file"
 }
 
-func (f *FileModule) Version() string {
-	return "1.0.0"
-}
-
 func (f *FileModule) Validate(config any) error {
 	cfg, err := module.ValidateConfigMap("file", config)
 	if err != nil {

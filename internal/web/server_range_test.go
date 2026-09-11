@@ -20,7 +20,7 @@ import (
 // helper to create a Server backed by an in-memory sqlite database
 func makeTestServer(t *testing.T) *Server {
 	// use a development logger for tests
-	log := logger.NewDevelopment()
+	log := logger.NewWithLevel("debug")
 
 	// configuration service with a default session secret
 	cfg := config.NewService()

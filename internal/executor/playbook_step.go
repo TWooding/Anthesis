@@ -10,6 +10,44 @@ import (
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
+// loadNestedPlaybook loads a nested playbook referenced by a step, resolving its
+// path against the parent file and inheriting parent targets if it omits its own.
+func (e *Executor) loadNestedPlaybook(step playbook.Step, parentFile string, activeParentHosts []*inventory.Host) (*playbook.Playbook, error) {
+	ref, err := step.ParsePlaybookRef()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse playbook reference: %w", err)
+	}
+
+	path := ref.Src
+	if !filepath.IsAbs(path) && parentFile != "" {
+		path = filepath.Join(filepath.Dir(parentFile), path)
+	}
+
+	childPb, err := playbook.LoadFromFileAllowMissingTargets(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load nested playbook: %w", err)
+	}
+
+	if childPb.Vars == nil {
+		childPb.Vars = make(map[string]interface{})
+	}
+
+	// If the child playbook omitted targets entirely, inherit the active parent hosts.
+	if len(childPb.Targets) == 0 && childPb.Targets == nil {
+		if len(activeParentHosts) == 0 {
+			return nil, fmt.Errorf("nested playbook omitted targets and no parent targets are available to inherit")
+		}
+		childPb.Targets = make([]string, len(activeParentHosts))
+		for i, host := range activeParentHosts {
+			childPb.Targets[i] = host.ID
+		}
+	}
+	for k, v := range ref.Vars {
+		childPb.Vars[k] = v
+	}
+	return childPb, nil
+}
+
 // executePlaybookStep executes a nested playbook reference
 func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) ModuleResult {
 	startTime := time.Now()
@@ -20,23 +58,7 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 
 	e.logger.Info("Executing playbook step", "step", stepName)
 
-	ref, err := step.ParsePlaybookRef()
-	if err != nil {
-		return ModuleResult{
-			StepName:   stepName,
-			ModuleName: "playbook",
-			Success:    false,
-			Error:      err,
-			Message:    fmt.Sprintf("Failed to parse playbook reference: %v", err),
-		}
-	}
-
-	path := ref.Src
-	if !filepath.IsAbs(path) && parentFile != "" {
-		path = filepath.Join(filepath.Dir(parentFile), path)
-	}
-
-	childPb, err := playbook.LoadFromFileAllowMissingTargets(path)
+	childPb, err := e.loadNestedPlaybook(step, parentFile, activeParentHosts)
 	if err != nil {
 		return ModuleResult{
 			StepName:   stepName,
@@ -45,30 +67,6 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 			Error:      err,
 			Message:    fmt.Sprintf("Failed to load nested playbook: %v", err),
 		}
-	}
-
-	if childPb.Vars == nil {
-		childPb.Vars = make(map[string]interface{})
-	}
-
-	// If the child playbook omitted targets entirely, inherit the active parent hosts.
-	if len(childPb.Targets) == 0 && childPb.Targets == nil {
-		if len(activeParentHosts) == 0 {
-			return ModuleResult{
-				StepName:   stepName,
-				ModuleName: "playbook",
-				Success:    false,
-				Error:      fmt.Errorf("nested playbook omitted targets and no parent targets are available to inherit"),
-				Message:    "Nested playbook omitted targets and no parent targets are available to inherit",
-			}
-		}
-		childPb.Targets = make([]string, len(activeParentHosts))
-		for i, host := range activeParentHosts {
-			childPb.Targets[i] = host.ID
-		}
-	}
-	for k, v := range ref.Vars {
-		childPb.Vars[k] = v
 	}
 
 	// Resolve the child playbook targets
@@ -152,37 +150,9 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 
 // planPlaybookStep generates a plan for a nested playbook reference
 func (e *Executor) planPlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) (*Plan, error) {
-	ref, err := step.ParsePlaybookRef()
+	childPb, err := e.loadNestedPlaybook(step, parentFile, activeParentHosts)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse playbook reference: %w", err)
-	}
-
-	path := ref.Src
-	if !filepath.IsAbs(path) && parentFile != "" {
-		path = filepath.Join(filepath.Dir(parentFile), path)
-	}
-
-	childPb, err := playbook.LoadFromFileAllowMissingTargets(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load nested playbook: %w", err)
-	}
-
-	if childPb.Vars == nil {
-		childPb.Vars = make(map[string]interface{})
-	}
-
-	// If the child playbook omitted targets entirely, inherit the active parent hosts.
-	if len(childPb.Targets) == 0 && childPb.Targets == nil {
-		if len(activeParentHosts) == 0 {
-			return nil, fmt.Errorf("nested playbook omitted targets and no parent targets are available to inherit")
-		}
-		childPb.Targets = make([]string, len(activeParentHosts))
-		for i, host := range activeParentHosts {
-			childPb.Targets[i] = host.ID
-		}
-	}
-	for k, v := range ref.Vars {
-		childPb.Vars[k] = v
+		return nil, err
 	}
 
 	return e.Plan(ctx, childPb)

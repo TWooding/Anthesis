@@ -114,12 +114,3 @@ type Manager interface {
 	// Type returns the connector type this manager handles
 	Type() ConnectionType
 }
-
-// Factory creates connector managers based on connection type
-type Factory interface {
-	// CreateManager creates a connector manager for the given type
-	CreateManager(connType ConnectionType) (Manager, error)
-
-	// SupportedTypes returns all supported connector types
-	SupportedTypes() []ConnectionType
-}

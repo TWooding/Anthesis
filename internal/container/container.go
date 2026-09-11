@@ -89,7 +89,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	connManagers := make(map[connector.ConnectionType]connector.Manager)
 
 	// SSH Manager
-	connManagers[connector.ConnectionTypeSSH] = ssh.NewSSHManagerWithConfigAndInteractive(
+	connManagers[connector.ConnectionTypeSSH] = ssh.NewConnectionManagerWithConfigAndInteractive(
 		c.logger,
 		sshTimeout,
 		keepAliveDuration,
