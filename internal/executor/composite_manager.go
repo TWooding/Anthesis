@@ -37,6 +37,14 @@ func (m *CompositeManager) Connect(ctx context.Context, config connector.Connect
 func (m *CompositeManager) GetConnection(hostID string) (connector.Connection, error) {
 	host, err := m.invMgr.GetHost(hostID)
 	if err != nil {
+		// "localhost" is always resolvable as a local connection, even when no
+		// inventory defines it (pull agent, inventory-less playbooks)
+		if hostID == "localhost" {
+			if mgr, ok := m.managers[connector.ConnectionTypeLocal]; ok {
+				return mgr.GetConnection(hostID)
+			}
+			return nil, fmt.Errorf("no connection manager found for type: local")
+		}
 		return nil, fmt.Errorf("failed to resolve host %s: %w", hostID, err)
 	}
 
@@ -50,12 +58,6 @@ func (m *CompositeManager) GetConnection(hostID string) (connector.Connection, e
 	if !ok {
 		return nil, fmt.Errorf("no connection manager found for type: %s", connType)
 	}
-
-	// Ensure the connection exists in the sub-manager
-	// Note: The sub-manager might need to Connect() first if it's not lazy.
-	// But usually, the Executor loop ensures Connect is called on the specific manager before Apply.
-	// Wait, the Executor calls Connect() on the SPECIFIC manager before applying modules?
-	// Let's check Executor.executeHost.
 
 	return manager.GetConnection(hostID)
 }

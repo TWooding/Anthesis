@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -225,6 +227,92 @@ steps:
 
 	assert.True(t, result.Success)
 	assert.NoError(t, result.Error)
+}
+
+func TestTargetResolver_Resolve_SynthesizedLocalhostUsesLocalConnector(t *testing.T) {
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	resolver := NewTargetResolver(invMgr, logger.New(), false)
+
+	hosts, err := resolver.Resolve(&playbook.Playbook{Targets: []string{"localhost"}})
+	require.NoError(t, err)
+	require.Len(t, hosts, 1)
+	assert.Equal(t, "localhost", hosts[0].ID)
+	assert.Equal(t, string(connector.ConnectionTypeLocal), hosts[0].ConnectorType)
+}
+
+func TestCompositeManager_GetConnection_LocalhostFallbackWithoutInventory(t *testing.T) {
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	composite := NewCompositeManager(invMgr, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeLocal: connector.NewLocalManager(logger.New()),
+	})
+
+	conn, err := composite.GetConnection("localhost")
+	require.NoError(t, err)
+	assert.Equal(t, "localhost", conn.Host())
+
+	_, err = composite.GetConnection("unknown-host")
+	assert.Error(t, err)
+}
+
+func TestPlan_ReturnsErrorWhenTargetsUnresolvable(t *testing.T) {
+	reg := module.NewRegistry()
+	_ = reg.Register("noop", &noopModule{})
+
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	exec := New(logger.New(), invMgr, reg, map[connector.ConnectionType]connector.Manager{}, 1, false)
+
+	pb := &playbook.Playbook{
+		Metadata: playbook.Metadata{Name: "unresolvable", Version: "1.0.0"},
+		Targets:  []string{"does-not-exist"},
+		Steps:    []playbook.Step{{Module: "noop"}},
+	}
+
+	_, err := exec.Plan(context.Background(), pb)
+	assert.Error(t, err)
+}
+
+type capturingModule struct {
+	plannedConfig map[string]interface{}
+}
+
+func (m *capturingModule) Name() string    { return "capture" }
+func (m *capturingModule) Version() string { return "0.0" }
+func (m *capturingModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
+	return &module.ApplyResult{Changed: false, Message: "captured"}, nil
+}
+func (m *capturingModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
+	if cm, ok := config.(map[string]interface{}); ok {
+		m.plannedConfig = cm
+	}
+	return &module.PlanResult{WillChange: false}, nil
+}
+func (m *capturingModule) Validate(config any) error { return nil }
+
+func TestPlan_PassesOSFamilyToModule(t *testing.T) {
+	log := logger.New()
+	reg := module.NewRegistry()
+	capture := &capturingModule{}
+	require.NoError(t, reg.Register("capture", capture))
+
+	exec := New(log, inventory.NewMultiInventoryManager(log), reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeLocal: connector.NewLocalManager(log),
+	}, 1, false)
+
+	pb := &playbook.Playbook{
+		Metadata: playbook.Metadata{Name: "osfamily", Version: "1.0.0"},
+		Targets:  []string{"localhost"},
+		Steps:    []playbook.Step{{Module: "capture"}},
+	}
+
+	plan, err := exec.Plan(context.Background(), pb)
+	require.NoError(t, err)
+	require.NotNil(t, plan)
+
+	require.NotNil(t, capture.plannedConfig)
+	assert.Equal(t, "localhost", capture.plannedConfig["_host"])
+	osFamily, ok := capture.plannedConfig["_host_os_family"].(string)
+	require.True(t, ok, "_host_os_family must be passed to module Plan")
+	assert.True(t, strings.EqualFold(osFamily, runtime.GOOS))
 }
 
 func stepNames(steps []playbook.Step) []string {

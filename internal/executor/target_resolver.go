@@ -122,10 +122,9 @@ func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error
 			return nil, fmt.Errorf("local target 'localhost' denied by security.disallow_local")
 		}
 		return []*inventory.Host{{
-			ID:      "localhost",
-			Address: "127.0.0.1",
-			Port:    22,
-			User:    "",
+			ID:            "localhost",
+			Address:       "127.0.0.1",
+			ConnectorType: string(connector.ConnectionTypeLocal),
 		}}, nil
 	}
 

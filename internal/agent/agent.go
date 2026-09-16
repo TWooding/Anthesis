@@ -10,31 +10,44 @@ import (
 
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/executor"
+	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
-// Agent runs Anthesis in pulling mode
+// httpClient bounds a single fetch so an unresponsive source cannot stall the agent loop.
+var httpClient = &http.Client{Timeout: 30 * time.Second}
+
+// Agent runs Anthesis in pull mode
 type Agent struct {
-	sourceURL string
-	interval  time.Duration
-	executor  *executor.Executor
-	logger    logger.Logger
+	source   string
+	isLocal  bool
+	interval time.Duration
+	invMgr   *inventory.MultiInventoryManager
+	executor *executor.Executor
+	logger   logger.Logger
 }
 
 // New creates a new Agent
-func New(sourceURL string, interval time.Duration, executor *executor.Executor, logger logger.Logger) *Agent {
+func New(source string, interval time.Duration, invMgr *inventory.MultiInventoryManager, executor *executor.Executor, logger logger.Logger) *Agent {
+	_, statErr := os.Stat(source)
 	return &Agent{
-		sourceURL: sourceURL,
-		interval:  interval,
-		executor:  executor,
-		logger:    logger,
+		source:   source,
+		isLocal:  statErr == nil,
+		interval: interval,
+		invMgr:   invMgr,
+		executor: executor,
+		logger:   logger,
 	}
 }
 
 // Start starts the agent loop
 func (a *Agent) Start(ctx context.Context) error {
-	a.logger.Info("Starting Anthesis Agent", "source", a.sourceURL, "interval", a.interval)
+	if a.interval <= 0 {
+		return fmt.Errorf("agent interval must be positive, got %v", a.interval)
+	}
+
+	a.logger.Info("Starting Anthesis Agent", "source", a.source, "interval", a.interval)
 
 	ticker := time.NewTicker(a.interval)
 	defer ticker.Stop()
@@ -58,23 +71,28 @@ func (a *Agent) Start(ctx context.Context) error {
 }
 
 func (a *Agent) runOnce(ctx context.Context) error {
-	a.logger.Debug("Checking for updates", "source", a.sourceURL)
+	a.logger.Debug("Checking for updates", "source", a.source)
 
-	// Create temp file
-	tmpFile, err := os.CreateTemp("", "anthesis-agent-*.yaml")
+	data, err := a.fetchSource()
 	if err != nil {
-		return diagnostic.SystemError("failed to create temp file", err)
-	}
-	defer os.Remove(tmpFile.Name())
-
-	// Download or copy file
-	if err := a.fetchPlaybook(a.sourceURL, tmpFile); err != nil {
 		return err
 	}
-	tmpFile.Close()
 
-	// Load playbook
-	pb, err := playbook.LoadFromFile(tmpFile.Name())
+	// Load Inventory documents bundled in the source so the source controls targeting too
+	if err := a.invMgr.LoadInventoriesFromBytes(data, a.source); err != nil {
+		if diag, ok := diagnostic.As(err); ok {
+			a.logger.ErrorDiagnostic(diag)
+		}
+		return diagnostic.SystemError("failed to load inventories from source", err)
+	}
+
+	var pb *playbook.Playbook
+	if a.isLocal {
+		// Load via the file path so relative import_macros resolve against the source location
+		pb, err = playbook.LoadFromFile(a.source)
+	} else {
+		pb, err = playbook.LoadFromBytes(data)
+	}
 	if err != nil {
 		if diag, ok := diagnostic.As(err); ok {
 			a.logger.ErrorDiagnostic(diag)
@@ -82,9 +100,6 @@ func (a *Agent) runOnce(ctx context.Context) error {
 		return diagnostic.SystemError("failed to load playbook", err)
 	}
 
-	// Calculate Plan first (to see if changes are needed)
-	// Optimization: In a real agent, we might check hashes or versions before even planning.
-	// For now, we plan every time.
 	plan, err := a.executor.Plan(ctx, pb)
 	if err != nil {
 		return diagnostic.SystemError("failed to plan", err)
@@ -92,14 +107,16 @@ func (a *Agent) runOnce(ctx context.Context) error {
 
 	hasChanges := false
 	for _, mod := range plan.Modules {
-		for _, hostPlan := range mod.HostPlans {
+		for hostID, hostPlan := range mod.HostPlans {
+			if hostPlan.Error != nil {
+				return diagnostic.SystemError(
+					fmt.Sprintf("plan failed for host %s on step %s", hostID, mod.Name),
+					hostPlan.Error,
+				)
+			}
 			if hostPlan.WillChange {
 				hasChanges = true
-				break
 			}
-		}
-		if hasChanges {
-			break
 		}
 	}
 
@@ -118,29 +135,20 @@ func (a *Agent) runOnce(ctx context.Context) error {
 	return nil
 }
 
-func (a *Agent) fetchPlaybook(source string, dst io.Writer) error {
-	// Handle local file
-	if _, err := os.Stat(source); err == nil {
-		srcFile, err := os.Open(source)
-		if err != nil {
-			return err
-		}
-		defer srcFile.Close()
-		_, err = io.Copy(dst, srcFile)
-		return err
+func (a *Agent) fetchSource() ([]byte, error) {
+	if a.isLocal {
+		return os.ReadFile(a.source)
 	}
 
-	// Handle HTTP
-	resp, err := http.Get(source)
+	resp, err := httpClient.Get(a.source)
 	if err != nil {
-		return diagnostic.SystemError("failed to fetch url", err)
+		return nil, diagnostic.SystemError("failed to fetch source", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return diagnostic.SystemError(fmt.Sprintf("bad status: %s", resp.Status), nil)
+		return nil, diagnostic.SystemError(fmt.Sprintf("bad status fetching source: %s", resp.Status), nil)
 	}
 
-	_, err = io.Copy(dst, resp.Body)
-	return err
+	return io.ReadAll(resp.Body)
 }

@@ -32,10 +32,13 @@ func init() {
 
 func runAgent(ctx context.Context) error {
 	log := appContainer.Logger()
-	executor := appContainer.Executor()
+	invMgr := appContainer.InventoryManager()
+
+	// Non-interactive: the agent runs unattended (service/daemon) and must never prompt
+	executor := appContainer.CreateExecutor(false)
 
 	log.Info("Initializing Agent Mode")
 
-	a := agent.New(agentSource, agentInterval, executor, log)
+	a := agent.New(agentSource, agentInterval, invMgr, executor, log)
 	return a.Start(ctx)
 }

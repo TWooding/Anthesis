@@ -226,8 +226,8 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	// Resolve targets to show which hosts will be affected
 	hosts, err := e.targetResolver.Resolve(pb)
 	if err != nil {
-		e.logger.Warn("Failed to resolve targets for plan", "error", err)
-		hosts = []*inventory.Host{} // Continue with empty list
+		e.logger.Error("Failed to resolve targets for plan", "playbook", pb.Metadata.Name, "error", err)
+		return nil, err
 	}
 
 	// Collect system facts for hosts to resolve variables in plan
@@ -293,6 +293,14 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 				config[k] = v
 			}
 			config["_host"] = host.ID
+
+			// Add OS family from facts if available, so Plan and Apply select
+			// the same OS-specific behavior (e.g. file module handlers)
+			if facts, ok := hostScope["facts"].(map[string]interface{}); ok {
+				if osFamily, ok := facts["os_family"].(string); ok {
+					config["_host_os_family"] = osFamily
+				}
+			}
 
 			// Validate module configuration
 			if err := mod.Validate(config); err != nil {
