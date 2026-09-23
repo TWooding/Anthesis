@@ -19,6 +19,7 @@ const (
 	ErrCodePlaybookEmptyTarget       = "E008"
 	ErrCodePlaybookInvalidTargets    = "E009"
 	ErrCodePlaybookExecutionFailed   = "E010"
+	ErrCodePlaybookUnknownField      = "E011"
 
 	// Module errors (E100-E199)
 	ErrCodeModuleNotFound     = "E100"
@@ -67,6 +68,37 @@ func PlaybookParseError(filename string, line, col int, yamlErr error, source st
 		WithNote(fmt.Sprintf("YAML parsing failed: %v", yamlErr)).
 		WithHelp("Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md")
+}
+
+// PlaybookUnknownFieldError creates a diagnostic for an unknown YAML field,
+// extracting the field name and line position from the goccy error and
+// providing targeted suggestions for commonly misplaced fields like run_as.
+func PlaybookUnknownFieldError(filename string, fieldName string, line, col int, source string) *Diagnostic {
+	loc := Location{File: filename, Line: line, Column: col}
+
+	d := NewError(ErrCodePlaybookUnknownField, fmt.Sprintf("unknown field '%s' in playbook YAML", fieldName)).
+		WithLocation(loc).
+		WithSource(source).
+		WithNote(fmt.Sprintf("The field '%s' is not recognized at this level.", fieldName))
+
+	// Provide targeted suggestions for commonly misplaced fields.
+	switch fieldName {
+	case "run_as":
+		d.WithSuggestedFix("Move 'run_as' inside the 'config:' block — it is a module-level option, not a step-level field.\n\nExample:\n  - name: my-step\n    module: shell\n    config:\n      command: echo hello\n      run_as: root")
+	case "state", "path", "command", "message", "packages", "name", "port", "protocol", "rules":
+		d.WithSuggestedFix(fmt.Sprintf("The field '%s' looks like a module config option. Move it inside the 'config:' block.\n\nExample:\n  - name: my-step\n    module: <module-name>\n    config:\n      %s: ...", fieldName, fieldName))
+	default:
+		// Fuzzy-match against valid step-level fields for typo suggestions.
+		validStepFields := []string{"name", "module", "playbook", "use", "args", "with_items", "targets", "depends_on", "when", "register", "config"}
+		matches := findClosestMatches(fieldName, validStepFields, 3)
+		if len(matches) > 0 {
+			d.WithSuggestedFix(fmt.Sprintf("Did you mean '%s'?", matches[0]))
+		} else {
+			d.WithHelp(fmt.Sprintf("Valid step-level fields are: %s.", strings.Join(validStepFields, ", ")))
+		}
+	}
+
+	return d.WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#step-syntax")
 }
 
 func PlaybookMissingFieldError(filename string, fieldName string, source string) *Diagnostic {

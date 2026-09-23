@@ -2,12 +2,16 @@ package playbook
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/token"
 	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
@@ -104,7 +108,8 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 			if err == io.EOF {
 				break
 			}
-			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
+			_, line, col := extractYamlErrorInfo(err)
+			return nil, diagnostic.PlaybookParseError(sourceName, line, col, err, source)
 		}
 
 		docMap, ok := doc.(map[string]interface{})
@@ -161,7 +166,13 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 
 		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
 		if err := decoder2.Decode(&pb); err != nil {
-			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
+			// Try to extract field name and position from goccy's
+			// UnknownFieldError for a richer diagnostic with suggestions.
+			fieldName, line, col := extractYamlErrorInfo(err)
+			if fieldName != "" {
+				return nil, diagnostic.PlaybookUnknownFieldError(sourceName, fieldName, line, col, source)
+			}
+			return nil, diagnostic.PlaybookParseError(sourceName, line, col, err, source)
 		}
 
 		if err := resolveImportMacros(&pb); err != nil {
@@ -359,4 +370,57 @@ func (s *Step) ParsePlaybookRef() (*PlaybookRef, error) {
 	default:
 		return nil, fmt.Errorf("playbook must be a string or an object with 'src' and 'vars'")
 	}
+}
+
+// extractYamlErrorInfo attempts to extract a field name and line/col position
+// from a goccy/go-yaml error. goccy's UnknownFieldError and SyntaxError carry
+// a token with position info and a message containing the field name. This
+// helper type-asserts and parses to provide rich diagnostics instead of
+// hardcoded "1:1" locations.
+func extractYamlErrorInfo(err error) (fieldName string, line int, col int) {
+	line, col = 1, 1
+
+	// goccy errors implement the Error interface with GetToken().
+	type goccyError interface {
+		GetToken() *token.Token
+		GetMessage() string
+	}
+
+	var gErr goccyError
+	if errors.As(err, &gErr) {
+		if tk := gErr.GetToken(); tk != nil && tk.Position != nil {
+			if tk.Position.Line > 0 {
+				line = tk.Position.Line
+			}
+			if tk.Position.Column > 0 {
+				col = tk.Position.Column
+			}
+		}
+	}
+
+	// Extract field name from the message. goccy formats unknown field errors
+	// as: unknown field "run_as" — possibly prefixed with [line:col].
+	msg := gErr.GetMessage()
+	if msg == "" {
+		msg = err.Error()
+	}
+	re := regexp.MustCompile(`unknown field "([^"]+)"`)
+	if m := re.FindStringSubmatch(msg); len(m) > 1 {
+		fieldName = m[1]
+	}
+
+	// If no token position, try to parse [line:col] from the error text.
+	if line == 1 && col == 1 {
+		posRe := regexp.MustCompile(`\[(\d+):(\d+)\]`)
+		if m := posRe.FindStringSubmatch(err.Error()); len(m) > 2 {
+			if l, e := strconv.Atoi(m[1]); e == nil && l > 0 {
+				line = l
+			}
+			if c, e := strconv.Atoi(m[2]); e == nil && c > 0 {
+				col = c
+			}
+		}
+	}
+
+	return fieldName, line, col
 }
