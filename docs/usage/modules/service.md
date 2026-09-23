@@ -17,7 +17,7 @@ The Service module manages system services across different init systems and ope
   module: service
   config:
     name: "nginx"                       # Required: Service name
-    state: "started"                    # Required: started, stopped, restarted, reloaded
+    state: "started"                    # Required: started, stopped, restarted, reloaded, query
     enabled: true                       # Optional: Enable/disable service at boot
     handler: "systemd"                  # Optional: systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
     run_as: "username"                  # Optional: Run the service management command under a specific user context (systemd only)
@@ -44,6 +44,38 @@ If the `handler` field is not specified:
 - `stopped`: Stop the service
 - `restarted`: Restart the service
 - `reloaded`: Reload service configuration (restart if not supported)
+- `query`: Check service status without changing anything (read-only)
+
+## Registered Variables (Details)
+
+All states return the following fields in the step's registered variable (via `register`):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `service` | string | Service name |
+| `state` | string | The requested state |
+| `is_active` | bool | Whether the service was running **before** any changes |
+| `is_active_after` | bool | Whether the service is expected to be running after the state action |
+| `is_enabled` | bool | Whether the service was enabled at boot **before** any changes |
+| `enabled` | *bool | The requested enabled state (nil if not specified) |
+| `service_manager` | string | The detected service manager (systemd, sysv, etc.) |
+
+Use these with `register` + `when` for conditional logic:
+
+```yaml
+- name: check-if-running
+  module: service
+  register: svc_status
+  config:
+    name: myapp
+    state: query
+
+- name: wait-for-api
+  module: shell
+  when: "svc_status.is_active == true"
+  config:
+    command: "curl -sk https://localhost:6443/healthz"
+```
 
 ## SSH and Remote Execution
 
@@ -102,4 +134,26 @@ The Service module executes all commands through the connector system (SSH, WinR
     state: started
     handler: systemd
     run_as: myuser
+
+# Query service status (read-only, no changes)
+- name: check-if-running
+  module: service
+  register: svc_status
+  config:
+    name: myapp
+    state: query
+
+- name: start-if-not-running
+  module: service
+  when: "svc_status.is_active != true"
+  config:
+    name: myapp
+    state: started
+
+# Use query result to conditionally deploy
+- name: deploy-only-if-running
+  module: shell
+  when: "svc_status.is_active == true"
+  config:
+    command: "kubectl apply -f /opt/myapp/deployment.yaml"
 ```

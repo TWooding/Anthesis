@@ -89,7 +89,6 @@ func TestServiceModule_BuildCommand(t *testing.T) {
 		})
 	}
 }
-
 func TestServiceModule_ParseConfig(t *testing.T) {
 	sm := &ServiceModule{}
 
@@ -111,10 +110,52 @@ func TestServiceModule_ParseConfig(t *testing.T) {
 		"state":  "stopped",
 		"run_as": "anotheruser",
 	})
+
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
 	if cfg2.RunAs != "anotheruser" {
 		t.Errorf("expected RunAs to be 'anotheruser', got %q", cfg2.RunAs)
+	}
+}
+
+func TestServiceModule_ValidateAcceptsQueryState(t *testing.T) {
+	sm := &ServiceModule{}
+
+	// query should be accepted as a valid state
+	err := sm.Validate(map[string]interface{}{
+		"name":  "test-service",
+		"state": "query",
+	})
+	if err != nil {
+		t.Errorf("expected 'query' to be a valid state, got error: %v", err)
+	}
+
+	// invalid state should still be rejected
+	err = sm.Validate(map[string]interface{}{
+		"name":  "test-service",
+		"state": "install",
+	})
+	if err == nil {
+		t.Error("expected 'install' to be rejected as invalid state")
+	}
+}
+
+func TestServiceModule_ParseConfigQueryState(t *testing.T) {
+	sm := &ServiceModule{}
+
+	cfg, err := sm.parseConfig(map[string]interface{}{
+		"name":  "test-service",
+		"state": "query",
+	})
+
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if cfg.State != "query" {
+		t.Errorf("expected State to be 'query', got %q", cfg.State)
+	}
+	if cfg.Name != "test-service" {
+		t.Errorf("expected Name to be 'test-service', got %q", cfg.Name)
 	}
 }

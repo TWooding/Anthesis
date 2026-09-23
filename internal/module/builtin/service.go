@@ -21,7 +21,7 @@ type ServiceModule struct {
 // ServiceConfig represents configuration for service operations
 type ServiceConfig struct {
 	Name    string `yaml:"name" json:"name"`
-	State   string `yaml:"state" json:"state"`                         // started, stopped, restarted, reloaded
+	State   string `yaml:"state" json:"state"`                         // started, stopped, restarted, reloaded, query
 	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"` // true, false, nil for no change
 	Handler string `yaml:"handler,omitempty" json:"handler,omitempty"` // systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
 	RunAs   string `yaml:"run_as,omitempty" json:"run_as,omitempty"`   // optional user context
@@ -54,7 +54,7 @@ func (s *ServiceModule) Validate(config any) error {
 		return err
 	}
 
-	validStates := []string{"started", "stopped", "restarted", "reloaded"}
+	validStates := []string{"started", "stopped", "restarted", "reloaded", "query"}
 	if !slices.Contains(validStates, state) {
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 	}
@@ -80,6 +80,25 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*module.PlanResul
 
 	changes := []string{}
 	willChange := false
+
+	// query is read-only — never changes anything, just reports status
+	if cfg.State == "query" {
+		isActive, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-active")
+		isEnabled, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-enabled")
+		status := "stopped"
+		if isActive {
+			status = "running"
+		}
+		enableStatus := "disabled"
+		if isEnabled {
+			enableStatus = "enabled"
+		}
+		changes = append(changes, fmt.Sprintf("Service %s is %s and %s (query only, no changes)", cfg.Name, status, enableStatus))
+		return &module.PlanResult{
+			WillChange: false,
+			Changes:    changes,
+		}, nil
+	}
 
 	switch cfg.State {
 	case "started":
@@ -142,6 +161,33 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 	changed := false
 	var messages []string
 
+	// query is read-only — check status and return it in Details without changing anything
+	if cfg.State == "query" {
+		isActive, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-active")
+		isEnabled, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-enabled")
+		status := "stopped"
+		if isActive {
+			status = "running"
+		}
+		return &module.ApplyResult{
+			Changed: false,
+			Message: fmt.Sprintf("Service %s is %s", cfg.Name, status),
+			Details: map[string]interface{}{
+				"service":         cfg.Name,
+				"state":           cfg.State,
+				"is_active":       isActive,
+				"is_enabled":      isEnabled,
+				"enabled":         cfg.Enabled,
+				"service_manager": serviceManager,
+			},
+		}, nil
+	}
+
+	// For non-query states, check current status before making changes so
+	// Details always reflects the actual state the service was in.
+	isActiveBefore, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-active")
+	isEnabledBefore, _ := s.checkServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation, "is-enabled")
+
 	// Handle service state
 	stateChanged, err := s.handleServiceState(ctx, hostCtx.Connection, serviceManager, cfg, hostCtx.Escalation)
 	if err != nil {
@@ -177,10 +223,13 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		Changed: changed,
 		Message: message,
 		Details: map[string]interface{}{
-			"service":         cfg.Name,
-			"state":           cfg.State,
-			"enabled":         cfg.Enabled,
-			"service_manager": serviceManager,
+			"service":           cfg.Name,
+			"state":             cfg.State,
+			"is_active":         isActiveBefore,
+			"is_active_after":   cfg.State == "started" || cfg.State == "restarted",
+			"is_enabled":        isEnabledBefore,
+			"enabled":           cfg.Enabled,
+			"service_manager":   serviceManager,
 		},
 	}, nil
 }
