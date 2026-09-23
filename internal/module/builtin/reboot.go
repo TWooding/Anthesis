@@ -123,14 +123,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		return nil, err
 	}
 
-	osFamily := strings.ToLower(strings.TrimSpace(hostCtx.OSFamily))
-	if osFamily == "" {
-		// Auto-detect OS if not provided.
-		result, err := hostCtx.Connection.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
-		if err == nil {
-			osFamily = strings.ToLower(strings.TrimSpace(result.Stdout))
-		}
-	}
+	osFamily := detectOS(ctx, hostCtx.Connection, hostCtx.OSFamily)
 
 	var cmd string
 	if strings.Contains(osFamily, "windows") || strings.Contains(osFamily, "mingw") || strings.Contains(osFamily, "cygwin") {

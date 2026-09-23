@@ -487,11 +487,7 @@ func (s *SysctlModule) writeRemoteFile(
 		shellQuote(filePath),
 	)
 
-	// Wrap in bash -c so sudo owns the entire pipeline including the redirect.
-	// Without this, sudo only applies to the first command (mkdir) and the
-	// output redirect runs unprivileged, causing "Permission denied".
-	wrapped := fmt.Sprintf("bash -c '%s'", strings.ReplaceAll(cmd, "'", "'\\''"))
-	result, err := conn.ExecuteEscalatedCommand(ctx, wrapped, esc)
+	result, err := escalatedExecute(ctx, conn, cmd, &esc)
 	if err != nil {
 		return err
 	}
@@ -594,8 +590,4 @@ func upsertSysctlValues(content string, params map[string]string) (string, bool)
 	}
 
 	return strings.Join(out, "\n"), changed
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

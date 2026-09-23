@@ -695,7 +695,7 @@ func (p *PackageModule) installPackage(ctx context.Context, conn connector.Conne
 		return false, err
 	}
 
-	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	res, err := escalatedExecute(ctx, conn, cmd, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to install package: %w", err)
 	}
@@ -713,7 +713,7 @@ func (p *PackageModule) removePackage(ctx context.Context, conn connector.Connec
 		return false, err
 	}
 
-	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	res, err := escalatedExecute(ctx, conn, cmd, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to remove package: %w", err)
 	}
@@ -731,7 +731,7 @@ func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Conne
 		return false, err
 	}
 
-	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	res, err := escalatedExecute(ctx, conn, cmd, &escConfig)
 	if err != nil {
 		// Checks if failure is just "already latest"
 		// Since we check installed before calling upgrade, this might be redundant or fail if not installed
@@ -862,7 +862,7 @@ func (p *PackageModule) batchInstall(ctx context.Context, conn connector.Connect
 	if err != nil {
 		return false, err
 	}
-	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	res, err := escalatedExecute(ctx, conn, cmd, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to batch install packages: %w", err)
 	}
@@ -882,7 +882,7 @@ func (p *PackageModule) batchRemove(ctx context.Context, conn connector.Connecti
 	if err != nil {
 		return false, err
 	}
-	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	res, err := escalatedExecute(ctx, conn, cmd, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to batch remove packages: %w", err)
 	}

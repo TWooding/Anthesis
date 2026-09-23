@@ -17,28 +17,11 @@ type posixCopyHandler struct {
 }
 
 func (h *posixCopyHandler) execute(ctx context.Context, conn connector.Connection, cmd string) (*connector.CommandResult, error) {
-	if h.escConfig != nil {
-		escaped := strings.ReplaceAll(cmd, "'", "'\\''")
-		wrappedCmd := fmt.Sprintf("bash -c '%s'", escaped)
-		return conn.ExecuteEscalatedCommand(ctx, wrappedCmd, *h.escConfig)
-	}
-	return conn.ExecuteCommand(ctx, cmd)
+	return escalatedExecute(ctx, conn, cmd, h.escConfig)
 }
 
 func (h *posixCopyHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
-	if !strings.ContainsAny(pattern, "*?[") {
-		return []string{pattern}, nil
-	}
-	cmd := fmt.Sprintf("for f in %s; do [ -e \"$f\" ] && echo \"$f\"; done", pattern)
-	res, err := h.execute(ctx, conn, cmd)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve glob: %w", err)
-	}
-	output := strings.TrimSpace(res.Stdout)
-	if output == "" {
-		return []string{}, nil
-	}
-	return strings.Split(output, "\n"), nil
+	return resolvePosixGlobs(ctx, conn, pattern, h.escConfig)
 }
 
 func (h *posixCopyHandler) fileExists(ctx context.Context, conn connector.Connection, path string) (bool, error) {
@@ -144,27 +127,7 @@ func (h *windowsCopyHandler) execute(ctx context.Context, conn connector.Connect
 }
 
 func (h *windowsCopyHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
-	if !strings.ContainsAny(pattern, "*?[") {
-		return []string{pattern}, nil
-	}
-	cmd := fmt.Sprintf("Resolve-Path '%s' | Select-Object -ExpandProperty Path -ErrorAction SilentlyContinue", pattern)
-	res, err := h.execute(ctx, conn, cmd)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve glob on Windows: %w", err)
-	}
-	output := strings.TrimSpace(res.Stdout)
-	if output == "" {
-		return []string{}, nil
-	}
-	lines := strings.Split(output, "\r\n")
-	result := make([]string, 0, len(lines))
-	for _, l := range lines {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			result = append(result, l)
-		}
-	}
-	return result, nil
+	return resolveWindowsGlobs(ctx, conn, pattern, h.escConfig)
 }
 
 func (h *windowsCopyHandler) fileExists(ctx context.Context, conn connector.Connection, path string) (bool, error) {

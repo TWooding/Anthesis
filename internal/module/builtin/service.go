@@ -139,6 +139,11 @@ func (s *ServiceModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
+		Details: map[string]interface{}{
+			"service":         cfg.Name,
+			"state":           cfg.State,
+			"service_manager": serviceManager,
+		},
 	}, nil
 }
 
@@ -223,13 +228,13 @@ func (s *ServiceModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		Changed: changed,
 		Message: message,
 		Details: map[string]interface{}{
-			"service":           cfg.Name,
-			"state":             cfg.State,
-			"is_active":         isActiveBefore,
-			"is_active_after":   cfg.State == "started" || cfg.State == "restarted",
-			"is_enabled":        isEnabledBefore,
-			"enabled":           cfg.Enabled,
-			"service_manager":   serviceManager,
+			"service":         cfg.Name,
+			"state":           cfg.State,
+			"is_active":       isActiveBefore,
+			"is_active_after": cfg.State == "started" || cfg.State == "restarted",
+			"is_enabled":      isEnabledBefore,
+			"enabled":         cfg.Enabled,
+			"service_manager": serviceManager,
 		},
 	}, nil
 }
@@ -277,17 +282,12 @@ func (s *ServiceModule) detectServiceManager(ctx context.Context, conn connector
 		return handler, nil
 	}
 
-	// Auto-detect OS
-	osResult, err := conn.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
-	if err != nil {
-		return "", fmt.Errorf("failed to detect OS: %w", err)
-	}
-
-	osName := strings.TrimSpace(osResult.Stdout)
+	// Auto-detect OS using the shared helper
+	osName := detectOS(ctx, conn, "")
 	s.logger.Debug("Detected OS", "os", osName)
 
 	switch {
-	case strings.Contains(osName, "Linux"):
+	case strings.Contains(osName, "linux"):
 		// Default to systemd on Linux (most common modern init system)
 		// Check for systemd
 		if result, err := conn.ExecuteCommand(ctx, "command -v systemctl >/dev/null 2>&1 && echo found"); err == nil && strings.TrimSpace(result.Stdout) == "found" {
@@ -308,12 +308,12 @@ func (s *ServiceModule) detectServiceManager(ctx context.Context, conn connector
 		s.logger.Info("No service manager detected, defaulting to systemd")
 		return "systemd", nil
 
-	case strings.Contains(osName, "Darwin"):
+	case strings.Contains(osName, "darwin"):
 		// macOS uses launchctl
 		s.logger.Debug("Detected macOS, using launchctl")
 		return "launchctl", nil
 
-	case strings.Contains(osName, "Windows") || strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS"):
+	case strings.Contains(osName, "windows") || strings.Contains(osName, "mingw") || strings.Contains(osName, "cygwin") || strings.Contains(osName, "msys"):
 		// Windows uses sc command
 		s.logger.Debug("Detected Windows")
 		return "windows", nil
@@ -329,11 +329,7 @@ func (s *ServiceModule) checkServiceState(ctx context.Context, conn connector.Co
 		return false, err
 	}
 
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		// Not returning error here, as exit code is the primary indicator of status
 		return false, nil
@@ -458,12 +454,8 @@ func (s *ServiceModule) startService(ctx context.Context, conn connector.Connect
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
 	s.logger.Debug("Starting service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to start service %s: %w", cfg.Name, err)
 	}
@@ -482,12 +474,8 @@ func (s *ServiceModule) stopService(ctx context.Context, conn connector.Connecti
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
 	s.logger.Debug("Stopping service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to stop service %s: %w", cfg.Name, err)
 	}
@@ -529,12 +517,8 @@ func (s *ServiceModule) restartService(ctx context.Context, conn connector.Conne
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
 	s.logger.Debug("Restarting service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to restart service %s: %w", cfg.Name, err)
 	}
@@ -576,12 +560,8 @@ func (s *ServiceModule) reloadService(ctx context.Context, conn connector.Connec
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
 	s.logger.Debug("Reloading service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		// If reload fails, try restart as fallback
 		s.logger.Debug("Reload failed, trying restart", "service", cfg.Name, "error", err)
@@ -626,12 +606,8 @@ func (s *ServiceModule) enableService(ctx context.Context, conn connector.Connec
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
 	s.logger.Debug("Enabling service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to enable service %s: %w", cfg.Name, err)
 	}
@@ -672,12 +648,8 @@ func (s *ServiceModule) disableService(ctx context.Context, conn connector.Conne
 	}
 
 	// Execute with login shell to ensure proper environment (PATH, etc.)
-	if serviceManager != "windows" && cfg.RunAs == "" {
-		cmdStr = fmt.Sprintf("bash -l -c '%s'", strings.ReplaceAll(cmdStr, "'", "'\\''"))
-	}
-
 	s.logger.Debug("Disabling service", "service", cfg.Name, "manager", serviceManager, "runAs", cfg.RunAs)
-	result, err := conn.ExecuteEscalatedCommand(ctx, cmdStr, escConfig)
+	result, err := escalatedExecuteLogin(ctx, conn, cmdStr, &escConfig)
 	if err != nil {
 		return false, fmt.Errorf("failed to disable service %s: %w", cfg.Name, err)
 	}

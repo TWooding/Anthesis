@@ -221,24 +221,20 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 		Changed: changed,
 		Message: msg,
 		Changes: messages,
+		Details: map[string]interface{}{
+			"provider": cfg.Provider,
+			"host":     hostCtx.HostID,
+			"changed":  changed,
+		},
 	}, nil
 }
 
 // -- Helpers --
 
-// resolveOS returns a non-empty OS family string, falling back to `uname -s`
-// when hostCtx.OSFamily is empty (which happens when facts collection degrades
-// for remote hosts). Matches the pattern used by reboot.go, service.go, and
-// sysctl.go — every other OS-aware module already has this fallback.
+// resolveOS returns a non-empty OS family string, falling back to
+// the shared detectOS helper when hostCtx.OSFamily is empty.
 func (f *FirewallModule) resolveOS(ctx context.Context, hostCtx *module.TargetHostCtx) string {
-	osFamily := strings.ToLower(strings.TrimSpace(hostCtx.OSFamily))
-	if osFamily == "" && hostCtx.Connection != nil {
-		result, err := hostCtx.Connection.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
-		if err == nil {
-			osFamily = strings.ToLower(strings.TrimSpace(result.Stdout))
-		}
-	}
-	return osFamily
+	return detectOS(ctx, hostCtx.Connection, hostCtx.OSFamily)
 }
 
 func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
@@ -789,9 +785,18 @@ func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, 
 		if err != nil {
 			return "", err
 		}
-		res, err := conn.ExecuteCommand(ctx, cmd)
+
+		// Proactive escalation: use escalatedExecute which wraps in bash -c
+		// so sudo owns the entire command including pipelines. This replaces
+		// the old reactive pattern (try unprivileged, retry on permission error)
+		// which added an extra SSH round trip per privileged command.
+		escConfig := &connector.EscalationConfig{Method: "sudo", Password: hostPassword}
+		res, err := escalatedExecute(ctx, conn, cmd, escConfig)
 		if err != nil {
-			return res.Stdout + res.Stderr, err
+			if res != nil {
+				return res.Stdout + res.Stderr, err
+			}
+			return "", err
 		}
 
 		if res.ExitCode == 0 {
@@ -799,24 +804,6 @@ func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, 
 		}
 
 		output := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
-		lower := strings.ToLower(output)
-
-		if strings.Contains(lower, "permission denied") ||
-			strings.Contains(lower, "you must be root") ||
-			strings.Contains(lower, "need to be root") ||
-			strings.Contains(lower, "operation not permitted") {
-			escConfig := connector.EscalationConfig{Method: "sudo", Password: hostPassword}
-			escRes, escErr := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
-			if escErr != nil {
-				return output, escErr
-			}
-			if escRes.ExitCode == 0 {
-				return escRes.Stdout, nil
-			}
-			escOutput := strings.TrimSpace(escRes.Stdout + "\n" + escRes.Stderr)
-			return escOutput, fmt.Errorf("command failed: %s", escOutput)
-		}
-
 		return output, fmt.Errorf("command failed: %s", output)
 	}
 

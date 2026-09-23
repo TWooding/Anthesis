@@ -373,7 +373,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 					Owner:     cfg.Owner,
 					Group:     cfg.Group,
 					Recursive: cfg.Recursive,
-				})
+				}, &hostCtx.Escalation)
 				if err != nil {
 					return nil, fmt.Errorf("failed to set permissions/ownership for %s: %w", effectiveDest, err)
 				}
@@ -466,7 +466,7 @@ func parseMode(modeStr string) (os.FileMode, error) {
 	return 0, fmt.Errorf("must be octal (e.g., '0644') or symbolic (e.g., 'rwxr-xr-x')")
 }
 
-func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn connector.Connection, cfg *TransferConfig) (bool, error) {
+func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn connector.Connection, cfg *TransferConfig, escConfig *connector.EscalationConfig) (bool, error) {
 	// For WinRM, we don't support this yet
 	if _, isWinRM := conn.(*winrm.Connection); isWinRM {
 		return false, nil
@@ -497,7 +497,7 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 				recursiveFlag = "-R"
 			}
 			cmd := fmt.Sprintf("chmod %s %s %s", recursiveFlag, cfg.Mode, quotedDest)
-			res, err := conn.ExecuteCommand(ctx, cmd)
+			res, err := escalatedExecute(ctx, conn, cmd, escConfig)
 			if err != nil || res.ExitCode != 0 {
 				executionErr := err
 				if executionErr == nil && res != nil {
@@ -534,7 +534,7 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 				recursiveFlag = "-R"
 			}
 			cmd := fmt.Sprintf("chown %s %s %s", recursiveFlag, ownerDetail, quotedDest)
-			res, err := conn.ExecuteCommand(ctx, cmd)
+			res, err := escalatedExecute(ctx, conn, cmd, escConfig)
 			if err != nil || res.ExitCode != 0 {
 				executionErr := err
 				if executionErr == nil && res != nil {
