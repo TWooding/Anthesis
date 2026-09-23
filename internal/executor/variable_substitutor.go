@@ -121,6 +121,13 @@ func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, globals map[
 // substituteString substitutes {{var.field}} patterns in a string.
 func (vs *VariableSubstitutor) substituteString(s string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
 	if !strings.Contains(s, "{{") {
+		// Warn if the string contains shell-style ${var} syntax, which is
+		// likely a mistake — Anthesis uses {{ var }} for variable substitution.
+		// Shell variables are passed through literally and may silently expand
+		// to empty on the remote host, causing hard-to-debug failures.
+		if strings.Contains(s, "${") {
+			vs.logger.Warn("String contains shell-style '${var}' syntax which is not an Anthesis variable reference — did you mean '{{ var }}'?", "string", s)
+		}
 		return s, nil
 	}
 
