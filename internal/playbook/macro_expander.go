@@ -197,8 +197,15 @@ func substitutePlaceholders(value interface{}, args map[string]interface{}) inte
 // one per item. Each expanded step gets {{ item }} / {{ item.field }} and
 // optionally {{ index_var }} substituted into its config via the same
 // cloneStepAndSubstitute mechanism used by macros.
+//
+// After expansion, any step that depends on the looped step's original name
+// is rewritten to depend on the last expanded step — ensuring the dependency
+// chain resolves correctly after renaming.
 func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
 	var expanded []Step
+	// Map original loop step names to their last expanded name, so we can
+	// rewrite depends_on references in subsequent steps.
+	loopRenames := make(map[string]string)
 
 	for _, step := range steps {
 		if step.Loop == nil {
@@ -232,20 +239,17 @@ func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
 			originalName = "unnamed"
 		}
 
+		var lastExpandedName string
+
 		for i, rawItem := range items {
-			// Build the args map for substitution.
-			// Scalars → { "item": <value> }
-			// Maps    → { "item": <map> } (substitutePlaceholders handles {{ item.field }})
 			args := map[string]interface{}{
 				"item": rawItem,
 			}
 
-			// Index variable
 			if step.Loop.Index != "" {
 				args[step.Loop.Index] = i
 			}
 
-			// Clone and substitute
 			stepCopy, err := cloneStepAndSubstitute(step, args)
 			if err != nil {
 				return nil, diagnostic.PlaybookMacroError(pb.Filename,
@@ -253,11 +257,28 @@ func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
 					string(pb.source))
 			}
 
-			// Generate deterministic unique name
 			stepCopy.Name = fmt.Sprintf("%s (loop %d)", originalName, i)
-			stepCopy.Loop = nil // expanded step is no longer a loop
+			stepCopy.Loop = nil
+			lastExpandedName = stepCopy.Name
 
 			expanded = append(expanded, stepCopy)
+		}
+
+		// Record the rename so subsequent steps' depends_on can be updated
+		if originalName != lastExpandedName {
+			loopRenames[originalName] = lastExpandedName
+		}
+	}
+
+	// Rewrite depends_on references: any step that depends on a looped
+	// step's original name now depends on the last expanded step.
+	if len(loopRenames) > 0 {
+		for i := range expanded {
+			for j, dep := range expanded[i].DependsOn {
+				if newName, ok := loopRenames[dep]; ok {
+					expanded[i].DependsOn[j] = newName
+				}
+			}
 		}
 	}
 

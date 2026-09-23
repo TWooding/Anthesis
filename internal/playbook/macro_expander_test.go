@@ -428,3 +428,39 @@ steps:
 		})
 	}
 }
+
+func TestStepLoopDependsOnRewriting(t *testing.T) {
+	yaml := `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop-deps
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - name: create-dirs
+    module: file
+    loop:
+      items: ["/tmp/a", "/tmp/b"]
+    config:
+      path: "{{ item }}"
+      state: directory
+
+  - name: after-loop
+    module: debug
+    depends_on: [create-dirs]
+    config:
+      message: "done"
+`
+	pb, err := LoadFromBytes([]byte(yaml))
+	require.NoError(t, err)
+
+	// Should have 3 steps: create-dirs (loop 0), create-dirs (loop 1), after-loop
+	assert.Len(t, pb.Steps, 3)
+
+	// The after-loop step's depends_on should reference the LAST expanded
+	// step name, not the original "create-dirs"
+	assert.Equal(t, "create-dirs (loop 1)", pb.Steps[2].DependsOn[0],
+		"depends_on should be rewritten to reference the last expanded loop step")
+}
