@@ -282,8 +282,16 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			// Substitute variables in config using host scope
 			substitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
 			if err != nil {
-				e.logger.Warn("Failed to substitute variables for plan", "module", moduleConfig.Module, "host", host.ID, "error", err)
-				// Fallback to original config if substitution fails
+				// At plan time, register variables from previous steps may not
+				// be available yet (they're set during apply). Log a warning
+				// and fall back to the original config — but surface the error
+				// clearly so the user knows the plan may show unsubstituted
+				// template text like {{ var.stdout }}.
+				if diag, ok := diagnostic.As(err); ok && diag.Code == diagnostic.ErrCodeVariableNotFound {
+					e.logger.Warn("Variable not available during planning (will resolve at apply time)", "module", moduleConfig.Module, "host", host.ID, "variable", diag.Message)
+				} else {
+					e.logger.Warn("Failed to substitute variables for plan", "module", moduleConfig.Module, "host", host.ID, "error", err)
+				}
 				substitutedConfig = moduleConfig.Config
 			}
 
@@ -1089,36 +1097,45 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 						detailsCopy["changed"] = applyRes.Changed
 						detailsCopy["success"] = true
 
-						varName := fmt.Sprintf("host_%s_vars", hostID)
-						// get existing
-						existingVars, exists := e.variableSubstitutor.GetVariable(varName)
-						var hostVarsMap map[string]interface{}
-						if exists && existingVars != nil {
-							if m, ok := existingVars.(map[string]interface{}); ok {
-								hostVarsMap = m
-							} else {
-								hostVarsMap = make(map[string]interface{})
+					varName := fmt.Sprintf("host_%s_vars", hostID)
+					// Copy the existing host vars map instead of mutating the
+					// snapshot's reference in place. GetVariable returns a
+					// reference into the atomic snapshot; mutating it directly
+					// would corrupt the snapshot for any concurrent reader and
+					// bypass the copy-on-write semantics.
+					existingVars, exists := e.variableSubstitutor.GetVariable(varName)
+					hostVarsMap := make(map[string]interface{})
+					if exists && existingVars != nil {
+						if m, ok := existingVars.(map[string]interface{}); ok {
+							for k, v := range m {
+								hostVarsMap[k] = v
 							}
-						} else {
-							hostVarsMap = make(map[string]interface{})
 						}
-						hostVarsMap[step.Register] = detailsCopy
-						e.variableSubstitutor.RegisterVariable(varName, hostVarsMap)
-						e.conditionEvaluator.RegisterVariable(varName, hostVarsMap)
+					}
+					hostVarsMap[step.Register] = detailsCopy
+					e.variableSubstitutor.RegisterVariable(varName, hostVarsMap)
+					e.conditionEvaluator.RegisterVariable(varName, hostVarsMap)
 					}
 				}
 			}
 
-			details := moduleResult.Details
-			if details == nil {
-				details = make(map[string]interface{})
-			}
-			// Enrich details with standard fields
-			details["changed"] = moduleResult.Changed
-			details["success"] = moduleResult.Success
+		details := moduleResult.Details
+		if details == nil {
+			details = make(map[string]interface{})
+		}
+		// Deep copy the details map to prevent aliasing: moduleResult.Details
+		// is shared with moduleResult.HostResults[lastHost].Details. Without
+		// copying, mutations below would corrupt the host result, and any
+		// later module reusing the same ApplyResult would see stale fields.
+		detailsCopy := make(map[string]interface{}, len(details)+2)
+		for k, v := range details {
+			detailsCopy[k] = v
+		}
+		detailsCopy["changed"] = moduleResult.Changed
+		detailsCopy["success"] = moduleResult.Success
 
-			e.conditionEvaluator.RegisterVariable(step.Register, details)
-			e.variableSubstitutor.RegisterVariable(step.Register, details)
+		e.conditionEvaluator.RegisterVariable(step.Register, detailsCopy)
+		e.variableSubstitutor.RegisterVariable(step.Register, detailsCopy)
 			e.logger.Debug("Registered result variable", "name", step.Register)
 		}
 	}
