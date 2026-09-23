@@ -6,6 +6,7 @@ This document describes the built-in modules available in Anthesis. For general 
 
 - [`debug`](modules/debug.md) -- display messages and variables
 - [`file`](modules/file.md) -- manage files and directories
+- [`copy`](modules/copy.md) -- copy files on the remote host (remote-to-remote)
 - [`package`](modules/package.md) -- install/remove software packages
 - [`service`](modules/service.md) -- manage system services
 - [`shell`](modules/shell.md) -- execute shell commands
