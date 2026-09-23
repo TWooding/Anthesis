@@ -110,12 +110,14 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	}
 	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostCtx.Escalation.Password)
 
+	targetOS := f.resolveOS(ctx, hostCtx)
+
 	willChange := false
 	rulePlans := make([]map[string]interface{}, 0)
 	changes := []string{}
 
 	for _, rule := range cfg.Rules {
-		exists, currentAction, err := f.fetchRuleState(ctx, &rule, hostCtx.OSFamily, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID)
+		exists, currentAction, err := f.fetchRuleState(ctx, &rule, targetOS, cfg.Provider, hostCtx.IsRemote, hostCtx.HostID)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +172,7 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 	}
 	ctx = context.WithValue(ctx, firewallHostPasswordKey{}, hostCtx.Escalation.Password)
 
-	targetOS := hostCtx.OSFamily
+	targetOS := f.resolveOS(ctx, hostCtx)
 
 	changed := false
 	messages := []string{}
@@ -223,6 +225,21 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 }
 
 // -- Helpers --
+
+// resolveOS returns a non-empty OS family string, falling back to `uname -s`
+// when hostCtx.OSFamily is empty (which happens when facts collection degrades
+// for remote hosts). Matches the pattern used by reboot.go, service.go, and
+// sysctl.go — every other OS-aware module already has this fallback.
+func (f *FirewallModule) resolveOS(ctx context.Context, hostCtx *module.TargetHostCtx) string {
+	osFamily := strings.ToLower(strings.TrimSpace(hostCtx.OSFamily))
+	if osFamily == "" && hostCtx.Connection != nil {
+		result, err := hostCtx.Connection.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
+		if err == nil {
+			osFamily = strings.ToLower(strings.TrimSpace(result.Stdout))
+		}
+	}
+	return osFamily
+}
 
 func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
 	cfgMap, err := module.ValidateConfigMap("firewall", config)
@@ -489,7 +506,10 @@ func (f *FirewallModule) createUfwRule(ctx context.Context, cfg *FirewallRule, i
 	}
 
 	if cfg.Port != "" {
-		parts = append(parts, "to", "any", "port", cfg.Port)
+		// ufw expects colon-separated port ranges (e.g. 30000:32767),
+		// not dash-separated (e.g. 30000-32767) which it rejects as "Bad port".
+		ufwPort := strings.Replace(cfg.Port, "-", ":", 1)
+		parts = append(parts, "to", "any", "port", ufwPort)
 	}
 
 	parts = append(parts, "comment", fmt.Sprintf("'anthesis-fw-name=%s'", cfg.Name))
@@ -783,6 +803,7 @@ func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, 
 
 		if strings.Contains(lower, "permission denied") ||
 			strings.Contains(lower, "you must be root") ||
+			strings.Contains(lower, "need to be root") ||
 			strings.Contains(lower, "operation not permitted") {
 			escConfig := connector.EscalationConfig{Method: "sudo", Password: hostPassword}
 			escRes, escErr := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
