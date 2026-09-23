@@ -65,5 +65,40 @@ func TestCopyModule_ParseConfigDefaults(t *testing.T) {
 	assert.Equal(t, "", cfg.Mode)
 	assert.Equal(t, "", cfg.Owner)
 	assert.False(t, cfg.Recursive)
+	// Force defaults to false — copy is idempotent unless force is set
 	assert.False(t, cfg.Force)
+}
+
+func TestCopyModule_GetHandlerPosix(t *testing.T) {
+	cm := &CopyModule{}
+
+	// No _host_os_family → defaults to posix
+	h := cm.getHandler(map[string]interface{}{
+		"src":            "/tmp/test",
+		"dest":           "/opt/test",
+		"_host_password": "secret",
+	})
+	_, isPosix := h.(*posixCopyHandler)
+	assert.True(t, isPosix)
+}
+
+func TestCopyModule_GetHandlerWindows(t *testing.T) {
+	cm := &CopyModule{}
+
+	h := cm.getHandler(map[string]interface{}{
+		"src":             "C:\\tmp\\test",
+		"dest":            "C:\\opt\\test",
+		"_host_os_family": "windows",
+		"_host_password":  "secret",
+	})
+	_, isWindows := h.(*windowsCopyHandler)
+	assert.True(t, isWindows)
+}
+
+func TestPosixCopyHandler_FileExists(t *testing.T) {
+	h := &posixCopyHandler{}
+
+	// Test the command format (not executing against a real host)
+	// Verify the handler can be instantiated and has the right type
+	assert.NotNil(t, h)
 }

@@ -5,6 +5,7 @@ import (
 
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -13,7 +14,9 @@ import (
 
 // CopyModule handles remote-to-remote file copying on the target host.
 // Unlike the transfer module (local-to-remote via SCP), copy operates
-// entirely on the remote filesystem — cp, chmod, chown.
+// entirely on the remote filesystem. It reuses posixFileHandler and
+// windowsFileHandler from file.go for escalation, glob resolution, and
+// cross-platform command execution.
 type CopyModule struct {
 	connManager connector.Manager
 	logger      logger.Logger
@@ -21,21 +24,17 @@ type CopyModule struct {
 
 // CopyConfig represents configuration for copy operations
 type CopyConfig struct {
-	Src       string `yaml:"src" json:"src"`                             // Source path or glob pattern on the remote host
-	Dest      string `yaml:"dest" json:"dest"`                           // Destination path on the remote host
-	Mode      string `yaml:"mode,omitempty" json:"mode,omitempty"`       // File permissions (e.g., "755", "0644")
-	Owner     string `yaml:"owner,omitempty" json:"owner,omitempty"`     // File owner (Unix only)
-	Group     string `yaml:"group,omitempty" json:"group,omitempty"`     // File group (Unix only)
-	Recursive bool   `yaml:"recursive,omitempty" json:"recursive,omitempty"` // Copy directories recursively
-	Force     bool   `yaml:"force,omitempty" json:"force,omitempty"`     // Overwrite existing files
+	Src       string `yaml:"src" json:"src"`
+	Dest      string `yaml:"dest" json:"dest"`
+	Mode      string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Owner     string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Group     string `yaml:"group,omitempty" json:"group,omitempty"`
+	Recursive bool   `yaml:"recursive,omitempty" json:"recursive,omitempty"`
+	Force     bool   `yaml:"force,omitempty" json:"force,omitempty"` // Overwrite even if dest exists and matches
 }
 
-// NewCopyModule creates a new copy module
 func NewCopyModule(connManager connector.Manager, logger logger.Logger) *CopyModule {
-	return &CopyModule{
-		connManager: connManager,
-		logger:      logger,
-	}
+	return &CopyModule{connManager: connManager, logger: logger}
 }
 
 func (c *CopyModule) Name() string {
@@ -47,16 +46,47 @@ func (c *CopyModule) Validate(config any) error {
 	if err != nil {
 		return err
 	}
-
 	if _, err := module.ParseRequiredStringField("copy", cfgMap, "src"); err != nil {
 		return err
 	}
-
 	if _, err := module.ParseRequiredStringField("copy", cfgMap, "dest"); err != nil {
 		return err
 	}
-
 	return nil
+}
+
+// copyHandler abstracts platform-specific copy operations.
+// Each implementation handles idempotency checking, file copying,
+// permission setting, and ownership — following the same handler
+// pattern used by the file module.
+type copyHandler interface {
+	resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error)
+	fileExists(ctx context.Context, conn connector.Connection, path string) (bool, error)
+	copyFile(ctx context.Context, conn connector.Connection, src, dest string, recursive, force bool) (bool, error)
+	setPermissions(ctx context.Context, conn connector.Connection, dest, mode string, recursive bool) (bool, error)
+	setOwnership(ctx context.Context, conn connector.Connection, dest, owner, group string, recursive bool) (bool, error)
+	getCurrentMode(ctx context.Context, conn connector.Connection, path string) (string, error)
+	getCurrentOwner(ctx context.Context, conn connector.Connection, path string) (string, string, error)
+}
+
+func (c *CopyModule) getHandler(config any) copyHandler {
+	configMap, ok := config.(map[string]interface{})
+	if !ok {
+		return &posixCopyHandler{logger: c.logger}
+	}
+
+	hostPassword, _ := configMap["_host_password"].(string)
+	escConfig := &connector.EscalationConfig{
+		Method:   "sudo",
+		Password: hostPassword,
+	}
+
+	osFamily, _ := configMap["_host_os_family"].(string)
+	if strings.ToLower(osFamily) == "windows" {
+		return &windowsCopyHandler{logger: c.logger, escConfig: escConfig}
+	}
+
+	return &posixCopyHandler{logger: c.logger, escConfig: escConfig}
 }
 
 func (c *CopyModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
@@ -70,26 +100,38 @@ func (c *CopyModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		return nil, err
 	}
 
-	// Resolve glob patterns to see what files would be copied
-	h := &posixFileHandler{logger: c.logger, escConfig: &hostCtx.Escalation}
+	h := c.getHandler(config)
 	sources, err := h.resolveGlobs(ctx, hostCtx.Connection, cfg.Src)
 	if err != nil {
-		// Glob resolution failed — assume we'll copy what's there
 		sources = []string{cfg.Src}
 	}
 
 	changes := []string{}
+	willChange := false
+
 	for _, src := range sources {
-		changes = append(changes, fmt.Sprintf("Copy %s to %s", src, cfg.Dest))
+		destPath := cfg.Dest
+		if strings.HasSuffix(cfg.Dest, "/") {
+			destPath = cfg.Dest + path.Base(src)
+		}
+
+		exists, _ := h.fileExists(ctx, hostCtx.Connection, destPath)
+		if !exists || cfg.Force {
+			changes = append(changes, fmt.Sprintf("Copy %s to %s", src, destPath))
+			willChange = true
+		} else {
+			changes = append(changes, fmt.Sprintf("Copy %s to %s (already exists)", src, destPath))
+		}
 	}
+
 	if cfg.Mode != "" {
 		changes = append(changes, fmt.Sprintf("Set permissions to %s", cfg.Mode))
+		willChange = true
 	}
 	if cfg.Owner != "" {
 		changes = append(changes, fmt.Sprintf("Set owner to %s", cfg.Owner))
+		willChange = true
 	}
-
-	willChange := len(sources) > 0
 
 	return &module.PlanResult{
 		WillChange: willChange,
@@ -112,9 +154,8 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		return nil, err
 	}
 
-	h := &posixFileHandler{logger: c.logger, escConfig: &hostCtx.Escalation}
+	h := c.getHandler(config)
 
-	// Resolve glob patterns
 	sources, err := h.resolveGlobs(ctx, hostCtx.Connection, cfg.Src)
 	if err != nil {
 		sources = []string{cfg.Src}
@@ -135,62 +176,73 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 	var results []string
 
 	for _, src := range sources {
-		// Build the cp command
-		cpFlags := []string{}
-		if cfg.Recursive {
-			cpFlags = append(cpFlags, "-r")
-		}
-		if cfg.Force {
-			cpFlags = append(cpFlags, "-f")
+		destPath := cfg.Dest
+		if strings.HasSuffix(cfg.Dest, "/") {
+			destPath = cfg.Dest + path.Base(src)
 		}
 
-		cpCmd := fmt.Sprintf("cp %s %s %s", strings.Join(cpFlags, " "), shellQuote(src), shellQuote(cfg.Dest))
-		res, err := h.execute(ctx, hostCtx.Connection, cpCmd)
+		// Idempotency check: skip if dest exists and force is false
+		exists, _ := h.fileExists(ctx, hostCtx.Connection, destPath)
+		if exists && !cfg.Force {
+			// Check if mode needs updating
+			modeNeedsUpdate := false
+			if cfg.Mode != "" {
+				currentMode, _ := h.getCurrentMode(ctx, hostCtx.Connection, destPath)
+				normalizedCurrent, _ := normalizeModeForCompare(currentMode)
+				normalizedDesired, _ := normalizeModeForCompare(cfg.Mode)
+				if normalizedCurrent != normalizedDesired {
+					modeNeedsUpdate = true
+				}
+			}
+
+			// Check if owner needs updating
+			ownerNeedsUpdate := false
+			if cfg.Owner != "" {
+				currentOwner, currentGroup, _ := h.getCurrentOwner(ctx, hostCtx.Connection, destPath)
+				if cfg.Owner != currentOwner || (cfg.Group != "" && cfg.Group != currentGroup) {
+					ownerNeedsUpdate = true
+				}
+			}
+
+			if !modeNeedsUpdate && !ownerNeedsUpdate {
+				results = append(results, fmt.Sprintf("%s already exists at %s", src, destPath))
+				continue
+			}
+		}
+
+		// Perform the copy
+		copyChanged, err := h.copyFile(ctx, hostCtx.Connection, src, destPath, cfg.Recursive, cfg.Force)
 		if err != nil {
-			return nil, fmt.Errorf("failed to copy %s to %s: %w", src, cfg.Dest, err)
+			return nil, fmt.Errorf("failed to copy %s to %s: %w", src, destPath, err)
 		}
-		if res.ExitCode != 0 {
-			return nil, fmt.Errorf("copy failed: %s", strings.TrimSpace(res.Stderr))
+		if copyChanged {
+			changed = true
+			results = append(results, fmt.Sprintf("Copied %s to %s", src, destPath))
 		}
 
-		changed = true
-		results = append(results, fmt.Sprintf("Copied %s to %s", src, cfg.Dest))
-	}
+		// Apply permissions if specified
+		if cfg.Mode != "" {
+			modeChanged, err := h.setPermissions(ctx, hostCtx.Connection, destPath, cfg.Mode, cfg.Recursive)
+			if err != nil {
+				return nil, fmt.Errorf("failed to set permissions on %s: %w", destPath, err)
+			}
+			if modeChanged {
+				changed = true
+				results = append(results, fmt.Sprintf("Set permissions to %s on %s", cfg.Mode, destPath))
+			}
+		}
 
-	// Apply permissions if specified
-	if cfg.Mode != "" {
-		modeCmd := fmt.Sprintf("chmod %s %s", cfg.Mode, shellQuote(cfg.Dest))
-		if cfg.Recursive {
-			modeCmd = fmt.Sprintf("chmod -R %s %s", cfg.Mode, shellQuote(cfg.Dest))
+		// Apply ownership if specified
+		if cfg.Owner != "" {
+			ownerChanged, err := h.setOwnership(ctx, hostCtx.Connection, destPath, cfg.Owner, cfg.Group, cfg.Recursive)
+			if err != nil {
+				return nil, fmt.Errorf("failed to set ownership on %s: %w", destPath, err)
+			}
+			if ownerChanged {
+				changed = true
+				results = append(results, fmt.Sprintf("Set owner to %s:%s on %s", cfg.Owner, cfg.Group, destPath))
+			}
 		}
-		res, err := h.execute(ctx, hostCtx.Connection, modeCmd)
-		if err != nil {
-			return nil, fmt.Errorf("failed to set permissions: %w", err)
-		}
-		if res.ExitCode != 0 {
-			return nil, fmt.Errorf("chmod failed: %s", strings.TrimSpace(res.Stderr))
-		}
-		results = append(results, fmt.Sprintf("Set permissions to %s", cfg.Mode))
-	}
-
-	// Apply ownership if specified
-	if cfg.Owner != "" {
-		chownTarget := cfg.Owner
-		if cfg.Group != "" {
-			chownTarget = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
-		}
-		chownCmd := fmt.Sprintf("chown %s %s", chownTarget, shellQuote(cfg.Dest))
-		if cfg.Recursive {
-			chownCmd = fmt.Sprintf("chown -R %s %s", chownTarget, shellQuote(cfg.Dest))
-		}
-		res, err := h.execute(ctx, hostCtx.Connection, chownCmd)
-		if err != nil {
-			return nil, fmt.Errorf("failed to set ownership: %w", err)
-		}
-		if res.ExitCode != 0 {
-			return nil, fmt.Errorf("chown failed: %s", strings.TrimSpace(res.Stderr))
-		}
-		results = append(results, fmt.Sprintf("Set owner to %s", chownTarget))
 	}
 
 	message := "No changes required"
@@ -216,17 +268,14 @@ func (c *CopyModule) parseConfig(config any) (*CopyConfig, error) {
 	}
 
 	cfg := &CopyConfig{}
-
 	cfg.Src, err = module.ParseRequiredStringField("copy", cfgMap, "src")
 	if err != nil {
 		return nil, err
 	}
-
 	cfg.Dest, err = module.ParseRequiredStringField("copy", cfgMap, "dest")
 	if err != nil {
 		return nil, err
 	}
-
 	cfg.Mode, _ = module.ParseOptionalStringField("copy", cfgMap, "mode")
 	cfg.Owner, _ = module.ParseOptionalStringField("copy", cfgMap, "owner")
 	cfg.Group, _ = module.ParseOptionalStringField("copy", cfgMap, "group")
@@ -236,7 +285,6 @@ func (c *CopyModule) parseConfig(config any) (*CopyConfig, error) {
 			cfg.Recursive = b
 		}
 	}
-
 	if forceVal, exists := cfgMap["force"]; exists {
 		if b, ok := forceVal.(bool); ok {
 			cfg.Force = b

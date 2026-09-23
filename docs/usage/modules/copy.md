@@ -2,6 +2,21 @@
 
 The Copy module copies files on the remote host (remote-to-remote). Unlike the `transfer` module which copies from the local machine to a remote host via SCP, `copy` operates entirely on the target filesystem.
 
+## Cross-Platform Support
+
+The module detects the target OS and uses the appropriate commands:
+
+- **Linux/macOS**: `cp`, `chmod`, `chown`, `stat`
+- **Windows**: `Copy-Item`, `icacls`, `Get-Acl`
+
+## Idempotency
+
+The module is idempotent by default — it checks if the destination file already exists before copying. If the file exists and `force` is not set, the copy is skipped and the step reports "already exists".
+
+When `mode` or `owner` are specified, the module also checks if the current permissions/ownership match the desired values. If they don't match, only the permission/ownership update is performed (no re-copy).
+
+Use `force: true` to always overwrite the destination, even if it already exists.
+
 ## Configuration
 
 ```yaml
@@ -9,12 +24,12 @@ The Copy module copies files on the remote host (remote-to-remote). Unlike the `
   module: copy
   config:
     src: "/tmp/extract/bin/myapp"          # Required: Source path or glob pattern
-    dest: "/usr/local/bin/myapp"            # Required: Destination path
-    mode: "755"                             # Optional: File permissions (octal)
+    dest: "/usr/local/bin/myapp"            # Required: Destination path or directory (ending with /)
+    mode: "755"                             # Optional: File permissions (octal, Unix only)
     owner: "root"                           # Optional: File owner (Unix only)
     group: "root"                           # Optional: File group (Unix only)
     recursive: false                        # Optional: Copy directories recursively
-    force: false                            # Optional: Overwrite existing files
+    force: false                            # Optional: Overwrite even if dest exists and matches
 ```
 
 ## Glob Pattern Support
@@ -25,7 +40,7 @@ The `src` field supports standard glob patterns, matching the behavior of the `f
 - `?` — Matches any single character
 - `[abc]` — Matches any character in the set
 
-When multiple files match a glob pattern, each file is copied to the destination. If the destination is a directory (ending with `/`), each file is copied with its original basename.
+When multiple files match a glob pattern, each file is copied to the destination. If the destination ends with `/`, each file is copied with its original basename.
 
 ```yaml
 # Copy all RPMs to a directory
@@ -37,10 +52,19 @@ When multiple files match a glob pattern, each file is copied to the destination
     mode: "644"
 ```
 
+## Idempotency in Detail
+
+| Scenario | `force: false` (default) | `force: true` |
+|----------|-------------------------|---------------|
+| Dest doesn't exist | Copy + set mode/owner | Copy + set mode/owner |
+| Dest exists, mode/owner match | Skip (no changes) | Overwrite + set mode/owner |
+| Dest exists, mode differs | Set mode only (no re-copy) | Overwrite + set mode/owner |
+| Dest exists, owner differs | Set owner only (no re-copy) | Overwrite + set mode/owner |
+
 ## Examples
 
 ```yaml
-# Copy a single binary and set permissions
+# Copy a single binary and set permissions (idempotent — skips if already exists)
 - name: install-binary
   module: copy
   config:
@@ -50,13 +74,24 @@ When multiple files match a glob pattern, each file is copied to the destination
     owner: "root"
     group: "root"
 
-# Copy all binaries from an extracted archive
+# Copy all binaries from an extracted archive (glob pattern)
 - name: copy-binaries
   module: copy
   config:
     src: "/tmp/extract/usr/bin/microshift*"
     dest: "/usr/bin/"
     mode: "755"
+
+# Force overwrite existing files
+- name: update-config
+  module: copy
+  config:
+    src: "/tmp/new-configs/app.conf"
+    dest: "/etc/myapp/app.conf"
+    force: true
+    mode: "640"
+    owner: "myapp"
+    group: "myapp"
 
 # Copy a directory recursively
 - name: copy-configs
