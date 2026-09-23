@@ -169,7 +169,7 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) err
 		return err
 	}
 
-	validStates := []string{"present", "absent", "latest"}
+	validStates := []string{"present", "absent", "latest", "query"}
 	if !slices.Contains(validStates, state) {
 		return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
 	}
@@ -231,6 +231,49 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	packagesList, ok := configMap["packages"].([]interface{})
 	if !ok {
 		return nil, fmt.Errorf("packages must be a list")
+	}
+
+	// query is read-only — report installation status without changing anything
+	allQuery := true
+	for _, pkg := range packagesList {
+		pkgMap, ok := pkg.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if state, ok := pkgMap["state"].(string); ok && state != "query" {
+			allQuery = false
+			break
+		}
+	}
+
+	if allQuery && len(packagesList) > 0 {
+		for _, pkg := range packagesList {
+			pkgMap, ok := pkg.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name, ok := pkgMap["name"].(string)
+			if !ok {
+				continue
+			}
+			installed := false
+			if packageManager != "unknown" {
+				installed, _ = p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
+			}
+			status := "not installed"
+			if installed {
+				status = "installed"
+			}
+			changes = append(changes, fmt.Sprintf("Package %s is %s (query only, no changes)", name, status))
+		}
+		return &module.PlanResult{
+			WillChange: false,
+			Changes:    changes,
+			Details: map[string]interface{}{
+				"package_manager": packageManager,
+				"host":            hostCtx.HostID,
+			},
+		}, nil
 	}
 
 	for _, pkg := range packagesList {
@@ -318,6 +361,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 
 	changed := false
 	var results []string
+	pkgStatuses := make(map[string]bool) // per-package is_installed, for Details
 
 	// Global options
 	var globalOptions []string
@@ -360,6 +404,18 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 			state = stateVal
 		}
 
+		// query is read-only — check status and skip action
+		if state == "query" {
+			installed, _ := p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
+			pkgStatuses[name] = installed
+			status := "not installed"
+			if installed {
+				status = "installed"
+			}
+			results = append(results, fmt.Sprintf("Package %s is %s", name, status))
+			continue
+		}
+
 		var pkgOptions []string
 		pkgOptions = append(pkgOptions, globalOptions...)
 		if optsVal, ok := pkgMap["options"].([]interface{}); ok {
@@ -389,9 +445,10 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		Message: message,
 		Changes: results,
 		Details: map[string]interface{}{
-			"package_manager": packageManager,
-			"host":            hostCtx.HostID,
-			"results":         results,
+			"package_manager":  packageManager,
+			"host":             hostCtx.HostID,
+			"results":          results,
+			"packages_status":  pkgStatuses,
 		},
 	}, nil
 }
