@@ -613,23 +613,31 @@ func (f *FirewallModule) deleteUfwRule(ctx context.Context, name string, isRemot
 
 	marker := fmt.Sprintf("anthesis-fw-name=%s", name)
 	lines := strings.Split(out, "\n")
-	var ruleIndex string
+
+	// Collect ALL matching rule indices. ufw creates separate v4 and v6
+	// rules for each allow/deny command — both carry the same comment
+	// marker. Deleting only the first leaves the second behind.
+	var ruleIndices []string
 	for _, line := range lines {
 		if strings.Contains(line, marker) {
 			re := regexp.MustCompile(`\[\s*(\d+)\]`)
 			matches := re.FindStringSubmatch(line)
 			if len(matches) > 1 {
-				ruleIndex = matches[1]
-				break
+				ruleIndices = append(ruleIndices, matches[1])
 			}
 		}
 	}
 
-	if ruleIndex != "" {
-		cmd := fmt.Sprintf("echo 'y' | ufw delete %s", ruleIndex)
+	// Delete in reverse order so earlier indices don't shift as later
+	// rules are removed.
+	for i := len(ruleIndices) - 1; i >= 0; i-- {
+		cmd := fmt.Sprintf("echo 'y' | ufw delete %s", ruleIndices[i])
 		_, err := f.runCommand(ctx, isRemote, hostID, cmd)
-		return err
+		if err != nil {
+			return err
+		}
 	}
+
 	return nil
 }
 
