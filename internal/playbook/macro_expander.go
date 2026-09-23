@@ -9,8 +9,18 @@ import (
 )
 
 // ExpandMacros iterates over Playbook Steps and replaces any `use` steps with
-// the corresponding flattened and substituted Macro steps.
+// the corresponding flattened and substituted Macro steps. Step-level `loop`
+// fields are expanded first, reusing the same clone-and-substitute mechanism.
 func ExpandMacros(pb *Playbook) error {
+	// Expand step-level loops first — each looped step becomes N concrete
+	// steps with {{ item }} / {{ item.field }} substituted. This runs before
+	// macro expansion so looped steps and macro steps are handled in sequence.
+	expanded, err := expandLoops(pb.Steps, pb)
+	if err != nil {
+		return err
+	}
+	pb.Steps = expanded
+
 	var expandedSteps []Step
 	macroCounter := 0
 
@@ -146,9 +156,25 @@ func cloneStepAndSubstitute(original Step, args map[string]interface{}) (Step, e
 func substitutePlaceholders(value interface{}, args map[string]interface{}) interface{} {
 	switch v := value.(type) {
 	case string:
+		// First pass: replace {{ key }} with string-converted values.
+		// For map-valued args (e.g. item: {name: alice}), skip — they need
+		// field-level resolution in the second pass.
 		for key, val := range args {
-			if valStr, ok := val.(string); ok {
-				v = strings.ReplaceAll(v, fmt.Sprintf("{{ %s }}", key), valStr)
+			if _, isMap := val.(map[string]interface{}); isMap {
+				continue
+			}
+			v = strings.ReplaceAll(v, fmt.Sprintf("{{ %s }}", key), fmt.Sprintf("%v", val))
+		}
+		// Second pass: resolve {{ key.field }} for map-valued args.
+		// e.g. item: {name: alice, groups: [admin]} → {{ item.name }} → "alice"
+		for key, val := range args {
+			m, ok := val.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for fieldKey, fieldVal := range m {
+				placeholder := fmt.Sprintf("{{ %s.%s }}", key, fieldKey)
+				v = strings.ReplaceAll(v, placeholder, fmt.Sprintf("%v", fieldVal))
 			}
 		}
 		return v
@@ -165,4 +191,75 @@ func substitutePlaceholders(value interface{}, args map[string]interface{}) inte
 	default:
 		return v
 	}
+}
+
+// expandLoops replaces any step with a `loop` field into N concrete steps,
+// one per item. Each expanded step gets {{ item }} / {{ item.field }} and
+// optionally {{ index_var }} substituted into its config via the same
+// cloneStepAndSubstitute mechanism used by macros.
+func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
+	var expanded []Step
+
+	for _, step := range steps {
+		if step.Loop == nil {
+			expanded = append(expanded, step)
+			continue
+		}
+
+		// A step can't have both loop and use — macro with_items is the
+		// path for iterating over macro invocations.
+		if step.Use != "" {
+			return nil, diagnostic.PlaybookMacroError(pb.Filename,
+				"step cannot specify both 'loop' and 'use' (use macro with_items instead)",
+				string(pb.source))
+		}
+
+		if step.Loop.Items == nil {
+			return nil, diagnostic.PlaybookMacroError(pb.Filename,
+				"loop requires 'items' field",
+				string(pb.source))
+		}
+
+		items, ok := step.Loop.Items.([]interface{})
+		if !ok {
+			return nil, diagnostic.PlaybookMacroError(pb.Filename,
+				fmt.Sprintf("loop.items must be an array, got %T", step.Loop.Items),
+				string(pb.source))
+		}
+
+		originalName := step.Name
+		if originalName == "" {
+			originalName = "unnamed"
+		}
+
+		for i, rawItem := range items {
+			// Build the args map for substitution.
+			// Scalars → { "item": <value> }
+			// Maps    → { "item": <map> } (substitutePlaceholders handles {{ item.field }})
+			args := map[string]interface{}{
+				"item": rawItem,
+			}
+
+			// Index variable
+			if step.Loop.Index != "" {
+				args[step.Loop.Index] = i
+			}
+
+			// Clone and substitute
+			stepCopy, err := cloneStepAndSubstitute(step, args)
+			if err != nil {
+				return nil, diagnostic.PlaybookMacroError(pb.Filename,
+					fmt.Sprintf("failed to expand loop on step '%s': %v", originalName, err),
+					string(pb.source))
+			}
+
+			// Generate deterministic unique name
+			stepCopy.Name = fmt.Sprintf("%s (loop %d)", originalName, i)
+			stepCopy.Loop = nil // expanded step is no longer a loop
+
+			expanded = append(expanded, stepCopy)
+		}
+	}
+
+	return expanded, nil
 }

@@ -54,11 +54,20 @@ type Step struct {
 	Use       string                 `yaml:"use,omitempty"`
 	Args      map[string]interface{} `yaml:"args,omitempty"`
 	WithItems interface{}            `yaml:"with_items,omitempty"`
+	Loop      *LoopConfig            `yaml:"loop,omitempty"`
 	Targets   []string               `yaml:"targets,omitempty"`
 	DependsOn []string               `yaml:"depends_on,omitempty"`
 	When      string                 `yaml:"when,omitempty"`
 	Register  string                 `yaml:"register,omitempty"`
 	Config    map[string]interface{} `yaml:"config,omitempty"`
+}
+
+// LoopConfig configures step-level iteration. Each item is substituted into
+// the step's config as {{ item }} (for scalars) or {{ item.field }} (for maps).
+type LoopConfig struct {
+	Items interface{} `yaml:"items,omitempty"` // list of scalars or objects
+	Label string      `yaml:"label,omitempty"`  // {{ }} expr shown in plan output (defaults to item)
+	Index string      `yaml:"index,omitempty"`  // variable name for the 0-based index (e.g. "idx" → {{ idx }})
 }
 
 // LoadFromFile loads a playbook from a YAML file
@@ -321,6 +330,13 @@ func (s *Step) Validate() error {
 	}
 	if hasPlaybook && len(s.Config) > 0 {
 		return fmt.Errorf("step with 'playbook' cannot have a 'config' block")
+	}
+
+	if s.Loop != nil && s.Use != "" {
+		return fmt.Errorf("step cannot specify both 'loop' and 'use' (use macro with_items instead)")
+	}
+	if s.Loop != nil && s.Loop.Items == nil {
+		return fmt.Errorf("loop requires 'items' field")
 	}
 
 	if hasPlaybook {

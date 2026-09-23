@@ -234,3 +234,197 @@ steps:
 		})
 	}
 }
+
+func TestStepLoopExpansion(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr bool
+		errMsg  string
+		check   func(t *testing.T, pb *Playbook)
+	}{
+		{
+			name: "loop over scalar list",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - name: create-dir
+    module: file
+    loop:
+      items: ["/opt/app", "/opt/logs", "/opt/data"]
+    config:
+      path: "{{ item }}"
+      state: directory
+`,
+			check: func(t *testing.T, pb *Playbook) {
+				assert.Len(t, pb.Steps, 3)
+				assert.Equal(t, "create-dir (loop 0)", pb.Steps[0].Name)
+				assert.Equal(t, "/opt/app", pb.Steps[0].Config["path"])
+				assert.Equal(t, "/opt/logs", pb.Steps[1].Config["path"])
+				assert.Equal(t, "/opt/data", pb.Steps[2].Config["path"])
+				// Loop field should be cleared on expanded steps
+				assert.Nil(t, pb.Steps[0].Loop)
+			},
+		},
+		{
+			name: "loop over rich objects with field access",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - name: create-user
+    module: package
+    loop:
+      items:
+        - name: vim
+          state: present
+        - name: htop
+          state: absent
+    config:
+      name: "{{ item.name }}"
+      state: "{{ item.state }}"
+`,
+			check: func(t *testing.T, pb *Playbook) {
+				assert.Len(t, pb.Steps, 2)
+				assert.Equal(t, "vim", pb.Steps[0].Config["name"])
+				assert.Equal(t, "present", pb.Steps[0].Config["state"])
+				assert.Equal(t, "htop", pb.Steps[1].Config["name"])
+				assert.Equal(t, "absent", pb.Steps[1].Config["state"])
+			},
+		},
+		{
+			name: "loop with index variable",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - name: create-file
+    module: file
+    loop:
+      items: ["alpha", "beta", "gamma"]
+      index: idx
+    config:
+      path: "/tmp/file_{{ idx }}"
+      state: file
+      content: "{{ item }}"
+`,
+			check: func(t *testing.T, pb *Playbook) {
+				assert.Len(t, pb.Steps, 3)
+				assert.Equal(t, "/tmp/file_0", pb.Steps[0].Config["path"])
+				assert.Equal(t, "alpha", pb.Steps[0].Config["content"])
+				assert.Equal(t, "/tmp/file_2", pb.Steps[2].Config["path"])
+				assert.Equal(t, "gamma", pb.Steps[2].Config["content"])
+			},
+		},
+		{
+			name: "loop without items is an error",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - name: bad-loop
+    module: file
+    loop:
+      index: idx
+    config:
+      path: "/tmp/test"
+      state: file
+`,
+			wantErr: true,
+			errMsg:  "loop requires 'items' field",
+		},
+		{
+			name: "loop and use together is an error",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop
+  version: "1.0.0"
+targets:
+  - localhost
+macros:
+  my_macro:
+    steps:
+      - module: debug
+steps:
+  - use: my_macro
+    loop:
+      items: ["a", "b"]
+`,
+			wantErr: true,
+			errMsg:  "step cannot specify both 'loop' and 'use'",
+		},
+		{
+			name: "loop preserves when and depends_on",
+			yaml: `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: test-loop
+  version: "1.0.0"
+targets:
+  - localhost
+steps:
+  - name: setup
+    module: debug
+    config:
+      message: "setup"
+
+  - name: create-dir
+    module: file
+    when: "facts.os == 'Linux'"
+    depends_on: [setup]
+    loop:
+      items: ["/opt/a", "/opt/b"]
+    config:
+      path: "{{ item }}"
+      state: directory
+`,
+			check: func(t *testing.T, pb *Playbook) {
+				// 1 setup step + 2 loop-expanded steps
+				assert.Len(t, pb.Steps, 3)
+				assert.Equal(t, "facts.os == 'Linux'", pb.Steps[1].When)
+				assert.Equal(t, []string{"setup"}, pb.Steps[1].DependsOn)
+				assert.Equal(t, "facts.os == 'Linux'", pb.Steps[2].When)
+				assert.Equal(t, []string{"setup"}, pb.Steps[2].DependsOn)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pb, err := LoadFromBytes([]byte(tt.yaml))
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.errMsg)
+			} else {
+				require.NoError(t, err)
+				if tt.check != nil {
+					tt.check(t, pb)
+				}
+			}
+		})
+	}
+}

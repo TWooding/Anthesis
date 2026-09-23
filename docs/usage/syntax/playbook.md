@@ -100,6 +100,9 @@ Each step in a playbook follows this structure:
     - another-step
   when: "condition"                  # Optional: Run only if true
   register: result_variable          # Optional: Save result to variable
+  loop:                              # Optional: Iterate over a list of items
+    items: [...]                     #   List of scalars or objects
+    index: idx                       #   Optional: 0-based index variable name
   config:                            # Required: Module configuration
     # Module-specific options here
 ```
@@ -113,7 +116,90 @@ Each step in a playbook follows this structure:
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
+- `loop`: Optional iteration config (see [Loop Syntax](#loop-syntax) below)
 - `config`: Configuration specific to the chosen module
+
+## Loop Syntax
+
+The `loop` field lets you iterate a single step over a list of items. Each item is substituted into the step's `config` as `{{ item }}` (for scalars) or `{{ item.field }}` (for objects). Loop expansion happens at plan time — `anthesis plan` shows each expanded step individually.
+
+### Loop over scalars
+
+```yaml
+steps:
+  - name: create-directories
+    module: file
+    loop:
+      items: ["/opt/app", "/opt/logs", "/opt/data"]
+    config:
+      path: "{{ item }}"
+      state: directory
+```
+
+Expands to 3 steps, each creating one directory.
+
+### Loop over rich objects
+
+Items can be objects with named fields. Use `{{ item.field }}` to access them:
+
+```yaml
+steps:
+  - name: create-users
+    module: user
+    loop:
+      items:
+        - name: alice
+          groups: [admin, docker]
+          shell: /bin/bash
+        - name: bob
+          groups: [docker]
+          shell: /bin/false
+    config:
+      name: "{{ item.name }}"
+      groups: "{{ item.groups }}"
+      shell: "{{ item.shell }}"
+      state: present
+```
+
+### Loop with index
+
+Use `index` to access the 0-based iteration count:
+
+```yaml
+steps:
+  - name: create-numbered-files
+    module: file
+    loop:
+      items: ["alpha", "beta", "gamma"]
+      index: idx
+    config:
+      path: "/tmp/file_{{ idx }}"
+      state: file
+      content: "{{ item }}"
+```
+
+### Loop with `when`, `depends_on`, and `register`
+
+`when` and `depends_on` are inherited by every expanded step. `register` captures the result of the last iteration only — for aggregated results, use a `shell` step after the loop.
+
+```yaml
+steps:
+  - name: setup
+    module: debug
+    config:
+      message: "Starting setup"
+
+  - name: install-packages
+    module: package
+    when: "facts.os == 'Linux'"
+    depends_on: [setup]
+    loop:
+      items: [nginx, postgres, redis]
+    config:
+      packages:
+        - name: "{{ item }}"
+          state: present
+```
 
 ## Nested Playbook Calls
 
