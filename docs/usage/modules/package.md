@@ -15,9 +15,11 @@ The Package module manages software packages across different package managers a
   module: package
   targets: "all"
   config:
+    state: "present"                   # Optional: top-level default state for all packages
+    batch: true                        # Optional: batch checks and actions by state (fewer SSH round trips)
     packages:                           # Required: List of packages
       - name: "nginx"                   # Required: Package name
-        state: "present"                # Required: present, absent, latest, query
+        state: "present"                # Optional: present, absent, latest, query (overrides top-level state)
         version: "1.18.0"               # Optional: Specific version
         package_manager: "auto"         # Optional per-package override (same valid values as top level)
     update_cache: true                  # Optional: Update package cache before check/install
@@ -70,6 +72,50 @@ Use `query` with `register` + `when` for conditional logic:
       - name: nginx
         state: present
 ```
+
+## Top-Level State Default
+
+Set `state` at the config level to avoid repeating it on every package. Per-package `state` overrides the top-level default when present:
+
+```yaml
+- name: manage-packages
+  module: package
+  config:
+    state: present                      # default for all packages
+    packages:
+      - name: nginx                     # inherits present
+      - name: curl                      # inherits present
+      - name: telnet
+        state: absent                   # overrides to absent
+      - name: htop
+        state: latest                   # overrides to latest
+    update_cache: true
+```
+
+## Batch Mode
+
+Set `batch: true` to group packages by state and run one command per group instead of one per package. This reduces SSH round trips significantly for large package lists:
+
+- **Without batch** (default): N checks + up to N actions = up to 2N round trips
+- **With batch**: 1 batched check + 1 action per state group = ~3-4 round trips regardless of N
+
+```yaml
+- name: install-prerequisites
+  module: package
+  config:
+    state: present
+    batch: true
+    packages:
+      - name: rpm2cpio
+      - name: cpio
+      - name: curl
+      - name: wget
+      - name: ufw
+      - name: conntrack
+    update_cache: true
+```
+
+With `batch: true`, all 6 packages are checked in a single `dpkg-query` command and installed in a single `apt-get install -y pkg1 pkg2 pkg3...` command — 2 round trips instead of 12.
 
 ## Advanced Package Management
 

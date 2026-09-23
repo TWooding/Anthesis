@@ -32,6 +32,8 @@ type PackageConfig struct {
 // PackagesConfig for handling multiple packages
 type PackagesConfig struct {
 	Packages       []PackageConfig `yaml:"packages" json:"packages"`
+	State          string          `yaml:"state,omitempty" json:"state,omitempty"`              // top-level default state, overridden per-package
+	Batch          bool            `yaml:"batch,omitempty" json:"batch,omitempty"`               // batch checks and actions by state group (fewer SSH round trips)
 	UpdateCache    bool            `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
 	AllowRestart   bool            `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
 	PackageManager string          `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
@@ -135,13 +137,16 @@ func (p *PackageModule) Validate(config any) error {
 		return fmt.Errorf("packages list cannot be empty")
 	}
 
+	// Read top-level state default so per-package state can be optional
+	defaultState, _ := configMap["state"].(string)
+
 	for i, pkg := range packagesList {
 		pkgMap, ok := pkg.(map[string]interface{})
 		if !ok {
 			return fmt.Errorf("package %d must be a map", i)
 		}
 
-		if err := p.validateSinglePackage(pkgMap); err != nil {
+		if err := p.validateSinglePackage(pkgMap, defaultState); err != nil {
 			return fmt.Errorf("package %d: %w", i, err)
 		}
 	}
@@ -156,18 +161,25 @@ func (p *PackageModule) Validate(config any) error {
 		}
 	}
 
+	// Validate top-level state default if present
+	if stateVal, exists := configMap["state"].(string); exists && stateVal != "" {
+		validStates := []string{"present", "absent", "latest", "query"}
+		if !slices.Contains(validStates, stateVal) {
+			return fmt.Errorf("top-level state must be one of: %s", strings.Join(validStates, ", "))
+		}
+	}
+
 	return nil
 }
 
-func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}) error {
+func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}, defaultState string) error {
 	if _, err := module.ParseRequiredStringField("package", pkgMap, "name"); err != nil {
 		return err
 	}
 
-	state, err := module.ParseRequiredStringField("package", pkgMap, "state")
-	if err != nil {
-		return err
-	}
+	// Per-package state is optional when a top-level default exists.
+	// If neither is provided, fall back to "present".
+	state := resolvePackageState(pkgMap, defaultState)
 
 	validStates := []string{"present", "absent", "latest", "query"}
 	if !slices.Contains(validStates, state) {
@@ -233,6 +245,9 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 		return nil, fmt.Errorf("packages must be a list")
 	}
 
+	// Read top-level state default
+	defaultState, _ := configMap["state"].(string)
+
 	// query is read-only — report installation status without changing anything
 	allQuery := true
 	for _, pkg := range packagesList {
@@ -240,7 +255,8 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 		if !ok {
 			continue
 		}
-		if state, ok := pkgMap["state"].(string); ok && state != "query" {
+		state := resolvePackageState(pkgMap, defaultState)
+		if state != "query" {
 			allQuery = false
 			break
 		}
@@ -287,10 +303,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 			continue
 		}
 
-		state := "present"
-		if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
-			state = stateVal
-		}
+		state := resolvePackageState(pkgMap, defaultState)
 
 		// Check current installation status
 		installed := false
@@ -359,6 +372,10 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 
 	p.logger.Debug("Applying package module", "remote", hostCtx.IsRemote, "host", hostCtx.HostID)
 
+	// Read top-level state default and batch flag
+	defaultState, _ := configMap["state"].(string)
+	batch, _ := configMap["batch"].(bool)
+
 	changed := false
 	var results []string
 	pkgStatuses := make(map[string]bool) // per-package is_installed, for Details
@@ -388,6 +405,115 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		return nil, fmt.Errorf("packages must be a list")
 	}
 
+	// Batch path: group by state, run one check + one action per group
+	if batch {
+		allNames := make([]string, 0, len(packagesList))
+		for _, pkg := range packagesList {
+			pkgMap, ok := pkg.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if name, ok := pkgMap["name"].(string); ok {
+				allNames = append(allNames, name)
+			}
+		}
+
+		// Single batched check for all packages
+		installedMap, _ := p.batchCheckInstalled(ctx, hostCtx.Connection, packageManager, allNames)
+		for name, installed := range installedMap {
+			pkgStatuses[name] = installed
+		}
+
+		// Group by resolved state
+		groups := groupPackagesByState(packagesList, defaultState)
+
+		for state, names := range groups {
+			switch state {
+			case "query":
+				for _, name := range names {
+					status := "not installed"
+					if pkgStatuses[name] {
+						status = "installed"
+					}
+					results = append(results, fmt.Sprintf("Package %s is %s", name, status))
+				}
+
+			case "present":
+				var toInstall []string
+				for _, name := range names {
+					if !pkgStatuses[name] {
+						toInstall = append(toInstall, name)
+					}
+				}
+				if len(toInstall) > 0 {
+					_, err := p.batchInstall(ctx, hostCtx.Connection, packageManager, toInstall, globalOptions, hostCtx.Escalation)
+					if err != nil {
+						return nil, err
+					}
+					changed = true
+					results = append(results, fmt.Sprintf("Installed packages: %s", strings.Join(toInstall, ", ")))
+				}
+
+			case "absent":
+				var toRemove []string
+				for _, name := range names {
+					if pkgStatuses[name] {
+						toRemove = append(toRemove, name)
+					}
+				}
+				if len(toRemove) > 0 {
+					_, err := p.batchRemove(ctx, hostCtx.Connection, packageManager, toRemove, globalOptions, hostCtx.Escalation)
+					if err != nil {
+						return nil, err
+					}
+					changed = true
+					results = append(results, fmt.Sprintf("Removed packages: %s", strings.Join(toRemove, ", ")))
+				}
+
+			case "latest":
+				// For latest, batch install if missing then batch upgrade
+				var toInstall, toUpgrade []string
+				for _, name := range names {
+					if !pkgStatuses[name] {
+						toInstall = append(toInstall, name)
+					} else {
+						toUpgrade = append(toUpgrade, name)
+					}
+				}
+				if len(toInstall) > 0 {
+					_, err := p.batchInstall(ctx, hostCtx.Connection, packageManager, toInstall, globalOptions, hostCtx.Escalation)
+					if err != nil {
+						return nil, err
+					}
+					changed = true
+					results = append(results, fmt.Sprintf("Installed packages: %s", strings.Join(toInstall, ", ")))
+				}
+				for _, name := range toUpgrade {
+					_, _ = p.upgradePackage(ctx, hostCtx.Connection, packageManager, name, globalOptions, hostCtx.Escalation)
+				}
+			}
+		}
+
+		message := "No changes required"
+		if changed {
+			message = strings.Join(results, "; ")
+		}
+
+		return &module.ApplyResult{
+			Changed: changed,
+			Message: message,
+			Changes: results,
+			Details: map[string]interface{}{
+				"package_manager":  packageManager,
+				"host":             hostCtx.HostID,
+				"results":          results,
+				"packages_status":  pkgStatuses,
+				"batched":          true,
+			},
+		}, nil
+	}
+
+	// Per-package path (existing behavior, with top-level state default)
 	for _, pkg := range packagesList {
 		pkgMap, ok := pkg.(map[string]interface{})
 		if !ok {
@@ -399,12 +525,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 			return nil, fmt.Errorf("package name is required")
 		}
 
-		state := "present"
-		if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
-			state = stateVal
-		}
-
-		// query is read-only — check status and skip action
+		state := resolvePackageState(pkgMap, defaultState)
 		if state == "query" {
 			installed, _ := p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
 			pkgStatuses[name] = installed
@@ -627,5 +748,146 @@ func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Conne
 		return false, fmt.Errorf("upgrade failed: %s (stderr: %s)", res.Stdout, res.Stderr)
 	}
 
+	return true, nil
+}
+
+// resolvePackageState returns the effective state for a package, falling back
+// to the top-level default when the per-package state is empty.
+func resolvePackageState(pkgMap map[string]interface{}, defaultState string) string {
+	if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
+		return stateVal
+	}
+	if defaultState != "" {
+		return defaultState
+	}
+	return "present"
+}
+
+// groupPackagesByState resolves each package's effective state (using the
+// top-level default) and groups package names by state.
+func groupPackagesByState(packagesList []interface{}, defaultState string) map[string][]string {
+	groups := make(map[string][]string)
+	for _, pkg := range packagesList {
+		pkgMap, ok := pkg.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, ok := pkgMap["name"].(string)
+		if !ok {
+			continue
+		}
+		state := resolvePackageState(pkgMap, defaultState)
+		groups[state] = append(groups[state], name)
+	}
+	return groups
+}
+
+// batchCheckInstalled checks installation status for all packages in one
+// command per package manager. Returns a map of package name → installed.
+func (p *PackageModule) batchCheckInstalled(ctx context.Context, conn connector.Connection, packageManager string, names []string) (map[string]bool, error) {
+	statuses := make(map[string]bool)
+	if len(names) == 0 {
+		return statuses, nil
+	}
+
+	// Build a single command that checks all packages at once.
+	joined := strings.Join(names, " ")
+	var cmd string
+
+	switch packageManager {
+	case "apt":
+		cmd = fmt.Sprintf("dpkg-query -W -f='${Package} ${Status}\\n' %s 2>/dev/null || true", joined)
+	case "yum", "dnf":
+		cmd = fmt.Sprintf("rpm -q %s 2>/dev/null || true", joined)
+	case "pacman":
+		cmd = fmt.Sprintf("pacman -Q %s 2>/dev/null || true", joined)
+	case "zypper":
+		cmd = fmt.Sprintf("zypper search --installed-only %s 2>/dev/null || true", joined)
+	case "brew":
+		cmd = fmt.Sprintf("brew list %s 2>/dev/null || true", joined)
+	default:
+		for _, name := range names {
+			installed, err := p.isPackageInstalled(ctx, conn, packageManager, name)
+			if err == nil {
+				statuses[name] = installed
+			}
+		}
+		return statuses, nil
+	}
+
+	res, err := conn.ExecuteCommand(ctx, cmd)
+	if err != nil {
+		for _, name := range names {
+			installed, ferr := p.isPackageInstalled(ctx, conn, packageManager, name)
+			if ferr == nil {
+				statuses[name] = installed
+			}
+		}
+		return statuses, nil
+	}
+
+	output := res.Stdout
+	for _, name := range names {
+		found := false
+		for _, line := range strings.Split(output, "\n") {
+			if strings.Contains(line, name) {
+				found = true
+				lower := strings.ToLower(line)
+				if strings.Contains(lower, "install ok installed") ||
+					(strings.Contains(lower, "installed") && !strings.Contains(lower, "not installed") &&
+						!strings.Contains(lower, "no packages found") && !strings.Contains(lower, "not found")) {
+					statuses[name] = true
+				}
+				break
+			}
+		}
+		if !found {
+			statuses[name] = false
+		}
+		if _, exists := statuses[name]; !exists {
+			statuses[name] = false
+		}
+	}
+
+	return statuses, nil
+}
+
+// batchInstall installs all packages in one command.
+func (p *PackageModule) batchInstall(ctx context.Context, conn connector.Connection, packageManager string, names []string, options []string, escConfig connector.EscalationConfig) (bool, error) {
+	if len(names) == 0 {
+		return false, nil
+	}
+	joined := strings.Join(names, " ")
+	cmd, err := getPackageCommand(packageManager, "install", joined, options)
+	if err != nil {
+		return false, err
+	}
+	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	if err != nil {
+		return false, fmt.Errorf("failed to batch install packages: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return false, fmt.Errorf("batch install failed: %s (stderr: %s)", res.Stdout, res.Stderr)
+	}
+	return true, nil
+}
+
+// batchRemove removes all packages in one command.
+func (p *PackageModule) batchRemove(ctx context.Context, conn connector.Connection, packageManager string, names []string, options []string, escConfig connector.EscalationConfig) (bool, error) {
+	if len(names) == 0 {
+		return false, nil
+	}
+	joined := strings.Join(names, " ")
+	cmd, err := getPackageCommand(packageManager, "remove", joined, options)
+	if err != nil {
+		return false, err
+	}
+	res, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
+	if err != nil {
+		return false, fmt.Errorf("failed to batch remove packages: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return false, fmt.Errorf("batch remove failed: %s (stderr: %s)", res.Stdout, res.Stderr)
+	}
 	return true, nil
 }
