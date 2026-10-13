@@ -1624,7 +1624,7 @@ steps:
                     if (result.error) {
                         alert('Error: ' + formatError(result.error));
                     } else {
-                        alert(result.message || 'Inventory imported successfully.');
+                        alert([result.message || 'Inventory imported successfully.', ...(result.warnings || [])].join('\n\n'));
                         closeModal();
                         loadInventory();
                     }
@@ -2218,7 +2218,7 @@ steps:
                     if (result.error) {
                         alert('Error: ' + formatError(result.error));
                     } else {
-                        alert(result.message);
+                        alert([result.message, ...(result.warnings || [])].join('\n\n'));
                         closeModal();
                         const selector = document.getElementById('selector-filter').value.trim();
                         loadInventory(selector);
@@ -2382,6 +2382,7 @@ steps:
                     if (result.error) {
                         alert('Error: ' + formatError(result.error));
                     } else {
+                        if (result.warnings) alert(result.warnings.join('\n\n'));
                         closeModal();
                         const selector = document.getElementById('selector-filter').value.trim();
                         loadInventory(selector);

@@ -1024,6 +1024,7 @@ func (s *Server) ImportInventory(c *gin.Context) {
 	imported := 0
 	updated := 0
 	skipped := 0
+	credsCleared := []string{}
 
 	for _, config := range configs {
 		for _, host := range config.Hosts {
@@ -1071,7 +1072,8 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				continue
 			}
 
-			creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, host.Password, host.SudoPassword, storedCreds)
+			target := hostTarget{ID: host.ID, Address: address, Port: port, ConnectorType: host.ConnectorType, SSHJump: sshJumpJSON}
+			creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, host.Password, host.SudoPassword, storedCreds, target)
 			if err != nil {
 				s.logger.Error("Failed to process host credentials during inventory import", "host_id", host.ID, "error", err)
 				skipped++
@@ -1088,6 +1090,9 @@ func (s *Server) ImportInventory(c *gin.Context) {
 					continue
 				}
 				updated++
+				if creds.Cleared {
+					credsCleared = append(credsCleared, host.ID)
+				}
 			} else {
 				// Insert new host
 				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
@@ -1144,12 +1149,17 @@ func (s *Server) ImportInventory(c *gin.Context) {
 	}
 
 	s.logger.Info("Inventory imported from YAML file", "file", header.Filename, "imported", imported, "updated", updated, "skipped", skipped)
-	c.JSON(http.StatusOK, gin.H{
-		"message":  fmt.Sprintf("Inventory import complete: %d imported, %d updated, %d skipped", imported, updated, skipped),
-		"imported": imported,
-		"updated":  updated,
-		"skipped":  skipped,
-	})
+	resp := gin.H{
+		"message":             fmt.Sprintf("Inventory import complete: %d imported, %d updated, %d skipped", imported, updated, skipped),
+		"imported":            imported,
+		"updated":             updated,
+		"skipped":             skipped,
+		"credentials_cleared": credsCleared,
+	}
+	if len(credsCleared) > 0 {
+		resp["warnings"] = []string{credentialsClearedWarning + " Affected hosts: " + strings.Join(credsCleared, ", ")}
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // getPlaybook retrieves a single playbook
@@ -1916,9 +1926,10 @@ func (s *Server) buildGroupSummary() []gin.H {
 func (s *Server) getStoredHostCredentials(hostID string) (*credentialRecord, error) {
 	var creds credentialRecord
 	err := s.db.QueryRow(
-		"SELECT COALESCE(ssh_password_enc, ''), sudo_password_enc, ssh_password_hash, sudo_password_hash FROM hosts WHERE id = ?",
+		"SELECT id, address, port, COALESCE(connector_type, ''), COALESCE(ssh_jump, ''), COALESCE(ssh_password_enc, ''), sudo_password_enc, ssh_password_hash, sudo_password_hash FROM hosts WHERE id = ?",
 		hostID,
-	).Scan(&creds.Password, &creds.SudoPassword, &creds.PasswordHash, &creds.SudoPasswordHash)
+	).Scan(&creds.Target.ID, &creds.Target.Address, &creds.Target.Port, &creds.Target.ConnectorType, &creds.Target.SSHJump,
+		&creds.Password, &creds.SudoPassword, &creds.PasswordHash, &creds.SudoPasswordHash)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1928,12 +1939,12 @@ func (s *Server) getStoredHostCredentials(hostID string) (*credentialRecord, err
 	return &creds, nil
 }
 
-func (s *Server) resolveHostCredentialWriteValues(hostID, incomingPassword, incomingSudo string) (credentialWriteValues, error) {
+func (s *Server) resolveHostCredentialWriteValues(hostID string, target hostTarget, incomingPassword, incomingSudo string) (credentialWriteValues, error) {
 	existing, err := s.getStoredHostCredentials(hostID)
 	if err != nil {
 		return credentialWriteValues{}, err
 	}
-	return resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, incomingPassword, incomingSudo, existing)
+	return resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, incomingPassword, incomingSudo, existing, target)
 }
 
 // addHost adds a new host to the inventory
@@ -1981,7 +1992,8 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	if storedCreds != nil {
-		creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, storedCreds)
+		target := hostTarget{ID: req.ID, Address: req.Address, Port: req.Port, ConnectorType: req.ConnectorType, SSHJump: req.SSHJump}
+		creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, storedCreds, target)
 		if err != nil {
 			s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -1998,16 +2010,25 @@ func (s *Server) AddHost(c *gin.Context) {
 		}
 		s.logger.Info("Host updated (idempotent operation)", "id", req.ID)
 
+		// Drop the cached connection/resolved address so the new target is used.
+		if err := s.executor.CloseConnection(req.ID); err != nil {
+			s.logger.Warn("Failed to close cached connection for updated host", "host_id", req.ID, "error", err)
+		}
+
 		// Reload inventory from database to reflect changes
 		if err := s.loadDatabaseHostsIntoInventory(); err != nil {
 			s.logger.Error("Failed to reload database hosts", "error", err)
 		}
 
-		c.JSON(http.StatusOK, gin.H{"message": "Host updated successfully", "id": req.ID})
+		resp := gin.H{"message": "Host updated successfully", "id": req.ID}
+		if warnings := hostWriteWarnings(req.AuthMethod, creds); len(warnings) > 0 {
+			resp["warnings"] = warnings
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 
-	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, nil)
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, nil, hostTarget{})
 	if err != nil {
 		s.logger.Error("Failed to process host credentials", "id", req.ID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -2072,7 +2093,7 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		updateID = req.ID
 	}
 
-	creds, err := s.resolveHostCredentialWriteValues(id, req.Password, req.SudoPassword)
+	creds, err := s.resolveHostCredentialWriteValues(id, hostTarget{ID: updateID, Address: req.Address, Port: req.Port, ConnectorType: req.ConnectorType, SSHJump: req.SSHJump}, req.Password, req.SudoPassword)
 	if err != nil {
 		s.logger.Error("Failed to resolve host credentials", "host_id", id, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
@@ -2098,7 +2119,7 @@ func (s *Server) UpdateHost(c *gin.Context) {
 	}
 
 	resp := gin.H{"message": "Host updated successfully"}
-	if warnings := getConfigurationWarnings(req.AuthMethod); len(warnings) > 0 {
+	if warnings := hostWriteWarnings(req.AuthMethod, creds); len(warnings) > 0 {
 		resp["warnings"] = warnings
 	}
 	c.JSON(http.StatusOK, resp)
@@ -2314,7 +2335,7 @@ func (s *Server) AddHostRange(c *gin.Context) {
 	tagsBytes, _ := json.Marshal(tagMap)
 	tagsJSON := string(tagsBytes)
 
-	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, nil)
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, nil, hostTarget{})
 	if err != nil {
 		s.logger.Error("Failed to process host range credentials", "range_prefix", req.Prefix, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host range credentials"})
@@ -2370,6 +2391,16 @@ func getConfigurationWarnings(authMethod string) []string {
 		return []string{"Warning: auth_method \"password\" is less secure and enables the unsafe password mode. Use SSH key/agent or external secrets where possible; passwords are encrypted at rest but decrypted at runtime."}
 	}
 	return nil
+}
+
+// hostWriteWarnings combines auth-method warnings with a notice when stored
+// credentials were dropped because the connection target changed.
+func hostWriteWarnings(authMethod string, creds credentialWriteValues) []string {
+	warnings := getConfigurationWarnings(authMethod)
+	if creds.Cleared {
+		warnings = append(warnings, credentialsClearedWarning)
+	}
+	return warnings
 }
 
 func (s *Server) UpdateHostRange(c *gin.Context) {
@@ -2488,11 +2519,29 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	}
 
 	updated := 0
+	credsCleared := 0
 	for hostID := range newIDs {
-		creds, credErr := s.resolveHostCredentialWriteValues(hostID, req.Password, req.SudoPassword)
+		existing, credErr := s.getStoredHostCredentials(hostID)
+		if credErr != nil {
+			s.logger.Error("Failed to load credentials for host in range", "host_id", hostID, "error", credErr)
+			continue
+		}
+		// Range updates don't touch address or ssh_jump, so only port and
+		// connector type can move the target.
+		target := hostTarget{ID: hostID, Port: req.Port, ConnectorType: req.ConnectorType}
+		if existing != nil {
+			target.Address, target.SSHJump = existing.Target.Address, existing.Target.SSHJump
+		}
+		creds, credErr := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, existing, target)
 		if credErr != nil {
 			s.logger.Error("Failed to resolve credentials for host in range", "host_id", hostID, "error", credErr)
 			continue
+		}
+		if creds.Cleared {
+			credsCleared++
+		}
+		if err := s.executor.CloseConnection(hostID); err != nil {
+			s.logger.Warn("Failed to close cached connection for host in range", "host_id", hostID, "error", err)
 		}
 
 		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -2528,10 +2577,14 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 	}
 
 	s.logger.Info("Host range updated", "range", rangeID, "updated", updated)
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"message": fmt.Sprintf("Host range updated: %d hosts modified", updated),
 		"updated": updated,
-	})
+	}
+	if credsCleared > 0 {
+		resp["warnings"] = []string{fmt.Sprintf("%s Affected hosts: %d", credentialsClearedWarning, credsCleared)}
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // DeleteHostRange deletes all hosts in a range from the database

@@ -7,16 +7,54 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"golang.org/x/crypto/bcrypt"
 )
 
 const credentialCipherPrefix = "enc:v1:"
 
+// hostTarget is where a host's stored credentials get sent. Credentials are
+// bound to it: if the target changes and no new password is supplied, the
+// stored credentials are dropped, so whoever can edit the inventory can't
+// point a host at their own machine and harvest the password.
+type hostTarget struct {
+	ID            string // also dialled as a hostname before Address (executor)
+	Address       string
+	Port          int
+	ConnectorType string
+	SSHJump       string // JSON list of hops; only host:port matters
+}
+
+func (t hostTarget) normalized() hostTarget {
+	t.ID = strings.TrimSpace(t.ID)
+	t.Address = strings.ToLower(strings.TrimSpace(t.Address))
+	t.ConnectorType = strings.ToLower(strings.TrimSpace(t.ConnectorType))
+	if t.ConnectorType == "" {
+		t.ConnectorType = "ssh"
+	}
+
+	// Unparsable JSON means no hops, same as loadDatabaseHostsIntoInventory.
+	var hops []inventory.SSHHop
+	_ = json.Unmarshal([]byte(t.SSHJump), &hops)
+	parts := make([]string, len(hops))
+	for i, h := range hops {
+		port := h.Port
+		if port == 0 {
+			port = 22
+		}
+		parts[i] = fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(h.Host)), port)
+	}
+	t.SSHJump = strings.Join(parts, ",")
+	return t
+}
+
 type credentialRecord struct {
+	Target           hostTarget
 	Password         string
 	SudoPassword     sql.NullString
 	PasswordHash     sql.NullString
@@ -28,7 +66,12 @@ type credentialWriteValues struct {
 	SudoPassword     sql.NullString
 	PasswordHash     sql.NullString
 	SudoPasswordHash sql.NullString
+	// Cleared reports that stored credentials were dropped because the
+	// connection target changed without a new password.
+	Cleared bool
 }
+
+const credentialsClearedWarning = "Stored password(s) were cleared because the host's connection target (id, address, port, connector or jump hosts) changed. Re-enter them to keep using password authentication."
 
 func deriveCredentialKey(secret string) [32]byte {
 	// SHA-256 output is 32 bytes, which maps directly to AES-256 key size.
@@ -114,8 +157,17 @@ func hashCredential(plain string) (sql.NullString, error) {
 	return sql.NullString{String: string(hash), Valid: true}, nil
 }
 
-func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, incomingSudo string, existing *credentialRecord) (credentialWriteValues, error) {
+func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, incomingSudo string, existing *credentialRecord, target hostTarget) (credentialWriteValues, error) {
 	out := credentialWriteValues{}
+
+	if existing != nil && existing.Target.normalized() != target.normalized() {
+		// Treat as a new host: only freshly supplied credentials are kept.
+		out.Cleared = incomingPassword == "" && (existing.Password != "" || existing.SudoPassword.String != "")
+		if out.Cleared && l != nil {
+			l.Warn("Host connection target changed; stored credentials cleared", "host_id", existing.Target.ID, "new_host_id", target.ID)
+		}
+		existing = nil
+	}
 
 	currentPassword := ""
 	currentSudo := ""
