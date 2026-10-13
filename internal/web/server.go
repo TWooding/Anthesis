@@ -175,6 +175,10 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		panic(err) // In production, handle this better
 	}
 
+	if err := sealStoredJumpHosts(db, cfg.Get().CredentialSecret); err != nil {
+		logger.Error("Failed to encrypt stored jump host passwords", "error", err)
+	}
+
 	// Clean up stale executions from previous server shutdowns
 	if err := server.cleanupStaleExecutions(); err != nil {
 		logger.Warn("Failed to cleanup stale executions", "error", err)
@@ -1083,6 +1087,15 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				skipped++
 				continue
 			}
+			storedJump := ""
+			if storedCreds != nil {
+				storedJump = storedCreds.Target.SSHJump
+			}
+			if sshJumpJSON, err = sealJumpHosts(s.config.Get().CredentialSecret, sshJumpJSON, storedJump); err != nil {
+				s.logger.Error("Failed to process jump host credentials during inventory import", "host_id", host.ID, "error", err)
+				skipped++
+				continue
+			}
 
 			if storedCreds != nil {
 				// Host exists — update it
@@ -1564,7 +1577,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 		// Determine overall status for the range
 		status := s.getRangeStatus(groupHosts)
 
-		sshJumpBytes, _ := json.Marshal(rep.SSHJump)
+		sshJumpJSON := redactJumpHosts(rep.SSHJump)
 
 		result = append(result, gin.H{
 			"type":           "range",
@@ -1583,7 +1596,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 			"has_password":   rep.Password != "",
 			"groups":         strings.Join(rep.Groups, ","),
 			"connector_type": rep.ConnectorType,
-			"ssh_jump":       string(sshJumpBytes),
+			"ssh_jump":       sshJumpJSON,
 			"metadata":       string(metadataBytes),
 			"tags":           string(tagsBytes),
 			"source":         source,
@@ -1625,7 +1638,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				hStatus := s.getRangeStatus(rangeSubgroup)
 				hAddressPattern := s.detectAddressPattern(rangeSubgroup)
 
-				hSSHJumpBytes, _ := json.Marshal(rep.SSHJump)
+				hSSHJump := redactJumpHosts(rep.SSHJump)
 
 				result = append(result, gin.H{
 					"type":           "range",
@@ -1642,7 +1655,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"has_password":   rep.Password != "",
 					"groups":         strings.Join(rep.Groups, ","),
 					"connector_type": rep.ConnectorType,
-					"ssh_jump":       string(hSSHJumpBytes),
+					"ssh_jump":       hSSHJump,
 					"metadata":       string(hMetaBytes),
 					"tags":           string(hTagsBytes),
 					"source":         hSource,
@@ -1667,7 +1680,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				// Get actual status from in-memory cache or database
 				status := s.getHostStatus(host.ID)
 
-				sshJumpBytes, _ := json.Marshal(host.SSHJump)
+				sshJumpJSON := redactJumpHosts(host.SSHJump)
 
 				result = append(result, gin.H{
 					"type":           "host",
@@ -1682,7 +1695,7 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 					"metadata":       metadataStr,
 					"tags":           tagsStr,
 					"connector_type": host.ConnectorType,
-					"ssh_jump":       string(sshJumpBytes),
+					"ssh_jump":       sshJumpJSON,
 					"status":         status,
 					"source":         source,
 				})
@@ -1943,14 +1956,6 @@ func (s *Server) getStoredHostCredentials(hostID string) (*credentialRecord, err
 	return &creds, nil
 }
 
-func (s *Server) resolveHostCredentialWriteValues(hostID string, target hostTarget, incomingPassword, incomingSudo string) (credentialWriteValues, error) {
-	existing, err := s.getStoredHostCredentials(hostID)
-	if err != nil {
-		return credentialWriteValues{}, err
-	}
-	return resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, incomingPassword, incomingSudo, existing, target)
-}
-
 // addHost adds a new host to the inventory
 func (s *Server) AddHost(c *gin.Context) {
 	var req struct {
@@ -1995,6 +2000,16 @@ func (s *Server) AddHost(c *gin.Context) {
 		return
 	}
 
+	storedJump := ""
+	if storedCreds != nil {
+		storedJump = storedCreds.Target.SSHJump
+	}
+	sshJump, err := sealJumpHosts(s.config.Get().CredentialSecret, req.SSHJump, storedJump)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	if storedCreds != nil {
 		target := hostTarget{ID: req.ID, Address: req.Address, Port: req.Port, ConnectorType: req.ConnectorType, SSHJump: req.SSHJump}
 		creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, storedCreds, target)
@@ -2006,7 +2021,7 @@ func (s *Server) AddHost(c *gin.Context) {
 
 		// Host exists, update it (UPSERT pattern for idempotency)
 		_, err = s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.ID)
+			req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, sshJump, req.ID)
 		if err != nil {
 			s.logger.Error("Failed to update host", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -2042,7 +2057,7 @@ func (s *Server) AddHost(c *gin.Context) {
 	// Host doesn't exist, create new one
 	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.ID, req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump)
+		req.ID, req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, sshJump)
 	if err != nil {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
@@ -2097,15 +2112,31 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		updateID = req.ID
 	}
 
-	creds, err := s.resolveHostCredentialWriteValues(id, hostTarget{ID: updateID, Address: req.Address, Port: req.Port, ConnectorType: req.ConnectorType, SSHJump: req.SSHJump}, req.Password, req.SudoPassword)
+	existing, err := s.getStoredHostCredentials(id)
+	if err != nil {
+		s.logger.Error("Failed to load host credentials", "host_id", id, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
+		return
+	}
+	target := hostTarget{ID: updateID, Address: req.Address, Port: req.Port, ConnectorType: req.ConnectorType, SSHJump: req.SSHJump}
+	creds, err := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, existing, target)
 	if err != nil {
 		s.logger.Error("Failed to resolve host credentials", "host_id", id, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process host credentials"})
 		return
 	}
+	storedJump := ""
+	if existing != nil {
+		storedJump = existing.Target.SSHJump
+	}
+	sshJump, err := sealJumpHosts(s.config.Get().CredentialSecret, req.SSHJump, storedJump)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	_, err = s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		updateID, req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.Status, id)
+		updateID, req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, sshJump, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})

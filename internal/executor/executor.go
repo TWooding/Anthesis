@@ -764,7 +764,14 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 					hopConfig.Port = 22
 				}
 				hopConfig.User = jump.User
-				hopConfig.Password = jump.Password
+				if jump.Password != "" {
+					// Stored encrypted by the web UI; plaintext (YAML inventories) passes through.
+					if dec, err := crypto.DecryptCredential(host.CredentialKey, jump.Password); err != nil {
+						e.logger.Warn("Failed to decrypt jump host password", "host", host.ID, "jump", jump.Host, "error", err)
+					} else {
+						hopConfig.Password = dec
+					}
+				}
 				hopConfig.AuthMethod = jump.AuthMethod
 				hopConfig.PrivateKeyPath = jump.KeyFile
 				if jump.KeyFile != "" {

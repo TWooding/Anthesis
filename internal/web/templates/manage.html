@@ -1810,7 +1810,7 @@ steps:
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
-                        <input type="password" value="${hop.password || ''}" oninput="updateSshHop(${index}, 'password', this.value)" placeholder="Jump Host Password" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="password" value="${hop.password || ''}" oninput="updateSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
                 } else if (hop.auth_method === 'key') {
                     html += `
@@ -1917,7 +1917,7 @@ steps:
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
-                        <input type="password" value="${hop.password || ''}" oninput="updateRangeSshHop(${index}, 'password', this.value)" placeholder="Jump Host Password" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="password" value="${hop.password || ''}" oninput="updateRangeSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
                 } else if (hop.auth_method === 'key') {
                     html += `

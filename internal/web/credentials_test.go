@@ -2,13 +2,63 @@ package web
 
 import (
 	"database/sql"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/web/database"
 )
 
-// Legacy databases: password hash columns are dropped, encrypted passwords kept.
+const testSecret = "0123456789abcdef0123456789abcdef"
+
+func hopsOf(t *testing.T, s string) []inventory.SSHHop {
+	t.Helper()
+	var hops []inventory.SSHHop
+	if err := json.Unmarshal([]byte(s), &hops); err != nil {
+		t.Fatal(err)
+	}
+	return hops
+}
+
+// Jump-host passwords are encrypted at rest, never returned by the API, kept
+// when re-saved blank, and not carried over to a different hop.
+func TestJumpHostPasswords(t *testing.T) {
+	stored, err := sealJumpHosts(testSecret, `[{"host":"bastion","user":"ops","password":"hunter2"}]`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored, "hunter2") || !strings.Contains(stored, credentialCipherPrefix) {
+		t.Fatalf("hop password not encrypted: %s", stored)
+	}
+	if dec, _ := decryptCredential(testSecret, hopsOf(t, stored)[0].Password); dec != "hunter2" {
+		t.Fatalf("round trip: %q", dec)
+	}
+
+	view := redactJumpHosts(hopsOf(t, stored))
+	if strings.Contains(view, credentialCipherPrefix) || !strings.Contains(view, `"has_password":true`) {
+		t.Fatalf("API view leaks password: %s", view)
+	}
+
+	// UI sends the redacted view back unchanged: password must be kept.
+	kept, err := sealJumpHosts(testSecret, view, stored)
+	if err != nil || hopsOf(t, kept)[0].Password != hopsOf(t, stored)[0].Password {
+		t.Fatalf("blank hop password not kept: %s (%v)", kept, err)
+	}
+
+	// Same user, different hop host: must not inherit the password.
+	moved, _ := sealJumpHosts(testSecret, `[{"host":"evil","user":"ops"}]`, stored)
+	if hopsOf(t, moved)[0].Password != "" {
+		t.Fatalf("hop password followed hop to new host: %s", moved)
+	}
+
+	if _, err := sealJumpHosts(testSecret, `not json`, ""); err == nil {
+		t.Fatal("invalid ssh_jump accepted")
+	}
+}
+
+// Legacy databases: hash columns are dropped and plaintext hop passwords sealed.
 func TestHostCredentialMigrations(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -22,8 +72,8 @@ func TestHostCredentialMigrations(t *testing.T) {
 		created_at DATETIME, updated_at DATETIME)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO hosts (id, address, port, ssh_password_enc, ssh_password_hash)
-		VALUES ('h1', '10.0.0.1', 22, 'enc:v1:x', '$2a$10$hash')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO hosts (id, address, port, ssh_password_enc, ssh_password_hash, ssh_jump)
+		VALUES ('h1', '10.0.0.1', 22, 'enc:v1:x', '$2a$10$hash', '[{"host":"b","password":"plain"}]')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,17 +81,23 @@ func TestHostCredentialMigrations(t *testing.T) {
 		if err := database.InitDB(db, logger.New()); err != nil {
 			t.Fatalf("InitDB run %d: %v", i, err)
 		}
+		if err := sealStoredJumpHosts(db, testSecret); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if _, err := db.Exec("SELECT ssh_password_hash FROM hosts"); err == nil {
 		t.Fatal("ssh_password_hash column still present")
 	}
-	var enc string
-	if err := db.QueryRow("SELECT ssh_password_enc FROM hosts WHERE id = 'h1'").Scan(&enc); err != nil {
+	var enc, jump string
+	if err := db.QueryRow("SELECT ssh_password_enc, ssh_jump FROM hosts WHERE id = 'h1'").Scan(&enc, &jump); err != nil {
 		t.Fatal(err)
 	}
 	if enc != "enc:v1:x" {
 		t.Fatalf("encrypted password lost: %q", enc)
+	}
+	if dec, _ := decryptCredential(testSecret, hopsOf(t, jump)[0].Password); dec != "plain" || strings.Contains(jump, `"plain"`) {
+		t.Fatalf("hop password not sealed: %s", jump)
 	}
 }
 

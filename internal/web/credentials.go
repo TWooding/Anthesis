@@ -42,14 +42,19 @@ func (t hostTarget) normalized() hostTarget {
 	_ = json.Unmarshal([]byte(t.SSHJump), &hops)
 	parts := make([]string, len(hops))
 	for i, h := range hops {
-		port := h.Port
-		if port == 0 {
-			port = 22
-		}
-		parts[i] = fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(h.Host)), port)
+		parts[i] = hopKey(h)
 	}
 	t.SSHJump = strings.Join(parts, ",")
 	return t
+}
+
+// hopKey identifies where a jump hop connects to.
+func hopKey(h inventory.SSHHop) string {
+	port := h.Port
+	if port == 0 {
+		port = 22
+	}
+	return fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSpace(h.Host)), port)
 }
 
 type credentialRecord struct {
@@ -137,6 +142,114 @@ func decryptCredential(secret, stored string) (string, error) {
 	}
 
 	return string(plain), nil
+}
+
+// sealJumpHosts prepares the ssh_jump JSON for storage: passwords supplied in
+// incoming are encrypted, and a hop sent without a password keeps the stored
+// one only if its host, port and user are unchanged (same binding rule as the
+// host's own credentials). Legacy plaintext hop passwords get encrypted.
+func sealJumpHosts(secret, incoming, stored string) (string, error) {
+	if strings.TrimSpace(incoming) == "" {
+		return "", nil
+	}
+	var hops, old []inventory.SSHHop
+	if err := json.Unmarshal([]byte(incoming), &hops); err != nil {
+		return "", fmt.Errorf("invalid ssh_jump JSON: %w", err)
+	}
+	_ = json.Unmarshal([]byte(stored), &old) // unreadable stored hops just aren't carried over
+
+	sameHop := func(a, b inventory.SSHHop) bool {
+		return hopKey(a) == hopKey(b) && strings.TrimSpace(a.User) == strings.TrimSpace(b.User)
+	}
+
+	for i := range hops {
+		h := &hops[i]
+		if h.Password == "" {
+			for _, o := range old {
+				if sameHop(*h, o) {
+					h.Password = o.Password
+					break
+				}
+			}
+			if h.Password == "" || strings.HasPrefix(h.Password, credentialCipherPrefix) {
+				continue // nothing stored, or already encrypted
+			}
+		}
+		// New input is always encrypted, even if it happens to look like ciphertext.
+		enc, err := encryptCredential(secret, h.Password)
+		if err != nil {
+			return "", err
+		}
+		h.Password = enc
+	}
+	return mustJSON(hops), nil
+}
+
+// redactJumpHosts renders hops for API responses: passwords are replaced by a
+// has_password flag.
+func redactJumpHosts(hops []inventory.SSHHop) string {
+	type hopView struct {
+		inventory.SSHHop
+		HasPassword bool `json:"has_password,omitempty"`
+	}
+	views := make([]hopView, len(hops))
+	for i, h := range hops {
+		views[i] = hopView{SSHHop: h, HasPassword: h.Password != ""}
+		views[i].Password = ""
+	}
+	return mustJSON(views)
+}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // only called with plain structs
+	}
+	return string(b)
+}
+
+// sealStoredJumpHosts encrypts plaintext jump-host passwords written before
+// they were encrypted on save. Runs at startup; a no-op once all are sealed.
+func sealStoredJumpHosts(db *sql.DB, secret string) error {
+	rows, err := db.Query(`SELECT id, ssh_jump FROM hosts WHERE ssh_jump LIKE '%"password"%'`)
+	if err != nil {
+		return err
+	}
+	stored := map[string]string{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		stored[id] = raw
+	}
+	rows.Close() // single-connection pool: close before writing
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for id, raw := range stored {
+		var hops []inventory.SSHHop
+		if json.Unmarshal([]byte(raw), &hops) != nil {
+			continue
+		}
+		changed := false
+		for i := range hops {
+			if p := hops[i].Password; p != "" && !strings.HasPrefix(p, credentialCipherPrefix) {
+				if hops[i].Password, err = encryptCredential(secret, p); err != nil {
+					return err
+				}
+				changed = true
+			}
+		}
+		if changed {
+			if _, err := db.Exec("UPDATE hosts SET ssh_jump = ? WHERE id = ?", mustJSON(hops), id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, incomingSudo string, existing *credentialRecord, target hostTarget) (credentialWriteValues, error) {

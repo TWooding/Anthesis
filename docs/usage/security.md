@@ -26,13 +26,16 @@ When a host is configured with password-based authentication from the web UI/API
 - Stored fields in `hosts`:
   - `ssh_password_enc` (AES-256-GCM encrypted SSH password)
   - `sudo_password_enc` (AES-256-GCM encrypted sudo password)
+  - `ssh_jump` (jump-host passwords inside it are AES-256-GCM encrypted and never returned by the API)
 - Encryption key source:
   - Derived from `security.credential_secret` (or `ANTHESIS_CREDENTIAL_SECRET`)
 - Runtime behavior:
   - Credentials are decrypted Just-In-Time (JIT) in memory at the exact moment a connection to a host is established, avoiding prolonged in-memory exposure of plain-text secrets.
   - If `sudo_password` is omitted and `password` is set, Anthesis stores sudo as the same value as SSH password.
+  - Sudo passwords are passed to `sudo -S` over stdin, never on the command line.
 - Update behavior:
-  - If a host update omits `password` and `sudo_password`, existing stored credentials are preserved.
+  - If a host update omits `password` and `sudo_password`, existing stored credentials are preserved — unless the connection target (ID, address, port, connector type or jump hosts) changed, in which case they are cleared and must be re-entered.
+  - A jump host saved without a password keeps its stored one only if its host, port and user are unchanged.
 
 Security caveat: this mode is still considered unsafe compared to SSH keys or external secret managers, because the service decrypts credentials at runtime.
 
