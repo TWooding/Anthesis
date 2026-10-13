@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/twooding/anthesis/internal/logger"
@@ -165,6 +164,10 @@ func (c *LocalConnection) copyDir(src, dest string, mode os.FileMode) error {
 
 // ExecuteCommand executes a command locally
 func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*CommandResult, error) {
+	return c.executeWithStdin(ctx, command, nil)
+}
+
+func (c *LocalConnection) executeWithStdin(ctx context.Context, command string, stdin []byte) (*CommandResult, error) {
 	c.logger.Debug("Executing local command", "command", command)
 	startTime := time.Now()
 
@@ -178,6 +181,9 @@ func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 
 	err := cmd.Run()
 	duration := time.Since(startTime)
@@ -224,13 +230,12 @@ func (c *LocalConnection) ExecuteEscalatedCommand(ctx context.Context, command s
 	switch method {
 	case "sudo":
 		if config.Password != "" {
-			// echo 'password' | sudo -S command
-			// Use single quotes for password to avoid expansion, need to escape single quotes in password
-			escapedPassword := strings.ReplaceAll(config.Password, "'", "'\\''")
-			escalatedCommand = fmt.Sprintf("echo '%s' | sudo -S %s", escapedPassword, command)
-		} else {
-			escalatedCommand = fmt.Sprintf("sudo %s", command)
+			// Password goes over stdin, never into argv: the command line of
+			// `sh -c` is readable by every local user via /proc/<pid>/cmdline
+			// and ps, and it would also land in the debug log.
+			return c.executeWithStdin(ctx, "sudo -S -p '' "+command, []byte(config.Password+"\n"))
 		}
+		escalatedCommand = fmt.Sprintf("sudo %s", command)
 	case "su":
 		return nil, fmt.Errorf("su escalation method not implemented for local execution yet")
 	default:
