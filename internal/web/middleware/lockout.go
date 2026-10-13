@@ -19,9 +19,10 @@ type accountEntry struct {
 	lockDur  time.Duration
 }
 
-// AccountLockout provides per-account lockout after repeated failed logins.
-// It is independent of the IP-based RateLimiter and prevents brute-force
-// attacks distributed across multiple IP addresses.
+// AccountLockout locks a key (the login handler uses username+client IP) after
+// repeated failed logins, with progressive backoff. Combined with the per-IP
+// RateLimiter it bounds guessing per address without letting one address lock
+// a user out everywhere.
 type AccountLockout struct {
 	mu          sync.Mutex
 	accounts    map[string]*accountEntry

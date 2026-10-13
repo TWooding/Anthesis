@@ -70,13 +70,20 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 
 	session := sessions.Default(c)
 
+	// Lockout is keyed on username+client IP, not username alone: otherwise
+	// anyone could lock the admin out with five bad guesses.
+	// ponytail: per-(user, IP) only bounds guesses per address; a botnet spread
+	// over many IPs is limited by bcrypt + password strength. Add MFA or an
+	// account-wide CAPTCHA/backoff if that threat matters.
+	lockKey := username + "\x00" + c.ClientIP()
+
 	// Check account lockout before any database work
 	if h.lockout != nil {
-		if locked, remaining := h.lockout.IsLocked(username); locked {
+		if locked, remaining := h.lockout.IsLocked(lockKey); locked {
 			minutes := int(math.Ceil(remaining.Minutes()))
-			session.Set("error", fmt.Sprintf("Account temporarily locked due to too many failed attempts. Try again in %d minute(s).", minutes))
+			session.Set("error", fmt.Sprintf("Too many failed attempts. Try again in %d minute(s).", minutes))
 			_ = session.Save()
-			h.logger.Warn("Login attempt on locked account", "username", username, "remaining", remaining)
+			h.logger.Warn("Login attempt while locked out", "username", username, "ip", c.ClientIP(), "remaining", remaining)
 			c.Redirect(http.StatusFound, "/login")
 			return
 		}
@@ -100,7 +107,7 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || hashedPassword == "" {
 		if h.lockout != nil {
-			h.lockout.RecordFailure(username)
+			h.lockout.RecordFailure(lockKey)
 		}
 		session.Set("error", "Invalid username or password")
 		_ = session.Save()
@@ -110,7 +117,7 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 
 	// Successful login — clear lockout state
 	if h.lockout != nil {
-		h.lockout.RecordSuccess(username)
+		h.lockout.RecordSuccess(lockKey)
 	}
 
 	if err := middleware.StartSession(c, username, h.LookupUser); err != nil {
