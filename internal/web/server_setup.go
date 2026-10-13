@@ -3,9 +3,7 @@ package web
 import (
 	"net/http"
 	"strings"
-	"time"
 
-	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/twooding/anthesis/internal/web/middleware"
 	"golang.org/x/crypto/bcrypt"
@@ -122,11 +120,11 @@ func (s *Server) ProcessSetup(c *gin.Context) {
 	s.logger.Info("Initial admin user created successfully", "username", username)
 
 	// Automatically log the user in
-	session := sessions.Default(c)
-	session.Set("user", username)
-	session.Set("role", "admin")
-	session.Set("last_activity", time.Now().Unix())
-	_ = session.Save()
+	if err := middleware.StartSession(c, username, s.handlers.Auth.LookupUser); err != nil {
+		s.logger.Error("Failed to start session after setup", "username", username, "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
 
 	c.Redirect(http.StatusFound, "/")
 }

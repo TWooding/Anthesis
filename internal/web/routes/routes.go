@@ -60,7 +60,7 @@ type ServerAPI interface {
 }
 
 // SetupRoutes configures the API routes
-func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, inactivityTimeout int, sessionSecret string) {
+func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, inactivityTimeout, sessionTimeout int, sessionSecret string) {
 	// Serve static files (CSS, JS, etc.)
 	router.Static("/static", "./internal/web/static")
 
@@ -99,7 +99,7 @@ func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, inactivi
 
 	// Protected routes (require authentication)
 	protected := router.Group("/")
-	protected.Use(middleware.AuthRequired(inactivityTimeout))
+	protected.Use(middleware.AuthRequired(inactivityTimeout, sessionTimeout, h.Auth.LookupUser))
 	protected.Use(middleware.InjectUserContext())
 	{
 		// Dashboard — handles its own permission checks and redirects
@@ -132,7 +132,7 @@ func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, inactivi
 
 	// Protected API routes
 	protectedAPI := router.Group("/api/v1")
-	protectedAPI.Use(middleware.APIAuthRequired(inactivityTimeout))
+	protectedAPI.Use(middleware.APIAuthRequired(inactivityTimeout, sessionTimeout, h.Auth.LookupUser))
 	protectedAPI.Use(middleware.InjectUserContext())
 	{
 		// Playbook read operations

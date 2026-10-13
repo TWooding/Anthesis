@@ -220,7 +220,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	r.SetHTMLTemplate(tmpl)
 
 	// Setup routes with inactivity timeout
-	routes.SetupRoutes(r, server, server.handlers, cfg.Get().InactivityTimeout, cfg.Get().SessionSecret)
+	routes.SetupRoutes(r, server, server.handlers, cfg.Get().InactivityTimeout, cfg.Get().SessionTimeout, cfg.Get().SessionSecret)
 
 	return server
 }
@@ -321,7 +321,7 @@ func (s *Server) LoginPage(c *gin.Context) {
 
 	var displayError interface{}
 	if timeoutParam == "1" {
-		displayError = "Your session has expired due to inactivity. Please log in again."
+		displayError = "Your session has expired. Please log in again."
 	} else if errorMsg != nil {
 		displayError = errorMsg
 		session.Delete("error")
@@ -488,10 +488,11 @@ func (s *Server) SSOCallback(c *gin.Context) {
 		}
 	}
 
-	session.Set("user", username)
-	session.Set("role", role)
-	session.Set("last_activity", time.Now().Unix())
-	_ = session.Save()
+	if err := middleware.StartSession(c, username, s.handlers.Auth.LookupUser); err != nil {
+		s.logger.Error("Failed to start SSO session", "username", username, "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
 
 	_, _ = s.db.Exec("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE username = ?", username)
 
@@ -595,16 +596,10 @@ func (s *Server) HealthCheck(c *gin.Context) {
 	})
 }
 
-// getCurrentUserID returns the current authenticated user's database ID.
+// getCurrentUserID returns the authenticated user's database ID, as verified by
+// the auth middleware. 0 (no such user) if unset, so it never matches an owner.
 func (s *Server) getCurrentUserID(c *gin.Context) int64 {
-	username := c.GetString("currentUser")
-	var id int64
-	err := s.db.QueryRow("SELECT id FROM users WHERE username = ?", username).Scan(&id)
-	if err != nil {
-		s.logger.Error("Could not find user ID for username", "username", username, "error", err)
-		return 1 // fallback
-	}
-	return id
+	return c.GetInt64("currentUserID")
 }
 
 func (s *Server) isAdminPlaybookUser(c *gin.Context) bool {

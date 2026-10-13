@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"math"
 	"net/http"
-	"time"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -13,6 +13,20 @@ import (
 	"github.com/twooding/anthesis/internal/web/middleware"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// dummyHash is a real bcrypt hash (same cost as user hashes) of a random
+// password nobody knows. Comparing against it when the user doesn't exist (or
+// has no local password) costs the same time as a real check, so response
+// timing doesn't reveal which usernames exist.
+var dummyHash = func() []byte {
+	pw := make([]byte, 32)
+	_, _ = rand.Read(pw)
+	h, err := bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}()
 
 // AuthHandlers handles authentication related requests
 type AuthHandlers struct {
@@ -28,6 +42,25 @@ func NewAuthHandlers(db *sql.DB, logger logger.Logger, lockout *middleware.Accou
 		logger:  logger,
 		lockout: lockout,
 	}
+}
+
+// LookupUser returns the user's current id, role and session token from the
+// database. It implements middleware.UserLookup.
+func (h *AuthHandlers) LookupUser(username string) (int64, string, string, error) {
+	var id int64
+	var role, token string
+	err := h.db.QueryRow("SELECT id, role, session_token FROM users WHERE username = ?", username).Scan(&id, &role, &token)
+	if err != nil || token != "" {
+		return id, role, token, err
+	}
+
+	// Rows from before session_token existed, or INSERTs that don't set it,
+	// get a random token on first use.
+	if _, err := h.db.Exec("UPDATE users SET session_token = lower(hex(randomblob(16))) WHERE id = ? AND session_token = ''", id); err != nil {
+		return 0, "", "", err
+	}
+	err = h.db.QueryRow("SELECT session_token FROM users WHERE id = ?", id).Scan(&token)
+	return id, role, token, err
 }
 
 // Login handles user login
@@ -49,33 +82,23 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 		}
 	}
 
-	// Use a dummy hash for constant-time comparison when user is not found,
-	// preventing timing side-channel user enumeration.
-	dummyHash := "$2a$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ012"
-
 	var hashedPassword string
-	var role string
-	err := h.db.QueryRow("SELECT password_hash, role FROM users WHERE username = ?", username).Scan(&hashedPassword, &role)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			// Still run bcrypt to prevent timing attacks
-			_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(password))
-			if h.lockout != nil {
-				h.lockout.RecordFailure(username)
-			}
-			session.Set("error", "Invalid username or password")
-		} else {
-			h.logger.Error("Database error during login", "error", err)
-			session.Set("error", "Internal server error")
-		}
+	err := h.db.QueryRow("SELECT password_hash FROM users WHERE username = ?", username).Scan(&hashedPassword)
+	if err != nil && err != sql.ErrNoRows {
+		h.logger.Error("Database error during login", "error", err)
+		session.Set("error", "Internal server error")
 		_ = session.Save()
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
 
-	// Verify password
-	err = bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
-	if err != nil {
+	// Unknown users and SSO-only users (empty hash) are checked against the
+	// dummy hash so every failed login takes the same time.
+	hash := []byte(hashedPassword)
+	if len(hash) == 0 {
+		hash = dummyHash
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || hashedPassword == "" {
 		if h.lockout != nil {
 			h.lockout.RecordFailure(username)
 		}
@@ -90,14 +113,13 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 		h.lockout.RecordSuccess(username)
 	}
 
-	// Ensure previous session state is clear to prevent session fixation
-	session.Clear()
-
-	// Set session data
-	session.Set("user", username)
-	session.Set("role", role)
-	session.Set("last_activity", time.Now().Unix()) // Set initial activity timestamp
-	_ = session.Save()
+	if err := middleware.StartSession(c, username, h.LookupUser); err != nil {
+		h.logger.Error("Failed to start session", "username", username, "error", err)
+		session.Set("error", "Internal server error")
+		_ = session.Save()
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
 
 	// Record last login time
 	_, _ = h.db.Exec("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE username = ?", username)
@@ -111,12 +133,20 @@ func (h *AuthHandlers) UpdateDatabase(db *sql.DB) {
 	h.db = db
 }
 
-// Logout handles user logout
+// Logout handles user logout. It rotates the user's session token, which
+// invalidates every cookie issued to that user (all devices, including any
+// stolen copy) — the cookie store keeps no server-side session to delete.
 func (h *AuthHandlers) Logout(c *gin.Context) {
 	session := sessions.Default(c)
-	user := session.Get("user")
-	if user != nil {
-		h.logger.Info("User logged out", "username", user.(string))
+	if user, _ := session.Get("user").(string); user != "" {
+		// Only a currently valid session may revoke, so a stale cookie can't be
+		// replayed to keep logging the user out.
+		if _, _, token, err := h.LookupUser(user); err == nil && token == session.Get(middleware.SessionTokenKey) {
+			if _, err := h.db.Exec("UPDATE users SET session_token = lower(hex(randomblob(16))) WHERE username = ?", user); err != nil {
+				h.logger.Error("Failed to revoke sessions on logout", "username", user, "error", err)
+			}
+		}
+		h.logger.Info("User logged out", "username", user)
 	}
 	session.Clear()
 	// Set MaxAge -1 to delete cookie immediately
@@ -124,4 +154,3 @@ func (h *AuthHandlers) Logout(c *gin.Context) {
 	_ = session.Save()
 	c.Redirect(http.StatusFound, "/login")
 }
-

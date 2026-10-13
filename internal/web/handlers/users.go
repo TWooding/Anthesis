@@ -226,7 +226,8 @@ func (h *UserHandlers) UpdateUser(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 			return
 		}
-		setClauses = append(setClauses, "password_hash = ?")
+		// Rotating the session token logs the user out everywhere.
+		setClauses = append(setClauses, "password_hash = ?", "session_token = lower(hex(randomblob(16)))")
 		args = append(args, string(hashed))
 	}
 

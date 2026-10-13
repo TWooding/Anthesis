@@ -21,7 +21,8 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		password_hash TEXT NOT NULL,
 		role TEXT NOT NULL,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		last_login DATETIME
+		last_login DATETIME,
+		session_token TEXT NOT NULL DEFAULT ''
 	);`
 	_, err = db.Exec(createUsersTableSQL)
 	if err != nil {
@@ -32,6 +33,13 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	_, err = db.Exec(`ALTER TABLE users ADD COLUMN last_login DATETIME`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		logger.Debug("Failed to add last_login column", "error", err)
+	}
+
+	// Migration: session_token backs server-side session revocation. Empty
+	// values are filled with a random token on first lookup.
+	_, err = db.Exec(`ALTER TABLE users ADD COLUMN session_token TEXT NOT NULL DEFAULT ''`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
 	}
 
 	// Create playbooks table
