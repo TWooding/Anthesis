@@ -13,7 +13,6 @@ import (
 
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const credentialCipherPrefix = "enc:v1:"
@@ -54,18 +53,14 @@ func (t hostTarget) normalized() hostTarget {
 }
 
 type credentialRecord struct {
-	Target           hostTarget
-	Password         string
-	SudoPassword     sql.NullString
-	PasswordHash     sql.NullString
-	SudoPasswordHash sql.NullString
+	Target       hostTarget
+	Password     string
+	SudoPassword sql.NullString
 }
 
 type credentialWriteValues struct {
-	Password         string
-	SudoPassword     sql.NullString
-	PasswordHash     sql.NullString
-	SudoPasswordHash sql.NullString
+	Password     string
+	SudoPassword sql.NullString
 	// Cleared reports that stored credentials were dropped because the
 	// connection target changed without a new password.
 	Cleared bool
@@ -144,19 +139,6 @@ func decryptCredential(secret, stored string) (string, error) {
 	return string(plain), nil
 }
 
-func hashCredential(plain string) (sql.NullString, error) {
-	if plain == "" {
-		return sql.NullString{}, nil
-	}
-
-	hash, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
-	if err != nil {
-		return sql.NullString{}, fmt.Errorf("failed to hash credential: %w", err)
-	}
-
-	return sql.NullString{String: string(hash), Valid: true}, nil
-}
-
 func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, incomingSudo string, existing *credentialRecord, target hostTarget) (credentialWriteValues, error) {
 	out := credentialWriteValues{}
 
@@ -175,8 +157,6 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 	if existing != nil {
 		out.Password = existing.Password
 		out.SudoPassword = existing.SudoPassword
-		out.PasswordHash = existing.PasswordHash
-		out.SudoPasswordHash = existing.SudoPasswordHash
 
 		if existing.Password != "" {
 			decrypted, err := decryptCredential(secret, existing.Password)
@@ -210,13 +190,8 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 		if err != nil {
 			return credentialWriteValues{}, err
 		}
-		hash, err := hashCredential(incomingPassword)
-		if err != nil {
-			return credentialWriteValues{}, err
-		}
 
 		out.Password = encPassword
-		out.PasswordHash = hash
 		currentPassword = incomingPassword
 		passwordChanged = true
 	}
@@ -244,20 +219,13 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 		if err != nil {
 			return credentialWriteValues{}, err
 		}
-		hash, err := hashCredential(sudoToStore)
-		if err != nil {
-			return credentialWriteValues{}, err
-		}
 		out.SudoPassword = sql.NullString{String: encSudo, Valid: true}
-		out.SudoPasswordHash = hash
 	} else {
 		out.SudoPassword = sql.NullString{}
-		out.SudoPasswordHash = sql.NullString{}
 	}
 
 	if !passwordChanged && existing == nil {
 		out.Password = ""
-		out.PasswordHash = sql.NullString{}
 	}
 
 	return out, nil

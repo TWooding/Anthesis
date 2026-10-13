@@ -70,9 +70,7 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		port INTEGER NOT NULL,
 		user TEXT,
 		ssh_password_enc TEXT,
-		ssh_password_hash TEXT,
 		sudo_password_enc TEXT,
-		sudo_password_hash TEXT,
 		key_file TEXT,
 		auth_method TEXT,
 		groups TEXT,
@@ -93,6 +91,27 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	_, err = db.Exec(`ALTER TABLE hosts ADD COLUMN tags TEXT`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		logger.Debug("Failed to add tags column", "error", err)
+	}
+
+	// Migration: bcrypt hashes of host passwords were never read, but allowed
+	// offline cracking from a DB copy without the encryption key. Drop them and
+	// VACUUM so the old values don't linger in free pages.
+	dropped := false
+	for _, col := range []string{"ssh_password_hash", "sudo_password_hash"} {
+		_, err = db.Exec("ALTER TABLE hosts DROP COLUMN " + col)
+		switch {
+		case err == nil:
+			dropped = true
+		case !strings.Contains(err.Error(), "no such column"):
+			return err
+		}
+	}
+	if dropped {
+		if _, err := db.Exec("VACUUM"); err != nil {
+			logger.Warn("VACUUM after dropping password hash columns failed", "error", err)
+		}
+		_, _ = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		logger.Info("Removed unused host password hash columns")
 	}
 
 	createInventoryGroupsTableSQL := `

@@ -47,15 +47,11 @@ When users choose password authentication for hosts (`auth_method: password`) in
 
 - Database columns (`hosts` table):
     - `ssh_password_enc`
-    - `ssh_password_hash`
     - `sudo_password_enc`
-    - `sudo_password_hash`
 - Encryption:
     - `*_enc` fields are encrypted with AES-256-GCM.
-    - Key material is derived from `web.session_secret`.
-- Hashing:
-    - `*_hash` fields use bcrypt.
-    - Hashes are non-reversible and retained for verification/audit-oriented use.
+    - Key material is derived from `security.credential_secret`.
+    - No password hashes are stored (former `*_password_hash` columns are dropped on startup; they enabled offline cracking from a DB copy).
 - Execution-time behavior:
     - Web server and scheduler decrypt credentials only in memory when loading hosts.
     - If sudo password is not provided, Anthesis falls back to SSH password for sudo operations.

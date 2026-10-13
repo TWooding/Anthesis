@@ -145,6 +145,10 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
 		logger.Warn("Failed to enable foreign keys", "error", err)
 	}
+	// Zero deleted/overwritten content so replaced credentials don't linger in free pages.
+	if _, err := db.Exec("PRAGMA secure_delete=ON"); err != nil {
+		logger.Warn("Failed to enable secure_delete", "error", err)
+	}
 
 	server := &Server{
 		router:            r,
@@ -1082,8 +1086,8 @@ func (s *Server) ImportInventory(c *gin.Context) {
 
 			if storedCreds != nil {
 				// Host exists — update it
-				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-					address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, sshJumpJSON, host.ID)
+				_, err := s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+					address, port, host.User, creds.Password, creds.SudoPassword, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, sshJumpJSON, host.ID)
 				if err != nil {
 					s.logger.Error("Failed to update host during inventory import", "host_id", host.ID, "error", err)
 					skipped++
@@ -1095,9 +1099,9 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				}
 			} else {
 				// Insert new host
-				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-					host.ID, address, port, host.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, sshJumpJSON)
+				_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					host.ID, address, port, host.User, creds.Password, creds.SudoPassword, host.KeyFile, host.AuthMethod, groupsStr, metadataJSON, tagsJSON, host.ConnectorType, sshJumpJSON)
 				if err != nil {
 					s.logger.Error("Failed to insert host during inventory import", "host_id", host.ID, "error", err)
 					skipped++
@@ -1926,10 +1930,10 @@ func (s *Server) buildGroupSummary() []gin.H {
 func (s *Server) getStoredHostCredentials(hostID string) (*credentialRecord, error) {
 	var creds credentialRecord
 	err := s.db.QueryRow(
-		"SELECT id, address, port, COALESCE(connector_type, ''), COALESCE(ssh_jump, ''), COALESCE(ssh_password_enc, ''), sudo_password_enc, ssh_password_hash, sudo_password_hash FROM hosts WHERE id = ?",
+		"SELECT id, address, port, COALESCE(connector_type, ''), COALESCE(ssh_jump, ''), COALESCE(ssh_password_enc, ''), sudo_password_enc FROM hosts WHERE id = ?",
 		hostID,
 	).Scan(&creds.Target.ID, &creds.Target.Address, &creds.Target.Port, &creds.Target.ConnectorType, &creds.Target.SSHJump,
-		&creds.Password, &creds.SudoPassword, &creds.PasswordHash, &creds.SudoPasswordHash)
+		&creds.Password, &creds.SudoPassword)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -2001,8 +2005,8 @@ func (s *Server) AddHost(c *gin.Context) {
 		}
 
 		// Host exists, update it (UPSERT pattern for idempotency)
-		_, err = s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.ID)
+		_, err = s.db.Exec(`UPDATE hosts SET address = ?, port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.ID)
 		if err != nil {
 			s.logger.Error("Failed to update host", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -2036,9 +2040,9 @@ func (s *Server) AddHost(c *gin.Context) {
 	}
 
 	// Host doesn't exist, create new one
-	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.ID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump)
+	_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.ID, req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump)
 	if err != nil {
 		s.logger.Error("Failed to add host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to add host"})
@@ -2100,8 +2104,8 @@ func (s *Server) UpdateHost(c *gin.Context) {
 		return
 	}
 
-	_, err = s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		updateID, req.Address, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.Status, id)
+	_, err = s.db.Exec(`UPDATE hosts SET id = ?, address = ?, port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		updateID, req.Address, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, req.Metadata, req.Tags, req.ConnectorType, req.SSHJump, req.Status, id)
 	if err != nil {
 		s.logger.Error("Failed to update host", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update host"})
@@ -2358,9 +2362,9 @@ func (s *Server) AddHostRange(c *gin.Context) {
 			continue
 		}
 
-		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			hostID, hostAddress, req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			hostID, hostAddress, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
 		if err != nil {
 			s.logger.Error("Failed to create host in range", "host_id", hostID, "error", err)
 			continue
@@ -2544,8 +2548,8 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 			s.logger.Warn("Failed to close cached connection for host in range", "host_id", hostID, "error", err)
 		}
 
-		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, ssh_password_enc = ?, ssh_password_hash = ?, sudo_password_enc = ?, sudo_password_hash = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, hostID)
+		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, hostID)
 		if err != nil {
 			s.logger.Error("Failed to update host in range", "host_id", hostID, "error", err)
 			continue
@@ -2553,9 +2557,9 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		if rows, _ := result.RowsAffected(); rows > 0 {
 			updated++
 		} else {
-			_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, ssh_password_hash, sudo_password_enc, sudo_password_hash, key_file, auth_method, groups, metadata, tags, connector_type)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				hostID, "", req.Port, req.User, creds.Password, creds.PasswordHash, creds.SudoPassword, creds.SudoPasswordHash, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+			_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				hostID, "", req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
 			if err == nil {
 				updated++
 			}

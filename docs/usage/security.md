@@ -25,11 +25,9 @@ When a host is configured with password-based authentication from the web UI/API
 
 - Stored fields in `hosts`:
   - `ssh_password_enc` (AES-256-GCM encrypted SSH password)
-  - `ssh_password_hash` (bcrypt hash of SSH password)
   - `sudo_password_enc` (AES-256-GCM encrypted sudo password)
-  - `sudo_password_hash` (bcrypt hash of sudo password)
 - Encryption key source:
-  - Derived from `web.session_secret` (same key material source used by the web service runtime)
+  - Derived from `security.credential_secret` (or `ANTHESIS_CREDENTIAL_SECRET`)
 - Runtime behavior:
   - Credentials are decrypted Just-In-Time (JIT) in memory at the exact moment a connection to a host is established, avoiding prolonged in-memory exposure of plain-text secrets.
   - If `sudo_password` is omitted and `password` is set, Anthesis stores sudo as the same value as SSH password.
