@@ -137,6 +137,10 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		return nil, err
 	}
 
+	if err := expandHomePaths(ctx, hostCtx.Connection, hostCtx.OSFamily, &cfg.Path, &cfg.Src); err != nil {
+		return nil, err
+	}
+
 	handler := f.getHandler(config)
 
 	paths, err := handler.resolveGlobs(ctx, hostCtx.Connection, cfg.Path)
@@ -267,6 +271,10 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 
 	hostCtx, err := module.GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := expandHomePaths(ctx, hostCtx.Connection, hostCtx.OSFamily, &cfg.Path, &cfg.Src); err != nil {
 		return nil, err
 	}
 

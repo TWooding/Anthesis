@@ -1,0 +1,35 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: home-directory
+  version: "1.0.0"
+  description: Use ~ to manage files in the connecting user's home directory
+
+targets:
+  - test
+
+steps:
+  # "~" expands to the home directory of the user Anthesis connects as,
+  # e.g. /home/userA/anthesis-demo on Linux or C:\Users\userA\anthesis-demo on Windows.
+  - name: create-home-directory
+    module: file
+    config:
+      path: "~/anthesis-demo"
+      state: directory
+      mode: "755"
+
+  - name: create-home-file
+    module: file
+    depends_on: [create-home-directory]
+    config:
+      path: "~/anthesis-demo/hello.txt"
+      state: file
+      content: "Hello from Anthesis"
+
+  - name: link-home-file
+    module: file
+    depends_on: [create-home-file]
+    config:
+      path: "~/anthesis-demo/hello-link.txt"
+      state: link
+      src: "~/anthesis-demo/hello.txt"

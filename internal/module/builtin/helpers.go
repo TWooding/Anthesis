@@ -114,6 +114,82 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+// expandHomePaths replaces a leading "~" in each path with the home directory
+// of the user the connection logs in as. Only a bare "~" or "~" followed by a
+// path separator is expanded ("~\" counts as a separator on Windows only);
+// "~user/..." forms are left untouched.
+//
+// The home directory is looked up at most once, and never through escalation:
+// modules run their commands under sudo, which would otherwise resolve "~" to
+// root's home. On failure no path is modified and an error is returned, so
+// callers never act on a literal "~".
+func expandHomePaths(ctx context.Context, conn connector.Connection, osFamily string, paths ...*string) error {
+	windows := isWindows(osFamily)
+	trimChars := "/"
+	if windows {
+		trimChars = `/\`
+	}
+
+	expanded := make([]string, len(paths))
+	home := ""
+	for i, p := range paths {
+		rest, ok := trimHomePrefix(*p, windows)
+		if !ok {
+			expanded[i] = *p
+			continue
+		}
+		if home == "" {
+			var err error
+			if home, err = lookupHomeDir(ctx, conn, windows); err != nil {
+				return fmt.Errorf("failed to expand ~ in path %q: could not determine the home directory of user %q on host %s: %w; use an absolute path instead",
+					*p, conn.User(), conn.Host(), err)
+			}
+		}
+		expanded[i] = strings.TrimRight(home, trimChars) + rest
+		if expanded[i] == "" {
+			expanded[i] = home
+		}
+	}
+
+	for i, p := range paths {
+		*p = expanded[i]
+	}
+	return nil
+}
+
+// trimHomePrefix returns the part of p after a leading "~" and true when p
+// refers to the current user's home directory.
+func trimHomePrefix(p string, windows bool) (string, bool) {
+	rest, ok := strings.CutPrefix(p, "~")
+	if !ok {
+		return "", false
+	}
+	if rest == "" || rest[0] == '/' || (windows && rest[0] == '\\') {
+		return rest, true
+	}
+	return "", false
+}
+
+// lookupHomeDir asks the host for the home directory of the connecting user,
+// without escalation.
+func lookupHomeDir(ctx context.Context, conn connector.Connection, windows bool) (string, error) {
+	cmd := `printf '%s' "$HOME"`
+	if windows {
+		cmd = `Write-Host $env:USERPROFILE`
+	}
+
+	res, err := conn.ExecuteCommand(ctx, cmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return "", fmt.Errorf("home directory lookup failed: %s", getErrorMsg(res, err))
+	}
+
+	home := strings.TrimSpace(res.Stdout)
+	if home == "" {
+		return "", fmt.Errorf("the host reported an empty home directory")
+	}
+	return home, nil
+}
+
 // _ = logger to ensure the import is used in files that reference
 // shared helpers but don't directly create a logger.
 var _ logger.Logger

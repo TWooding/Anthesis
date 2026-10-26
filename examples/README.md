@@ -37,6 +37,11 @@ File and directory operations
 - Set permissions
 - Copy files
 
+### [home-directory.yaml](home-directory.yaml)
+Managing files in the connecting user's home directory
+- Use `~` in `path` and `src`
+- Create directories, files, and symlinks under `~`
+
 ### [file-transfer-demo.yaml](file-transfer-demo.yaml)
 File transfer from host to remote machines
 - Copy files using SCP

@@ -8,9 +8,9 @@ The File module handles file and directory operations across different operating
 - name: create-config-file
   module: file
   config:
-    path: /etc/myapp/config.yml        # Required: File/directory path, supports wide glob patterns (e.g. /tmp/*.log)
+    path: /etc/myapp/config.yml        # Required: File/directory path, supports glob patterns (e.g. /tmp/*.log) and a leading ~
     state: file                        # Required: file, absent, directory, link, hard
-    src: /etc/myapp/config.current     # Required for state: link or hard
+    src: /etc/myapp/config.current     # Required for state: link or hard (a leading ~ is also expanded)
     mode: "644"                        # Optional: File permissions (octal)
     owner: root                        # Optional: File owner (Unix only)
     group: root                        # Optional: File group (Unix only)
@@ -32,6 +32,23 @@ The File module handles file and directory operations across different operating
 
 - `force`: Optional bool. When true, will replace existing conflicting paths for `file`, `link`, `hard`, `directory`, and `absent` operations.
 - `backup`: Optional bool. Default false. Not yet implemented in `Apply`, but validated in config.
+
+## Home Directory Expansion (`~`)
+
+A leading `~` in `path` and `src` expands to the home directory of the user Anthesis connects to the target as (the SSH, WinRM, or local user), not the home directory of any user the commands are escalated to:
+
+| Path | Connecting user | Resolves to |
+|------|-----------------|-------------|
+| `~/test.txt` | `userA` on Linux | `/home/userA/test.txt` |
+| `~/Library/x` | `userA` on macOS | `/Users/userA/Library/x` |
+| `~\test.txt` | `userA` on Windows | `C:\Users\userA\test.txt` |
+| `~` | `userA` on Linux | `/home/userA` |
+
+- Only a bare `~` or `~` followed by a path separator is expanded. `~/` works on every platform; `~\` works on Windows only (on Linux and macOS a backslash is an ordinary filename character).
+- `~user/...` (another user's home) is **not** expanded and is used literally. Use an absolute path instead.
+- A `~` anywhere other than the start of the path is used literally.
+- Expansion happens before glob patterns are resolved, so `~/logs/*.log` works.
+- The home directory is looked up on the target host, so it is correct for remote hosts, not the machine running Anthesis. If it cannot be determined, the step fails with an error instead of creating a literal `~` path; use an absolute path in that case.
 
 ## Glob Pattern Support
 
@@ -71,6 +88,21 @@ The `path` field supports standard glob patterns to manage multiple files remote
   config:
     path: /etc/myapp/conf.d/*.conf
     mode: "0600"
+
+# Create a file in the connecting user's home directory (e.g. /home/userA/test.txt)
+- name: create-home-file
+  module: file
+  config:
+    path: "~/test.txt"
+    state: file
+
+# Link a dotfile from the home directory
+- name: link-dotfile
+  module: file
+  config:
+    path: "~/.config/myapp/config.yml"
+    state: link
+    src: "~/dotfiles/myapp/config.yml"
 
 # Create a configuration file
 - name: deploy-config
