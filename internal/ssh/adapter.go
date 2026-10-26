@@ -66,15 +66,9 @@ func (cm *ConnectionManager) getConnection(hostID string) (*Connection, error) {
 		return nil, fmt.Errorf("no connections available in connection manager")
 	}
 
-	// If we only have one connection and it's likely the one we need, just return it
-	if len(cm.connections) == 1 {
-		for _, conn := range cm.connections {
-			cm.logger.Debug("Only one connection exists, returning it", "host", conn.host)
-			return conn, nil
-		}
-	}
-
-	// Try looking up by host instead of full key
+	// Try looking up by host instead of full key. Never fall back to an
+	// unrelated connection: a host that failed to connect must not run on
+	// another host's connection, which has a different user and machine.
 	for key, conn := range cm.connections {
 		if conn.host == hostID {
 			cm.logger.Debug("Found connection by host match", "key", key, "host", hostID)
