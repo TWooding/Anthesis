@@ -166,9 +166,10 @@ func (vs *VariableSubstitutor) substituteString(s string, globals map[string]int
 	return b.String(), nil
 }
 
-// resolveVariable resolves a variable reference like "var.field"
+// resolveVariable resolves a variable reference such as "var", "var.field" or a
+// nested path like "facts.tags.env".
 func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
-	varName, field, hasField := strings.Cut(varRef, ".")
+	varName, path, hasField := strings.Cut(varRef, ".")
 
 	if !hasField {
 		val, exists := vs.lookupValue(varRef, globals, scope)
@@ -178,31 +179,37 @@ func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string
 		return fmt.Sprintf("%v", val), nil
 	}
 
-	if strings.Contains(field, ".") {
-		return "", diagnostic.VariableReferenceInvalidError(varRef)
-	}
-
-	varData, exists := vs.lookupValue(varName, globals, scope)
+	current, exists := vs.lookupValue(varName, globals, scope)
 	if !exists {
 		return "", diagnostic.VariableNotFoundError(varName, "variable substitution")
 	}
 
-	details, ok := varData.(map[string]interface{})
-	if !ok {
-		return "", diagnostic.VariableInvalidTypeError(varName, "map/object", fmt.Sprintf("%T", varData), "variable substitution")
-	}
-
-	value, exists := details[field]
-	if !exists {
-		available := make([]string, 0, len(details))
-		for k := range details {
-			available = append(available, k)
+	walked := varName
+	for _, field := range strings.Split(path, ".") {
+		if field == "" {
+			return "", diagnostic.VariableReferenceInvalidError(varRef)
 		}
-		sort.Strings(available)
-		return "", diagnostic.VariableFieldNotFoundError(varName, field, "variable substitution", available)
+
+		details, ok := current.(map[string]interface{})
+		if !ok {
+			return "", diagnostic.VariableInvalidTypeError(walked, "map/object", fmt.Sprintf("%T", current), "variable substitution")
+		}
+
+		value, exists := details[field]
+		if !exists {
+			available := make([]string, 0, len(details))
+			for k := range details {
+				available = append(available, k)
+			}
+			sort.Strings(available)
+			return "", diagnostic.VariableFieldNotFoundError(walked, field, "variable substitution", available)
+		}
+
+		current = value
+		walked += "." + field
 	}
 
-	return fmt.Sprintf("%v", value), nil
+	return fmt.Sprintf("%v", current), nil
 }
 
 func (vs *VariableSubstitutor) lookupValue(name string, globals map[string]interface{}, scope map[string]interface{}) (interface{}, bool) {

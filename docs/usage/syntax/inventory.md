@@ -30,7 +30,7 @@ hosts:
 - `hosts[].key_file`: Path to SSH key file (if ssh_key auth)
 - `hosts[].password`: Optional password for auth_method password
 - `hosts[].sudo_password`: Optional sudo elevation password
-- `hosts[].tags`: Optional key/value tags for selector matching
+- `hosts[].tags`: Optional key/value tags for selector matching; also available in playbooks as `facts.tags.<key>` (see [Host Tags](variables.md#host-tags))
 - `hosts[].metadata`: Optional custom host metadata
 - `hosts[].groups`: Optional list of group names for explicit grouping
 

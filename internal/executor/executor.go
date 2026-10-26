@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -527,6 +528,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 				InventoryHostname: h.ID,
 				ConnectionType:    string(config.ConnectorType),
 				User:              h.User,
+				Tags:              maps.Clone(h.Tags),
 			}
 
 			var facts *SystemFacts

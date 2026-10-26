@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"maps"
 	"runtime"
 	"strconv"
 	"strings"
@@ -46,14 +47,23 @@ type SystemFacts struct {
 	DiskTotal   string `json:"disk_total"`
 
 	// Anthesis-specific information
-	InventoryHostname string `json:"inventory_hostname"`
-	ConnectionType    string `json:"connection_type"`
-	User              string `json:"user"`
+	InventoryHostname string            `json:"inventory_hostname"`
+	ConnectionType    string            `json:"connection_type"`
+	User              string            `json:"user"`
+	Tags              map[string]string `json:"tags"`
 }
 
-// ToMap converts SystemFacts to a map[string]interface{} without JSON reflection
+// ToMap converts SystemFacts to a map[string]interface{} without JSON reflection.
+// Tags become a nested map (facts.tags.<key>); it is never nil so a missing tag
+// is reported as an unknown key rather than a type error.
 func (f *SystemFacts) ToMap() map[string]interface{} {
+	tags := make(map[string]interface{}, len(f.Tags))
+	for k, v := range f.Tags {
+		tags[k] = v
+	}
+
 	return map[string]interface{}{
+		"tags":                 tags,
 		"hostname":             f.Hostname,
 		"os":                   f.OS,
 		"os_family":            f.OSFamily,
@@ -79,6 +89,7 @@ func (fc *FactsCollector) CollectFacts(ctx context.Context, host *inventory.Host
 		InventoryHostname: host.ID,
 		ConnectionType:    string(connector.ConnectionType(host.ConnectorType)),
 		User:              host.User,
+		Tags:              maps.Clone(host.Tags),
 	}
 
 	// For local connections, use Go runtime information first

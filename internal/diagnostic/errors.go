@@ -429,9 +429,10 @@ func VariableNotFoundError(varName, context string) *Diagnostic {
 func VariableReferenceInvalidError(reference string) *Diagnostic {
 	return NewError(ErrCodeExecutionVariable, "invalid variable reference").
 		WithNote(fmt.Sprintf("Reference: %s", reference)).
-		WithHelp("Use '{{ var }}' for a whole value, or '{{ var.field }}' for a single field.").
+		WithHelp("Use '{{ var }}' for a whole value, or '{{ var.field }}' (nesting allowed, e.g. '{{ var.field.subfield }}') for a field. Every part between the dots must be non-empty.").
 		WithSuggestedFix("Example: {{ env }}").
 		WithSuggestedFix("Example: {{ facts.os }}").
+		WithSuggestedFix("Example: {{ facts.tags.env }}").
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#using-variables")
 }
 

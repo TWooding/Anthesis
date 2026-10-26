@@ -104,6 +104,47 @@ steps:
 - `facts.inventory_hostname`: Host ID from inventory
 - `facts.connection_type`: Connection protocol used (ssh, winrm, local)
 - `facts.user`: Username used for connection
+- `facts.tags.<key>`: Value of the host's inventory tag `<key>` (see [Host Tags](#host-tags))
+
+## Host Tags
+
+The `tags` set on a host in the inventory are available per host as `facts.tags.<key>`, both in `{{ }}` substitution and in `when` conditions. This lets one playbook adapt to each machine without separate steps per environment:
+
+```yaml
+# inventory
+hosts:
+  - hostname: web-01
+    address: 10.0.1.10
+    tags:
+      env: prod
+  - hostname: web-02
+    address: 10.0.1.11
+    tags:
+      env: dev
+```
+
+```yaml
+# playbook
+steps:
+  - name: write-app-image
+    module: file
+    config:
+      path: ~/app/image.txt
+      state: file
+      content: "registry.example.com/myapp:{{ facts.tags.env }}"   # myapp:prod on web-01, myapp:dev on web-02
+
+  - name: prod-only-hardening
+    module: shell
+    when: "facts.tags.env == 'prod'"
+    config:
+      command: "echo hardening"
+```
+
+Tag values are always strings. When applying, a host that does not have the tag fails that step with an error listing the tags it does have, rather than substituting an empty value; `plan` logs a warning and shows the `{{ }}` text unsubstituted. Tags remain available when a host's facts could not be collected.
+
+## Nested References
+
+`{{ }}` references can reach into nested values with any number of dots, such as `{{ facts.tags.env }}` or `{{ result.details.key }}`. Every part between the dots must be non-empty. Referencing a missing key reports the keys that exist at that level, and descending into a value that is not a map is a type error.
 
 ## Conditional Execution
 
