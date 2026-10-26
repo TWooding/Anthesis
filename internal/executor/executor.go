@@ -537,7 +537,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			if err != nil {
 				// Wrap in diagnostic for better error messages
 				if config.ConnectorType == connector.ConnectionTypeSSH {
-					diag := diagnostic.ConnectionAuthError(h.ID, string(config.AuthMethod), err)
+					diag := sshConnectFailureDiagnostic(h.ID, string(config.AuthMethod), err)
 					e.logger.ErrorDiagnostic(diag)
 				} else {
 					e.logger.Warn("Failed to connect for facts collection", "host", h.ID, "error", err)
@@ -1302,7 +1302,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			if _, err := connManager.Connect(ctx, config); err != nil {
 				// Wrap in diagnostic for better error messages
 				if config.ConnectorType == connector.ConnectionTypeSSH {
-					diag := diagnostic.ConnectionAuthError(h.ID, string(config.AuthMethod), err)
+					diag := sshConnectFailureDiagnostic(h.ID, string(config.AuthMethod), err)
 					e.logger.ErrorDiagnostic(diag)
 				} else {
 					e.logger.Warn("Failed to connect to host", "host", h.ID, "error", err)

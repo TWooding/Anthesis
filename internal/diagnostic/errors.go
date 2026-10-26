@@ -38,6 +38,7 @@ const (
 	// Connection errors (E300-E399)
 	ErrCodeConnectionFailed  = "E300"
 	ErrCodeConnectionAuth    = "E302"
+	ErrCodeConnectionHostKey = "E303"
 
 	// Execution errors (E400-E499)
 	ErrCodeExecutionFailed     = "E400"
@@ -366,6 +367,43 @@ func ConnectionAuthError(hostID, authMethod string, err error) *Diagnostic {
 	}
 
 	return d
+}
+
+// ConnectionHostKeyError describes an SSH host key that does not match the one
+// recorded in known_hosts (or was revoked). Unknown hosts never reach this
+// point: they are trusted on first use and recorded.
+func ConnectionHostKeyError(hostID string, err error) *Diagnostic {
+	msg := fmt.Sprintf("host key verification failed for host '%s'", hostID)
+	if err != nil {
+		msg = fmt.Sprintf("host key verification failed for host '%s': %v", hostID, err)
+	}
+
+	return NewError(ErrCodeConnectionHostKey, msg).
+		WithNote("The key presented by the host differs from the one recorded in known_hosts, or the recorded key was revoked").
+		WithHelp("This happens when the host was reinstalled or its SSH keys were regenerated, but it can also mean the connection is being intercepted. Confirm the change is expected, then remove the old entry so the new key is trusted on the next run.").
+		WithSuggestedFix(fmt.Sprintf("Remove the stale entry: ssh-keygen -R %s", hostID)).
+		WithSuggestedFix("If the host connects by address, remove that entry too: ssh-keygen -R <address>").
+		WithSuggestedFix("To skip host key verification for this host (not recommended): set metadata `insecure: \"true\"` in the inventory").
+		WithSimilarIssue("'REMOTE HOST IDENTIFICATION HAS CHANGED' is the same problem as reported by the ssh command").
+		WithDebugInfo("host", hostID).
+		WithRelatedError(ErrCodeConnectionFailed).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification")
+}
+
+// ConnectionKnownHostsError describes a known_hosts file that could not be
+// located, created, or parsed, so SSH host keys could not be verified.
+func ConnectionKnownHostsError(hostID string, err error) *Diagnostic {
+	msg := fmt.Sprintf("cannot verify SSH host key for host '%s'", hostID)
+	if err != nil {
+		msg = fmt.Sprintf("cannot verify SSH host key for host '%s': %v", hostID, err)
+	}
+
+	return NewError(ErrCodeConnectionFailed, msg).
+		WithNote("SSH host keys are checked against the known_hosts file of the user running Anthesis, and that file could not be located, created, or parsed").
+		WithHelp("Fix the known_hosts file named in the error (an invalid line or wrong permissions). Hosts that are not listed yet are added to it automatically on first connection.").
+		WithSuggestedFix("To skip host key verification for this host (not recommended): set metadata `insecure: \"true\"` in the inventory").
+		WithDebugInfo("host", hostID).
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification")
 }
 
 // Execution Errors

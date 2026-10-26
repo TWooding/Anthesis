@@ -43,10 +43,10 @@ Anthesis provides structured error messages with error codes, context, and sugge
 
 | Code  | Description                    | Common Cause                             |
 |-------|--------------------------------|------------------------------------------|
-| E300  | Connection failed              | Network/firewall issue                   |
+| E300  | Connection failed              | Network/firewall issue, or unusable known_hosts file |
 | E301  | Connection timeout             | Host unreachable or slow network         |
 | E302  | Authentication failed          | Incorrect credentials or key             |
-| E303  | Host key mismatch              | SSH known_hosts conflict                 |
+| E303  | Host key mismatch              | Host's SSH key differs from known_hosts (reinstalled host, or interception) |
 | E304  | Connection closed              | Connection dropped during operation      |
 | E305  | Unsupported connection type    | Invalid connector_type value             |
 
@@ -143,6 +143,22 @@ error[E302]: authentication failed for host 'app-server'
          - Ensure the user has login permissions on the remote host
   = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication
 ```
+
+### Host Key Mismatch (E303)
+
+Hosts that are not in `known_hosts` yet are trusted and recorded on first connection (see [Host Key Verification](syntax/inventory.md#host-key-verification)). E303 means a host *is* listed but presented a different key.
+
+```
+error[E303]: host key verification failed for host 'School-Server-02': failed to create SSH connection: failed to dial SSH: ssh: handshake failed: knownhosts: key mismatch
+  = note: The key presented by the host differs from the one recorded in known_hosts, or the recorded key was revoked
+  = help: This happens when the host was reinstalled or its SSH keys were regenerated, but it can also mean the connection is being intercepted. Confirm the change is expected, then remove the old entry so the new key is trusted on the next run.
+  = suggested fixes: Remove the stale entry: ssh-keygen -R School-Server-02
+                  If the host connects by address, remove that entry too: ssh-keygen -R <address>
+                  To skip host key verification for this host (not recommended): set metadata `insecure: "true"` in the inventory
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification
+```
+
+If the `known_hosts` file itself cannot be created or parsed, the error is reported as E300 and names the file to fix.
 
 ### Variable Not Found (E500)
 
