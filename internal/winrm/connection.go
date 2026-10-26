@@ -169,15 +169,9 @@ func (cm *ConnectionManager) GetConnection(hostID string) (connector.Connection,
 		return nil, fmt.Errorf("no WinRM connections available in connection manager")
 	}
 
-	// If we only have one connection, return it
-	if len(cm.connections) == 1 {
-		for _, conn := range cm.connections {
-			cm.logger.Debug("Only one WinRM connection exists, returning it", "host", conn.host)
-			return conn, nil
-		}
-	}
-
-	// Try looking up by host instead of full key
+	// Try looking up by host instead of full key. Never fall back to an
+	// unrelated connection: a host that failed to connect must not run on
+	// another host's connection, which has a different user and machine.
 	for key, conn := range cm.connections {
 		if conn.host == hostID {
 			cm.logger.Debug("Found WinRM connection by host match", "key", key, "host", hostID)
