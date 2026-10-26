@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
-	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/term"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -111,19 +110,13 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 			sshConfig.HostKeyCallback = ssh.InsecureIgnoreHostKey()
 			cm.logger.Warn("Using insecure SSH host key validation", "host", config.Host)
 		} else {
-			// Try to load known_hosts
-			homeData, err := os.UserHomeDir()
-			if err == nil {
-				knownHostsPath := path.Join(homeData, ".ssh", "known_hosts")
-				hostKeyCallback, err := knownhosts.New(knownHostsPath)
-				if err == nil {
-					sshConfig.HostKeyCallback = hostKeyCallback
-				} else {
-					cm.logger.Warn("Could not load known_hosts, defaulting to insecure (Please set config.insecure to true explicitly instead)", "error", err)
-					sshConfig.HostKeyCallback = ssh.InsecureIgnoreHostKey()
-				}
-			} else {
-				sshConfig.HostKeyCallback = ssh.InsecureIgnoreHostKey()
+			knownHostsPath, err := defaultKnownHostsPath()
+			if err != nil {
+				return nil, err
+			}
+			sshConfig.HostKeyCallback, err = newHostKeyCallback(cm.logger, knownHostsPath)
+			if err != nil {
+				return nil, err
 			}
 		}
 	}

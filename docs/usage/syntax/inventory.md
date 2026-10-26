@@ -89,8 +89,10 @@ hosts:
     auth_method: ssh_key             # Recommended
     key_file: ~/.ssh/id_rsa
     metadata:
-      insecure: "false"              # Must be set to true to ignore unknown host keys
+      insecure: "false"              # Set to "true" to skip SSH host key verification (not recommended)
 ```
+
+See [Host Key Verification](#host-key-verification) for how SSH host keys are checked.
 
 **SSH Hop (Jump Host) Connection:**
 ```yaml
@@ -141,3 +143,27 @@ hosts:
     address: 127.0.0.1
     connector_type: local
 ```
+
+## Host Key Verification
+
+SSH connections verify the host key against the OpenSSH `known_hosts` file of the user running Anthesis (`~/.ssh/known_hosts`, or `%USERPROFILE%\.ssh\known_hosts` on Windows), using **trust on first use** like OpenSSH's `StrictHostKeyChecking=accept-new`:
+
+| Situation | Behavior |
+|-----------|----------|
+| Host is not listed yet | The key is trusted and appended to `known_hosts`, and a warning with the key's SHA256 fingerprint is logged. |
+| Host is listed with the same key | Connects silently. |
+| Host is listed with a different key | The connection is rejected with error [E303](../error-guide.md). Nothing is written. |
+| `known_hosts` does not exist | It is created (and `~/.ssh` if needed), then the host is trusted on first use. |
+| `known_hosts` cannot be created or parsed | The connection fails with an error naming the file. Verification is never silently skipped. |
+| `known_hosts` is not writable | The host is trusted for this run and a warning says it could not be recorded. |
+
+Because first contact is trusted, the first connection to a new host is not protected against interception. If you need that guarantee, add the host's key beforehand, for example `ssh-keyscan -H <host> >> ~/.ssh/known_hosts`, and compare its fingerprint with the one shown on the host (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`).
+
+When a host's key has legitimately changed (for example after a reinstall), remove the old entry and run again so the new key is trusted:
+
+```bash
+ssh-keygen -R web-01              # the hostname used in the inventory
+ssh-keygen -R 10.0.1.10           # and its address, if that is what is used to connect
+```
+
+To skip verification for a host entirely, set `insecure: "true"` under its `metadata`. This also skips recording the host and is not recommended.
