@@ -1,7 +1,9 @@
 package diagnostic
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"testing"
 )
 
@@ -272,6 +274,57 @@ func TestErrorInterface(t *testing.T) {
 	var err error = diag
 	if err.Error() != "test error" {
 		t.Errorf("Expected 'test error', got '%s'", err.Error())
+	}
+}
+
+type authFailureError struct{ msg string }
+
+func (a authFailureError) Error() string { return a.msg }
+
+func TestUnwrapCause(t *testing.T) {
+	// Builders that take an error must preserve it as the diagnostic's cause.
+	if !errors.Is(SystemError("read failed", io.EOF), io.EOF) {
+		t.Error("expected errors.Is(SystemError, io.EOF) to be true")
+	}
+	if !errors.Is(ConfigError("read failed", io.EOF), io.EOF) {
+		t.Error("expected errors.Is(ConfigError, io.EOF) to be true")
+	}
+	if !errors.Is(ExecutionFailedError("file", "host1", io.ErrUnexpectedEOF), io.ErrUnexpectedEOF) {
+		t.Error("expected errors.Is(ExecutionFailedError, io.ErrUnexpectedEOF) to be true")
+	}
+
+	// The cause must remain reachable when the diagnostic is wrapped again.
+	wrapped := fmt.Errorf("playbook failed: %w", PlaybookExecutionFailedError("child", "host1", io.EOF))
+	if !errors.Is(wrapped, io.EOF) {
+		t.Error("expected errors.Is through a wrapped diagnostic to be true")
+	}
+
+	// Builders without an error parameter must not match unrelated sentinels.
+	if errors.Is(ModuleNotFoundError("shell", "step1", nil), io.EOF) {
+		t.Error("expected errors.Is on a causeless diagnostic to be false")
+	}
+	if errors.Is(NewError("E001", "no cause"), io.EOF) {
+		t.Error("expected errors.Is on NewError to be false")
+	}
+
+	// Unwrap must be nil when no cause was recorded.
+	if err := NewError("E001", "no cause").Unwrap(); err != nil {
+		t.Errorf("expected Unwrap() to be nil, got %v", err)
+	}
+	if err := SystemError("no cause", nil).Unwrap(); err != nil {
+		t.Errorf("expected Unwrap() to be nil for nil cause, got %v", err)
+	}
+
+	// A typed error must be recoverable with errors.As through a builder.
+	cause := authFailureError{"permission denied"}
+	diag := ConnectionAuthError("host1", "password", cause)
+
+	var got authFailureError
+	if !errors.As(diag, &got) {
+		t.Fatal("expected errors.As to recover the typed cause")
+	}
+	if got.msg != cause.msg {
+		t.Errorf("expected recovered cause %q, got %q", cause.msg, got.msg)
 	}
 }
 

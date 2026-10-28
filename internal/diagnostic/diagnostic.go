@@ -57,6 +57,11 @@ type Diagnostic struct {
 	RelatedErrors  []string          // Related error codes that might help
 	DebugInfo      map[string]string // Additional debug information for verbose mode
 	SimilarIssues  []string          // Common similar issues users face
+
+	// cause is the underlying error this diagnostic wraps, if any. It is
+	// never rendered; it only makes the error reachable via errors.Is and
+	// errors.As (see Unwrap).
+	cause error
 }
 
 // NewError creates a new error diagnostic
@@ -133,6 +138,21 @@ func (d *Diagnostic) Error() string {
 		return fmt.Sprintf("%s: %s", d.Message, d.Notes[0])
 	}
 	return d.Message
+}
+
+// Unwrap returns the underlying cause error, if any, so that errors.Is and
+// errors.As can recover the root error across diagnostic boundaries.
+func (d *Diagnostic) Unwrap() error {
+	return d.cause
+}
+
+// withCause records err as the underlying cause of the diagnostic. It is not
+// rendered and leaves the diagnostic unchanged when err is nil.
+func (d *Diagnostic) withCause(err error) *Diagnostic {
+	if err != nil {
+		d.cause = err
+	}
+	return d
 }
 
 // Render formats the diagnostic for display

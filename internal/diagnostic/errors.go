@@ -41,9 +41,9 @@ const (
 	ErrCodeConnectionHostKey = "E303"
 
 	// Execution errors (E400-E499)
-	ErrCodeExecutionFailed     = "E400"
-	ErrCodeExecutionCondition  = "E402"
-	ErrCodeExecutionVariable   = "E403"
+	ErrCodeExecutionFailed    = "E400"
+	ErrCodeExecutionCondition = "E402"
+	ErrCodeExecutionVariable  = "E403"
 
 	// Variable and condition errors (E500-E599)
 	ErrCodeVariableNotFound    = "E500"
@@ -68,7 +68,8 @@ func PlaybookParseError(filename string, line, col int, yamlErr error, source st
 		WithSource(source).
 		WithNote(fmt.Sprintf("YAML parsing failed: %v", yamlErr)).
 		WithHelp("Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md").
+		withCause(yamlErr)
 }
 
 // PlaybookUnknownFieldError creates a diagnostic for an unknown YAML field,
@@ -263,7 +264,8 @@ func PlaybookExecutionFailedError(playbookName, hostID string, err error) *Diagn
 		WithRelatedError(ErrCodeExecutionFailed).
 		WithDebugInfo("playbook", playbookName).
 		WithDebugInfo("host", hostID).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#nested-playbooks")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/playbook.md#nested-playbooks").
+		withCause(err)
 }
 
 // Module Errors
@@ -366,7 +368,7 @@ func ConnectionAuthError(hostID, authMethod string, err error) *Diagnostic {
 		d.WithHelp("CRITICAL: The server only accepted 'publickey' but Anthesis is configured for 'password'. Enable PasswordAuthentication in sshd_conf.")
 	}
 
-	return d
+	return d.withCause(err)
 }
 
 // ConnectionHostKeyError describes an SSH host key that does not match the one
@@ -387,7 +389,8 @@ func ConnectionHostKeyError(hostID string, err error) *Diagnostic {
 		WithSimilarIssue("'REMOTE HOST IDENTIFICATION HAS CHANGED' is the same problem as reported by the ssh command").
 		WithDebugInfo("host", hostID).
 		WithRelatedError(ErrCodeConnectionFailed).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification").
+		withCause(err)
 }
 
 // ConnectionKnownHostsError describes a known_hosts file that could not be
@@ -403,7 +406,8 @@ func ConnectionKnownHostsError(hostID string, err error) *Diagnostic {
 		WithHelp("Fix the known_hosts file named in the error (an invalid line or wrong permissions). Hosts that are not listed yet are added to it automatically on first connection.").
 		WithSuggestedFix("To skip host key verification for this host (not recommended): set metadata `insecure: \"true\"` in the inventory").
 		WithDebugInfo("host", hostID).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification").
+		withCause(err)
 }
 
 // Execution Errors
@@ -412,7 +416,8 @@ func ExecutionFailedError(moduleName, hostID string, err error) *Diagnostic {
 	return NewError(ErrCodeExecutionFailed, fmt.Sprintf("execution failed for module '%s' on host '%s'", moduleName, hostID)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Review the module configuration and ensure all required fields are present and valid.").
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#%s", moduleName)).
+		withCause(err)
 }
 
 func VariableNotFoundError(varName, context string) *Diagnostic {
@@ -463,7 +468,8 @@ func ConditionEvaluationError(condition string, err error) *Diagnostic {
 	return NewError(ErrCodeConditionEvaluation, fmt.Sprintf("failed to evaluate condition: %s", condition)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Check your condition syntax. Conditions should be simple expressions like:\n  - 'variable == value'\n  - 'facts.os == \"linux\"'\n  - 'result.changed == true'").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#conditional-execution")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#conditional-execution").
+		withCause(err)
 }
 
 func ConditionSyntaxError(condition string, err error) *Diagnostic {
@@ -472,7 +478,8 @@ func ConditionSyntaxError(condition string, err error) *Diagnostic {
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Fix the condition expression. Supported operators include: ==, !=, >, <, >=, <=, contains, &&, || and parentheses ().\nExamples:\n  - facts.os == 'Linux'\n  - facts.cpu_count >= 4 && facts.env == 'prod'\n  - facts.hostname contains 'web'").
 		WithRelatedError(ErrCodeConditionEvaluation).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#conditional-execution")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#conditional-execution").
+		withCause(err)
 }
 
 // Inventory Errors
@@ -498,7 +505,8 @@ func InventoryParseError(filename string, err error, source string) *Diagnostic 
 		WithSource(source).
 		WithNote(fmt.Sprintf("Parse error: %v", err)).
 		WithHelp("Check your inventory YAML syntax and structure.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#inventory-format")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/multi-inventory.md#inventory-format").
+		withCause(err)
 }
 
 func InventoryValidationError(filename string, reason string, source string) *Diagnostic {
@@ -522,7 +530,7 @@ func ConfigError(message string, err error) *Diagnostic {
 	if err != nil {
 		d = d.WithNote(fmt.Sprintf("Error: %v", err))
 	}
-	return d
+	return d.withCause(err)
 }
 
 func SystemError(message string, err error) *Diagnostic {
@@ -530,5 +538,5 @@ func SystemError(message string, err error) *Diagnostic {
 	if err != nil {
 		d = d.WithNote(fmt.Sprintf("Error: %v", err))
 	}
-	return d
+	return d.withCause(err)
 }
