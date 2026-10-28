@@ -13,29 +13,29 @@ import (
 
 // VariableSubstitutor handles variable substitution in configuration
 type VariableSubstitutor struct {
-	variables map[string]interface{}
+	variables map[string]any
 	mutex     sync.RWMutex
 	logger    logger.Logger
-	snapshot  atomic.Value // map[string]interface{}
+	snapshot  atomic.Value // map[string]any
 }
 
 // NewVariableSubstitutor creates a new variable substitutor
 func NewVariableSubstitutor(logger logger.Logger) *VariableSubstitutor {
 	vs := &VariableSubstitutor{
-		variables: make(map[string]interface{}),
+		variables: make(map[string]any),
 		logger:    logger,
 	}
-	vs.snapshot.Store(make(map[string]interface{}))
+	vs.snapshot.Store(make(map[string]any))
 	return vs
 }
 
 // RegisterVariable registers a variable for substitution
-func (vs *VariableSubstitutor) RegisterVariable(name string, value interface{}) {
+func (vs *VariableSubstitutor) RegisterVariable(name string, value any) {
 	vs.mutex.Lock()
 	vs.variables[name] = value
 
 	// Copy-on-write snapshot to keep reads lock-free and deterministic.
-	next := make(map[string]interface{}, len(vs.variables))
+	next := make(map[string]any, len(vs.variables))
 	for k, v := range vs.variables {
 		next[k] = v
 	}
@@ -46,33 +46,33 @@ func (vs *VariableSubstitutor) RegisterVariable(name string, value interface{}) 
 }
 
 // GetVariable retrieves a registered variable
-func (vs *VariableSubstitutor) GetVariable(name string) (interface{}, bool) {
+func (vs *VariableSubstitutor) GetVariable(name string) (any, bool) {
 	variables := vs.getSnapshot()
 	val, ok := variables[name]
 	return val, ok
 }
 
 // Substitute substitutes variables in a configuration map
-func (vs *VariableSubstitutor) Substitute(config map[string]interface{}) (map[string]interface{}, error) {
+func (vs *VariableSubstitutor) Substitute(config map[string]any) (map[string]any, error) {
 	return vs.substituteWithMaps(config, vs.getSnapshot(), nil)
 }
 
 // SubstituteWithScope substitutes variables using global variables merged with scope
-func (vs *VariableSubstitutor) SubstituteWithScope(config map[string]interface{}, scope map[string]interface{}) (map[string]interface{}, error) {
+func (vs *VariableSubstitutor) SubstituteWithScope(config map[string]any, scope map[string]any) (map[string]any, error) {
 	return vs.substituteWithMaps(config, vs.getSnapshot(), scope)
 }
 
-func (vs *VariableSubstitutor) getSnapshot() map[string]interface{} {
-	v, _ := vs.snapshot.Load().(map[string]interface{})
+func (vs *VariableSubstitutor) getSnapshot() map[string]any {
+	v, _ := vs.snapshot.Load().(map[string]any)
 	if v == nil {
-		return map[string]interface{}{}
+		return map[string]any{}
 	}
 	return v
 }
 
 // substituteWithMaps substitutes variables using global variables and optional scoped overrides.
-func (vs *VariableSubstitutor) substituteWithMaps(config map[string]interface{}, globals map[string]interface{}, scope map[string]interface{}) (map[string]interface{}, error) {
-	result := make(map[string]interface{}, len(config))
+func (vs *VariableSubstitutor) substituteWithMaps(config map[string]any, globals map[string]any, scope map[string]any) (map[string]any, error) {
+	result := make(map[string]any, len(config))
 	for k, v := range config {
 		substituted, err := vs.substituteValue(v, globals, scope)
 		if err != nil {
@@ -84,17 +84,17 @@ func (vs *VariableSubstitutor) substituteWithMaps(config map[string]interface{},
 }
 
 // substituteValue substitutes variables in a value
-func (vs *VariableSubstitutor) substituteValue(value interface{}, globals map[string]interface{}, scope map[string]interface{}) (interface{}, error) {
+func (vs *VariableSubstitutor) substituteValue(value any, globals map[string]any, scope map[string]any) (any, error) {
 	switch v := value.(type) {
 	case string:
 		return vs.substituteString(v, globals, scope)
-	case map[string]interface{}:
+	case map[string]any:
 		substituted, err := vs.substituteWithMaps(v, globals, scope)
 		if err != nil {
 			return nil, err
 		}
 		return substituted, nil
-	case []interface{}:
+	case []any:
 		substituted, err := vs.substituteSlice(v, globals, scope)
 		if err != nil {
 			return nil, err
@@ -106,8 +106,8 @@ func (vs *VariableSubstitutor) substituteValue(value interface{}, globals map[st
 }
 
 // substituteSlice substitutes variables in a slice
-func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, globals map[string]interface{}, scope map[string]interface{}) ([]interface{}, error) {
-	result := make([]interface{}, len(slice))
+func (vs *VariableSubstitutor) substituteSlice(slice []any, globals map[string]any, scope map[string]any) ([]any, error) {
+	result := make([]any, len(slice))
 	for i, v := range slice {
 		substituted, err := vs.substituteValue(v, globals, scope)
 		if err != nil {
@@ -119,7 +119,7 @@ func (vs *VariableSubstitutor) substituteSlice(slice []interface{}, globals map[
 }
 
 // substituteString substitutes {{var.field}} patterns in a string.
-func (vs *VariableSubstitutor) substituteString(s string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
+func (vs *VariableSubstitutor) substituteString(s string, globals map[string]any, scope map[string]any) (string, error) {
 	if !strings.Contains(s, "{{") {
 		// Warn if the string contains shell-style ${var} syntax, which is
 		// likely a mistake — Anthesis uses {{ var }} for variable substitution.
@@ -168,7 +168,7 @@ func (vs *VariableSubstitutor) substituteString(s string, globals map[string]int
 
 // resolveVariable resolves a variable reference such as "var", "var.field" or a
 // nested path like "facts.tags.env".
-func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string]interface{}, scope map[string]interface{}) (string, error) {
+func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string]any, scope map[string]any) (string, error) {
 	varName, path, hasField := strings.Cut(varRef, ".")
 
 	if !hasField {
@@ -190,7 +190,7 @@ func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string
 			return "", diagnostic.VariableReferenceInvalidError(varRef)
 		}
 
-		details, ok := current.(map[string]interface{})
+		details, ok := current.(map[string]any)
 		if !ok {
 			return "", diagnostic.VariableInvalidTypeError(walked, "map/object", fmt.Sprintf("%T", current), "variable substitution")
 		}
@@ -212,7 +212,7 @@ func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string
 	return fmt.Sprintf("%v", current), nil
 }
 
-func (vs *VariableSubstitutor) lookupValue(name string, globals map[string]interface{}, scope map[string]interface{}) (interface{}, bool) {
+func (vs *VariableSubstitutor) lookupValue(name string, globals map[string]any, scope map[string]any) (any, bool) {
 	if scope != nil {
 		if val, exists := scope[name]; exists {
 			return val, true

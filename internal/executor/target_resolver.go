@@ -1,11 +1,14 @@
 package executor
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -13,6 +16,11 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
 )
+
+// errDisallowedLocal is a sentinel identifying hosts and targets rejected by
+// the security.disallow_local policy. Producers wrap it with %w; callers use
+// errors.Is instead of matching on the error message.
+var errDisallowedLocal = errors.New("security.disallow_local")
 
 // TargetResolver handles resolution of playbook targets to hosts
 type TargetResolver struct {
@@ -45,7 +53,7 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 		hosts, err := tr.resolveTarget(target)
 		if err != nil {
 			tr.logger.Warn("Failed to resolve target", "target", target, "error", err)
-			if strings.Contains(err.Error(), "security.disallow_local") {
+			if errors.Is(err, errDisallowedLocal) {
 				return nil, err
 			}
 			invalidTargets = append(invalidTargets, target)
@@ -57,10 +65,6 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 	// If there are invalid targets, return a detailed diagnostic error
 	if len(invalidTargets) > 0 {
 		filename := "playbook.yaml"
-		if pb != nil {
-			// Try to get the filename from the playbook if available
-			filename = "playbook.yaml"
-		}
 
 		// Collect available targets for suggestions
 		availableInventories := tr.invMgr.ListInventories()
@@ -88,7 +92,7 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 	if tr.disallowLocal {
 		for _, host := range allHosts {
 			if tr.isHostLocal(host) {
-				return nil, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
+				return nil, fmt.Errorf("local host '%s' denied by %w", host.ID, errDisallowedLocal)
 			}
 		}
 	}
@@ -103,7 +107,7 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error) {
 	// Disallow local target in disallow_local mode
 	if tr.disallowLocal && (strings.EqualFold(target, "localhost") || strings.EqualFold(target, "127.0.0.1") || strings.EqualFold(target, "::1")) {
-		return nil, fmt.Errorf("local target '%s' denied by security.disallow_local", target)
+		return nil, fmt.Errorf("local target '%s' denied by %w", target, errDisallowedLocal)
 	}
 
 	// Special case: localhost - first check if it exists in inventory
@@ -112,14 +116,14 @@ func (tr *TargetResolver) resolveTarget(target string) ([]*inventory.Host, error
 		if host, err := tr.invMgr.GetHost("localhost"); err == nil {
 			tr.logger.Debug("Resolved localhost from inventory")
 			if tr.disallowLocal && tr.isHostLocal(host) {
-				return nil, fmt.Errorf("local host '%s' denied by security.disallow_local", host.ID)
+				return nil, fmt.Errorf("local host '%s' denied by %w", host.ID, errDisallowedLocal)
 			}
 			return []*inventory.Host{host}, nil
 		}
 		// If not found in inventory, create a default localhost host
 		tr.logger.Debug("Creating default localhost host (not found in inventory)")
 		if tr.disallowLocal {
-			return nil, fmt.Errorf("local target 'localhost' denied by security.disallow_local")
+			return nil, fmt.Errorf("local target 'localhost' denied by %w", errDisallowedLocal)
 		}
 		return []*inventory.Host{{
 			ID:            "localhost",
@@ -263,7 +267,10 @@ func (tr *TargetResolver) isLocalAddress(addr string) bool {
 		return true
 	}
 
-	ips, err := net.LookupIP(addr)
+	// Bound the DNS lookup so an unreachable resolver cannot stall execution.
+	resolveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(resolveCtx, "ip", addr)
 	if err != nil {
 		return false
 	}

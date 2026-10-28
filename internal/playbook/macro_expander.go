@@ -42,21 +42,21 @@ func ExpandMacros(pb *Playbook) error {
 		macroCounter++
 
 		// Resolve args for standard invocation
-		argsList := []map[string]interface{}{step.Args}
+		argsList := []map[string]any{step.Args}
 
 		// Handle with_items
 		if step.WithItems != nil {
 			switch items := step.WithItems.(type) {
-			case []interface{}:
-				argsList = make([]map[string]interface{}, 0, len(items))
+			case []any:
+				argsList = make([]map[string]any, 0, len(items))
 				for _, item := range items {
-					itemArgs := make(map[string]interface{})
+					itemArgs := make(map[string]any)
 					// Copy base args
 					for k, v := range step.Args {
 						itemArgs[k] = v
 					}
 					// Merge custom overrides
-					if mapItem, ok := item.(map[string]interface{}); ok {
+					if mapItem, ok := item.(map[string]any); ok {
 						for k, v := range mapItem {
 							itemArgs[k] = v
 						}
@@ -130,13 +130,13 @@ func ExpandMacros(pb *Playbook) error {
 // cloneStepAndSubstitute JSON marshalls the step, replaces `{{ var }}` strings, and unmarshalls.
 // A more robust implementation would hook into the runtime's variable substitution engine,
 // but doing simple pre-flight templating here ensures macros are expanded statically during the plan.
-func cloneStepAndSubstitute(original Step, args map[string]interface{}) (Step, error) {
+func cloneStepAndSubstitute(original Step, args map[string]any) (Step, error) {
 	b, err := json.Marshal(original)
 	if err != nil {
 		return Step{}, err
 	}
 
-	var intermediate interface{}
+	var intermediate any
 	if err := json.Unmarshal(b, &intermediate); err != nil {
 		return Step{}, err
 	}
@@ -153,14 +153,14 @@ func cloneStepAndSubstitute(original Step, args map[string]interface{}) (Step, e
 	return cloned, err
 }
 
-func substitutePlaceholders(value interface{}, args map[string]interface{}) interface{} {
+func substitutePlaceholders(value any, args map[string]any) any {
 	switch v := value.(type) {
 	case string:
 		// First pass: replace {{ key }} with string-converted values.
 		// For map-valued args (e.g. item: {name: alice}), skip — they need
 		// field-level resolution in the second pass.
 		for key, val := range args {
-			if _, isMap := val.(map[string]interface{}); isMap {
+			if _, isMap := val.(map[string]any); isMap {
 				continue
 			}
 			v = strings.ReplaceAll(v, fmt.Sprintf("{{ %s }}", key), fmt.Sprintf("%v", val))
@@ -168,7 +168,7 @@ func substitutePlaceholders(value interface{}, args map[string]interface{}) inte
 		// Second pass: resolve {{ key.field }} for map-valued args.
 		// e.g. item: {name: alice, groups: [admin]} → {{ item.name }} → "alice"
 		for key, val := range args {
-			m, ok := val.(map[string]interface{})
+			m, ok := val.(map[string]any)
 			if !ok {
 				continue
 			}
@@ -178,12 +178,12 @@ func substitutePlaceholders(value interface{}, args map[string]interface{}) inte
 			}
 		}
 		return v
-	case map[string]interface{}:
+	case map[string]any:
 		for key, item := range v {
 			v[key] = substitutePlaceholders(item, args)
 		}
 		return v
-	case []interface{}:
+	case []any:
 		for idx, item := range v {
 			v[idx] = substitutePlaceholders(item, args)
 		}
@@ -227,7 +227,7 @@ func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
 				string(pb.source))
 		}
 
-		items, ok := step.Loop.Items.([]interface{})
+		items, ok := step.Loop.Items.([]any)
 		if !ok {
 			return nil, diagnostic.PlaybookMacroError(pb.Filename,
 				fmt.Sprintf("loop.items must be an array, got %T", step.Loop.Items),
@@ -242,7 +242,7 @@ func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
 		var lastExpandedName string
 
 		for i, rawItem := range items {
-			args := map[string]interface{}{
+			args := map[string]any{
 				"item": rawItem,
 			}
 

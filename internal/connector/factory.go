@@ -47,7 +47,11 @@ func (m *LocalManager) GetConnection(hostID string) (Connection, error) {
 	if m.conn == nil {
 		// Auto-connect for localhost
 		if hostID == "localhost" {
-			conn, err := m.Connect(context.Background(), ConnectionConfig{})
+			// The Manager interface carries no ctx; bound the auto-connect
+			// with a timeout so it cannot hang indefinitely.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			conn, err := m.Connect(ctx, ConnectionConfig{})
 			if err != nil {
 				return nil, err
 			}
@@ -109,7 +113,7 @@ func (c *LocalConnection) CopyFile(ctx context.Context, localPath, remotePath st
 	}
 
 	if info.IsDir() {
-		return c.copyDir(localPath, remotePath, mode)
+		return c.copyDir(ctx, localPath, remotePath, mode)
 	}
 
 	// Open source
@@ -140,7 +144,7 @@ func (c *LocalConnection) CopyFile(ctx context.Context, localPath, remotePath st
 	return nil
 }
 
-func (c *LocalConnection) copyDir(src, dest string, mode os.FileMode) error {
+func (c *LocalConnection) copyDir(ctx context.Context, src, dest string, mode os.FileMode) error {
 	if err := os.MkdirAll(dest, 0755); err != nil {
 		return fmt.Errorf("failed to create destination directory: %w", err)
 	}
@@ -154,7 +158,7 @@ func (c *LocalConnection) copyDir(src, dest string, mode os.FileMode) error {
 		srcPath := filepath.Join(src, entry.Name())
 		destPath := filepath.Join(dest, entry.Name())
 
-		if err := c.CopyFile(context.Background(), srcPath, destPath, mode); err != nil {
+		if err := c.CopyFile(ctx, srcPath, destPath, mode); err != nil {
 			return err
 		}
 	}

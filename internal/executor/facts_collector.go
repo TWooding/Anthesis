@@ -53,16 +53,16 @@ type SystemFacts struct {
 	Tags              map[string]string `json:"tags"`
 }
 
-// ToMap converts SystemFacts to a map[string]interface{} without JSON reflection.
+// ToMap converts SystemFacts to a map[string]any without JSON reflection.
 // Tags become a nested map (facts.tags.<key>); it is never nil so a missing tag
 // is reported as an unknown key rather than a type error.
-func (f *SystemFacts) ToMap() map[string]interface{} {
-	tags := make(map[string]interface{}, len(f.Tags))
+func (f *SystemFacts) ToMap() map[string]any {
+	tags := make(map[string]any, len(f.Tags))
 	for k, v := range f.Tags {
 		tags[k] = v
 	}
 
-	return map[string]interface{}{
+	return map[string]any{
 		"tags":                 tags,
 		"hostname":             f.Hostname,
 		"os":                   f.OS,

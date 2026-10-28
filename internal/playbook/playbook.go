@@ -24,18 +24,18 @@ type Macro struct {
 
 // Playbook represents the main configuration structure
 type Playbook struct {
-	APIVersion          string                 `yaml:"apiVersion,omitempty"`
-	Kind                string                 `yaml:"kind,omitempty"`
-	Metadata            Metadata               `yaml:"metadata" validate:"required"`
-	Vars                map[string]interface{} `yaml:"vars,omitempty"`
-	ImportMacros        []string               `yaml:"import_macros,omitempty"`
-	Macros              map[string]Macro       `yaml:"macros,omitempty"`
-	Targets             []string               `yaml:"targets" validate:"required,dive,required"`
-	Parallel            int                    `yaml:"parallel,omitempty"`
-	Steps               []Step                 `yaml:"steps" validate:"required,dive"`
-	Filename            string                 // internal: source filename for error reporting
-	source              []byte                 // internal: source content for error reporting
-	allowMissingTargets bool                   // internal: allow a playbook with no targets when inheriting from parent
+	APIVersion          string           `yaml:"apiVersion,omitempty"`
+	Kind                string           `yaml:"kind,omitempty"`
+	Metadata            Metadata         `yaml:"metadata" validate:"required"`
+	Vars                map[string]any   `yaml:"vars,omitempty"`
+	ImportMacros        []string         `yaml:"import_macros,omitempty"`
+	Macros              map[string]Macro `yaml:"macros,omitempty"`
+	Targets             []string         `yaml:"targets" validate:"required,dive,required"`
+	Parallel            int              `yaml:"parallel,omitempty"`
+	Steps               []Step           `yaml:"steps" validate:"required,dive"`
+	Filename            string           // internal: source filename for error reporting
+	source              []byte           // internal: source content for error reporting
+	allowMissingTargets bool             // internal: allow a playbook with no targets when inheriting from parent
 }
 
 // Metadata contains playbook metadata
@@ -48,26 +48,26 @@ type Metadata struct {
 
 // Step represents a single step in the playbook
 type Step struct {
-	Name      string                 `yaml:"name,omitempty"`
-	Module    string                 `yaml:"module,omitempty"`
-	Playbook  interface{}            `yaml:"playbook,omitempty"`
-	Use       string                 `yaml:"use,omitempty"`
-	Args      map[string]interface{} `yaml:"args,omitempty"`
-	WithItems interface{}            `yaml:"with_items,omitempty"`
-	Loop      *LoopConfig            `yaml:"loop,omitempty"`
-	Targets   []string               `yaml:"targets,omitempty"`
-	DependsOn []string               `yaml:"depends_on,omitempty"`
-	When      string                 `yaml:"when,omitempty"`
-	Register  string                 `yaml:"register,omitempty"`
-	Config    map[string]interface{} `yaml:"config,omitempty"`
+	Name      string         `yaml:"name,omitempty"`
+	Module    string         `yaml:"module,omitempty"`
+	Playbook  any            `yaml:"playbook,omitempty"`
+	Use       string         `yaml:"use,omitempty"`
+	Args      map[string]any `yaml:"args,omitempty"`
+	WithItems any            `yaml:"with_items,omitempty"`
+	Loop      *LoopConfig    `yaml:"loop,omitempty"`
+	Targets   []string       `yaml:"targets,omitempty"`
+	DependsOn []string       `yaml:"depends_on,omitempty"`
+	When      string         `yaml:"when,omitempty"`
+	Register  string         `yaml:"register,omitempty"`
+	Config    map[string]any `yaml:"config,omitempty"`
 }
 
 // LoopConfig configures step-level iteration. Each item is substituted into
 // the step's config as {{ item }} (for scalars) or {{ item.field }} (for maps).
 type LoopConfig struct {
-	Items interface{} `yaml:"items,omitempty"` // list of scalars or objects
-	Label string      `yaml:"label,omitempty"`  // {{ }} expr shown in plan output (defaults to item)
-	Index string      `yaml:"index,omitempty"`  // variable name for the 0-based index (e.g. "idx" → {{ idx }})
+	Items any    `yaml:"items,omitempty"` // list of scalars or objects
+	Label string `yaml:"label,omitempty"` // {{ }} expr shown in plan output (defaults to item)
+	Index string `yaml:"index,omitempty"` // variable name for the 0-based index (e.g. "idx" → {{ idx }})
 }
 
 // LoadFromFile loads a playbook from a YAML file
@@ -112,7 +112,7 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 
 	// Loop through documents to find the Playbook
 	for {
-		var doc interface{}
+		var doc any
 		if err := decoder.Decode(&doc); err != nil {
 			if err == io.EOF {
 				break
@@ -121,7 +121,7 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 			return nil, diagnostic.PlaybookParseError(sourceName, line, col, err, source)
 		}
 
-		docMap, ok := doc.(map[string]interface{})
+		docMap, ok := doc.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -350,8 +350,8 @@ func (s *Step) Validate() error {
 
 // PlaybookRef represents a parsed playbook reference from a step
 type PlaybookRef struct {
-	Src  string                 `yaml:"src"`
-	Vars map[string]interface{} `yaml:"vars"`
+	Src  string         `yaml:"src"`
+	Vars map[string]any `yaml:"vars"`
 }
 
 // ParsePlaybookRef parses the Playbook field if it exists
@@ -363,7 +363,7 @@ func (s *Step) ParsePlaybookRef() (*PlaybookRef, error) {
 	switch v := s.Playbook.(type) {
 	case string:
 		return &PlaybookRef{Src: v}, nil
-	case map[string]interface{}:
+	case map[string]any:
 		srcRaw, ok := v["src"]
 		if !ok {
 			return nil, fmt.Errorf("playbook object must specify 'src'")
@@ -376,7 +376,7 @@ func (s *Step) ParsePlaybookRef() (*PlaybookRef, error) {
 
 		ref := &PlaybookRef{Src: src}
 		if varsRaw, ok := v["vars"]; ok {
-			if vars, ok := varsRaw.(map[string]interface{}); ok {
+			if vars, ok := varsRaw.(map[string]any); ok {
 				ref.Vars = vars
 			} else {
 				return nil, fmt.Errorf("playbook 'vars' must be an object")

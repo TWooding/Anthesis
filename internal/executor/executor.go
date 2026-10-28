@@ -2,11 +2,13 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -69,13 +71,13 @@ type ModuleResult struct {
 	Skipped      bool
 	Message      string
 	Duration     time.Duration
-	Error        error                  // Keep for internal use
-	ErrorMessage string                 // Serialized version for JSON
-	Diagnostic   interface{}            // Structured diagnostic data (diagnostic.DiagnosticData)
-	Details      map[string]interface{} // Details from ApplyResult
-	HostResults  map[string]interface{} // Results per host (map[string]*module.ApplyResult) - using interface{} to avoid circular imports if any, but module is fine
-	FailedHost   *inventory.Host        // Host that failed, if applicable
-	FailedHosts  []string               // List of all hosts that failed this step
+	Error        error           // Keep for internal use
+	ErrorMessage string          // Serialized version for JSON
+	Diagnostic   any             // Structured diagnostic data (diagnostic.DiagnosticData)
+	Details      map[string]any  // Details from ApplyResult
+	HostResults  map[string]any  // Results per host (map[string]*module.ApplyResult) - using any to avoid circular imports if any, but module is fine
+	FailedHost   *inventory.Host // Host that failed, if applicable
+	FailedHosts  []string        // List of all hosts that failed this step
 }
 
 // Plan represents an execution plan
@@ -131,19 +133,34 @@ func (e *Executor) CloseConnection(hostID string) error {
 	delete(e.resolvedAddresses, hostID)
 	e.resolvedAddrMutex.Unlock()
 
-	var lastErr error
-	for connType, mgr := range e.connManagers {
+	var errs []error
+	for _, connType := range slices.Sorted(maps.Keys(e.connManagers)) {
+		mgr := e.connManagers[connType]
 		if err := mgr.CloseConnection(hostID); err != nil {
-			if !strings.Contains(strings.ToLower(err.Error()), "not found") {
+			if !errors.Is(err, connector.ErrConnectionNotFound) {
 				e.logger.Warn("Failed to close cached connection", "hostID", hostID, "connector_type", connType, "error", err)
-				lastErr = err
+				errs = append(errs, err)
 			}
 		} else {
 			e.logger.Debug("Cleared cached connection for host", "hostID", hostID, "connector_type", connType)
 		}
 	}
 
-	return lastErr
+	return errors.Join(errs...)
+}
+
+// hostSemaphore returns the semaphore bounding per-host concurrency for a
+// playbook. A playbook-level parallel setting (> 0) overrides the executor's
+// global maxParallel; otherwise the global default applies (minimum 1).
+func (e *Executor) hostSemaphore(pb *playbook.Playbook) chan struct{} {
+	limit := e.maxParallel
+	if pb != nil && pb.Parallel > 0 {
+		limit = pb.Parallel
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	return make(chan struct{}, limit)
 }
 
 // registerPlaybookVars registers playbook-level vars for both substitution and condition evaluation.
@@ -233,7 +250,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 	// Collect system facts for hosts to resolve variables in plan
 	// We ignore the ModuleResult as we only want the side effect of registering facts
-	_, _ = e.collectFactsForHosts(ctx, hosts)
+	_, _ = e.collectFactsForHosts(ctx, pb, hosts)
 
 	steps, cyclic := orderStepsByDependency(pb.Steps)
 	if cyclic {
@@ -274,7 +291,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 		for _, host := range hosts {
 			// Prepare host-specific variables
-			hostScope := make(map[string]interface{})
+			hostScope := make(map[string]any)
 			factsVarName := fmt.Sprintf("host_%s_facts", host.ID)
 			if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
 				hostScope["facts"] = facts
@@ -297,7 +314,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			}
 
 			// Prepare config with host info
-			config := make(map[string]interface{})
+			config := make(map[string]any)
 			for k, v := range substitutedConfig {
 				config[k] = v
 			}
@@ -305,7 +322,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 			// Add OS family from facts if available, so Plan and Apply select
 			// the same OS-specific behavior (e.g. file module handlers)
-			if facts, ok := hostScope["facts"].(map[string]interface{}); ok {
+			if facts, ok := hostScope["facts"].(map[string]any); ok {
 				if osFamily, ok := facts["os_family"].(string); ok {
 					config["_host_os_family"] = osFamily
 				}
@@ -373,7 +390,7 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 	}
 
 	// Collect system facts for all hosts
-	successfulHosts, factsResult := e.collectFactsForHosts(ctx, hosts)
+	successfulHosts, factsResult := e.collectFactsForHosts(ctx, pb, hosts)
 
 	// Add facts result if there were any actions (or always?)
 	// Always add the stats result to track failures during connection
@@ -486,7 +503,7 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 // collectFactsForHosts collects system facts for all specified hosts
 // Returns the list of hosts where facts collection was successful (or at least reachable)
 // and a ModuleResult summarizing the operation
-func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.Host) ([]*inventory.Host, ModuleResult) {
+func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbook, hosts []*inventory.Host) ([]*inventory.Host, ModuleResult) {
 	startTime := time.Now()
 	e.logger.Info("Collecting system facts for hosts", "count", len(hosts))
 
@@ -495,14 +512,10 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 	successfulHosts := make([]*inventory.Host, 0, len(hosts))
 
 	// Track results for reporting
-	hostResults := make(map[string]interface{})
-	var failedHosts []string
-	var failedHost *inventory.Host
+	hostResults := make(map[string]any)
+	failedHostsByID := make(map[string]error)
 
-	semaphore := make(chan struct{}, e.maxParallel)
-	if e.maxParallel < 1 {
-		semaphore = make(chan struct{}, 1)
-	}
+	semaphore := e.hostSemaphore(pb)
 
 	for _, host := range hosts {
 		wg.Add(1)
@@ -513,12 +526,11 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 			defer func() { <-semaphore }()
 
 			// Get connection manager and config
-			connManager, config, err := e.getConnectionManagerAndConfig(h)
+			connManager, config, err := e.getConnectionManagerAndConfig(ctx, h)
 			if err != nil {
 				e.logger.Warn("Failed to get connection manager for facts collection", "host", h.ID, "error", err)
 				mutex.Lock()
-				failedHosts = append(failedHosts, h.ID)
-				failedHost = h // Just keep last one
+				failedHostsByID[h.ID] = err
 				mutex.Unlock()
 				return
 			}
@@ -570,11 +582,10 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 				hostResults[h.ID] = &module.ApplyResult{
 					Changed: false,
 					Message: "Facts collected",
-					Details: map[string]interface{}{"facts": facts},
+					Details: map[string]any{"facts": facts},
 				}
 			} else {
-				failedHosts = append(failedHosts, h.ID)
-				failedHost = h
+				failedHostsByID[h.ID] = err
 				// Do not add to hostResults as it counts towards "OK"
 			}
 			mutex.Unlock()
@@ -596,6 +607,22 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 	}
 	wg.Wait()
 
+	// Derive the failed host list and representative error deterministically
+	// in input host order (goroutine completion order is nondeterministic).
+	var failedHosts []string
+	var failedHost *inventory.Host
+	var hostErrs []error
+	for _, h := range hosts {
+		if herr, ok := failedHostsByID[h.ID]; ok {
+			failedHosts = append(failedHosts, h.ID)
+			hostErrs = append(hostErrs, herr)
+			if failedHost == nil {
+				failedHost = h
+			}
+		}
+	}
+	factsErr := errors.Join(hostErrs...)
+
 	e.logger.Info("Facts collection completed", "successful_hosts", len(successfulHosts))
 
 	result := ModuleResult{
@@ -609,12 +636,16 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, hosts []*inventory.
 		FailedHost:  failedHost,
 		FailedHosts: failedHosts,
 	}
+	if factsErr != nil {
+		result.Error = factsErr
+		result.ErrorMessage = factsErr.Error()
+	}
 
 	return successfulHosts, result
 }
 
 // getConnectionManagerAndConfig returns the appropriate connection manager and config for a host
-func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connector.Manager, connector.ConnectionConfig, error) {
+func (e *Executor) getConnectionManagerAndConfig(ctx context.Context, host *inventory.Host) (connector.Manager, connector.ConnectionConfig, error) {
 	// Determine connector type
 	connType := connector.ConnectionTypeSSH
 	if host.ConnectorType != "" {
@@ -695,8 +726,11 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 							testConfig.PrivateKeyPath = expanded
 						}
 					}
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					if _, err := connManager.Connect(ctx, testConfig); err == nil {
+
+					// Bound the hostname probe by the caller's context so it cannot
+					// outlive the operation that requested it.
+					probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					if _, err := connManager.Connect(probeCtx, testConfig); err == nil {
 						// We successfully connected to hostname. Keep connection in pool (do not close).
 						cancel()
 						targetHost = host.ID
@@ -794,7 +828,7 @@ func (e *Executor) getConnectionManagerAndConfig(host *inventory.Host) (connecto
 // CheckReachability checks if a host is reachable using getConnectionManagerAndConfig logic (caching included)
 func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) error {
 	// Use the smart connection logic that handles caching and resolution
-	manager, config, err := e.getConnectionManagerAndConfig(host)
+	manager, config, err := e.getConnectionManagerAndConfig(ctx, host)
 	if err != nil {
 		return err
 	}
@@ -988,13 +1022,13 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					e.conditionEvaluator.RegisterVariable("facts", factsVal)
 				} else {
 					// Fallback or empty if not found
-					e.conditionEvaluator.RegisterVariable("facts", map[string]interface{}{})
+					e.conditionEvaluator.RegisterVariable("facts", map[string]any{})
 				}
 
 				// Inject host-specific vars for condition
 				varsVarName := fmt.Sprintf("host_%s_vars", h.ID)
 				if varsVal, exists := e.conditionEvaluator.GetVariable(varsVarName); exists {
-					if varsMap, ok := varsVal.(map[string]interface{}); ok {
+					if varsMap, ok := varsVal.(map[string]any); ok {
 						for k, v := range varsMap {
 							e.conditionEvaluator.RegisterVariable(k, v)
 						}
@@ -1038,7 +1072,7 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 			hostsForStep = filteredHosts
 		}
 
-		moduleResult := e.executeModule(ctx, step, hostsForStep)
+		moduleResult := e.executeModule(ctx, pb, step, hostsForStep)
 		result.Results = append(result.Results, moduleResult)
 
 		// Filter out failed hosts
@@ -1096,55 +1130,55 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					if applyRes, ok := resInterface.(*module.ApplyResult); ok {
 						hostDetails := applyRes.Details
 						if hostDetails == nil {
-							hostDetails = make(map[string]interface{})
+							hostDetails = make(map[string]any)
 						}
 						// Create a copy to prevent accidental sharing
-						detailsCopy := make(map[string]interface{})
+						detailsCopy := make(map[string]any)
 						for k, v := range hostDetails {
 							detailsCopy[k] = v
 						}
 						detailsCopy["changed"] = applyRes.Changed
 						detailsCopy["success"] = true
 
-					varName := fmt.Sprintf("host_%s_vars", hostID)
-					// Copy the existing host vars map instead of mutating the
-					// snapshot's reference in place. GetVariable returns a
-					// reference into the atomic snapshot; mutating it directly
-					// would corrupt the snapshot for any concurrent reader and
-					// bypass the copy-on-write semantics.
-					existingVars, exists := e.variableSubstitutor.GetVariable(varName)
-					hostVarsMap := make(map[string]interface{})
-					if exists && existingVars != nil {
-						if m, ok := existingVars.(map[string]interface{}); ok {
-							for k, v := range m {
-								hostVarsMap[k] = v
+						varName := fmt.Sprintf("host_%s_vars", hostID)
+						// Copy the existing host vars map instead of mutating the
+						// snapshot's reference in place. GetVariable returns a
+						// reference into the atomic snapshot; mutating it directly
+						// would corrupt the snapshot for any concurrent reader and
+						// bypass the copy-on-write semantics.
+						existingVars, exists := e.variableSubstitutor.GetVariable(varName)
+						hostVarsMap := make(map[string]any)
+						if exists && existingVars != nil {
+							if m, ok := existingVars.(map[string]any); ok {
+								for k, v := range m {
+									hostVarsMap[k] = v
+								}
 							}
 						}
-					}
-					hostVarsMap[step.Register] = detailsCopy
-					e.variableSubstitutor.RegisterVariable(varName, hostVarsMap)
-					e.conditionEvaluator.RegisterVariable(varName, hostVarsMap)
+						hostVarsMap[step.Register] = detailsCopy
+						e.variableSubstitutor.RegisterVariable(varName, hostVarsMap)
+						e.conditionEvaluator.RegisterVariable(varName, hostVarsMap)
 					}
 				}
 			}
 
-		details := moduleResult.Details
-		if details == nil {
-			details = make(map[string]interface{})
-		}
-		// Deep copy the details map to prevent aliasing: moduleResult.Details
-		// is shared with moduleResult.HostResults[lastHost].Details. Without
-		// copying, mutations below would corrupt the host result, and any
-		// later module reusing the same ApplyResult would see stale fields.
-		detailsCopy := make(map[string]interface{}, len(details)+2)
-		for k, v := range details {
-			detailsCopy[k] = v
-		}
-		detailsCopy["changed"] = moduleResult.Changed
-		detailsCopy["success"] = moduleResult.Success
+			details := moduleResult.Details
+			if details == nil {
+				details = make(map[string]any)
+			}
+			// Deep copy the details map to prevent aliasing: moduleResult.Details
+			// is shared with moduleResult.HostResults[lastHost].Details. Without
+			// copying, mutations below would corrupt the host result, and any
+			// later module reusing the same ApplyResult would see stale fields.
+			detailsCopy := make(map[string]any, len(details)+2)
+			for k, v := range details {
+				detailsCopy[k] = v
+			}
+			detailsCopy["changed"] = moduleResult.Changed
+			detailsCopy["success"] = moduleResult.Success
 
-		e.conditionEvaluator.RegisterVariable(step.Register, detailsCopy)
-		e.variableSubstitutor.RegisterVariable(step.Register, detailsCopy)
+			e.conditionEvaluator.RegisterVariable(step.Register, detailsCopy)
+			e.variableSubstitutor.RegisterVariable(step.Register, detailsCopy)
 			e.logger.Debug("Registered result variable", "name", step.Register)
 		}
 	}
@@ -1154,7 +1188,7 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 
 // executeModule executes a single module
 // Now takes hosts as argument
-func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step, hosts []*inventory.Host) ModuleResult {
+func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, moduleConfig playbook.Step, hosts []*inventory.Host) ModuleResult {
 	startTime := time.Now()
 
 	var execResult *module.ApplyResult
@@ -1222,7 +1256,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			}
 		}
 
-		configMapCopy := make(map[string]interface{})
+		configMapCopy := make(map[string]any)
 		for k, v := range substitutedConfig {
 			configMapCopy[k] = v
 		}
@@ -1249,7 +1283,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		e.logger.Info("Step completed successfully", "step", stepName, "module", moduleConfig.Module, "message", execResult.Message)
 
 		// Create host results map for data consistency
-		hostResults := make(map[string]interface{})
+		hostResults := make(map[string]any)
 		hostResults[hosts[0].ID] = execResult
 
 		return ModuleResult{
@@ -1267,18 +1301,14 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 	// Execute module for each host
 	var anySuccess bool
 	var failedHosts []string
-	var failedHost *inventory.Host
 	// keep track of individual host errors for richer diagnostics
 	hostErrors := make(map[string]error)
-	hostResults := make(map[string]interface{})
+	hostResults := make(map[string]any)
 
 	var wg sync.WaitGroup
 	var mutex sync.Mutex
 
-	semaphore := make(chan struct{}, e.maxParallel)
-	if e.maxParallel < 1 {
-		semaphore = make(chan struct{}, 1)
-	}
+	semaphore := e.hostSemaphore(pb)
 
 	for _, host := range hosts {
 		wg.Add(1)
@@ -1289,7 +1319,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			defer func() { <-semaphore }()
 
 			// Ensure connection is active
-			connManager, config, err := e.getConnectionManagerAndConfig(h)
+			connManager, config, err := e.getConnectionManagerAndConfig(ctx, h)
 			if err != nil {
 				e.logger.Error("Failed to get connection config", "host", h.ID, "error", err)
 				mutex.Lock()
@@ -1316,7 +1346,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			}
 
 			// Prepare host-specific variables
-			hostScope := make(map[string]interface{})
+			hostScope := make(map[string]any)
 
 			// Look for this host's facts in global variables
 			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
@@ -1327,7 +1357,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			// Inject host-specific vars into substitution scope
 			varsVarName := fmt.Sprintf("host_%s_vars", h.ID)
 			if varsVal, ok := e.variableSubstitutor.GetVariable(varsVarName); ok {
-				if varsMap, ok := varsVal.(map[string]interface{}); ok {
+				if varsMap, ok := varsVal.(map[string]any); ok {
 					for k, v := range varsMap {
 						hostScope[k] = v
 					}
@@ -1345,7 +1375,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			}
 
 			// Create a copy of the substituted config map with host information
-			configMapCopy := make(map[string]interface{})
+			configMapCopy := make(map[string]any)
 			// Copy the substituted config
 			for k, v := range hostSubstitutedConfig {
 				configMapCopy[k] = v
@@ -1357,7 +1387,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 			configMapCopy["_host_key"] = fmt.Sprintf("%s@%s:%d", h.User, h.ID, h.Port)
 
 			// Add OS family from facts if available
-			if facts, ok := hostScope["facts"].(map[string]interface{}); ok {
+			if facts, ok := hostScope["facts"].(map[string]any); ok {
 				if osFamily, ok := facts["os_family"].(string); ok {
 					configMapCopy["_host_os_family"] = osFamily
 				}
@@ -1401,7 +1431,6 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 				e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
 				failedHosts = append(failedHosts, h.ID)
 				hostErrors[h.ID] = err
-				failedHost = h
 			} else {
 				anySuccess = true
 				execResult = res // This only keeps the last successful result, which is consistent with previous behavior
@@ -1410,16 +1439,31 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		}(host)
 	}
 	wg.Wait()
-	if !anySuccess {
-		// pick a primary error from the collected host errors (if any)
-		var primaryErr error
-		if len(hostErrors) > 0 {
-			for _, herr := range hostErrors {
-				primaryErr = herr
-				break
+
+	// Derive the failed host list, representative host, and primary error
+	// deterministically in input host order: goroutine completion order and
+	// map iteration order are both nondeterministic.
+	failedSet := make(map[string]struct{}, len(failedHosts))
+	for _, id := range failedHosts {
+		failedSet[id] = struct{}{}
+	}
+	failedHosts = failedHosts[:0]
+	var failedHost *inventory.Host
+	var hostErrs []error
+	for _, h := range hosts {
+		if _, ok := failedSet[h.ID]; ok {
+			failedHosts = append(failedHosts, h.ID)
+			if failedHost == nil {
+				failedHost = h
+			}
+			if herr, ok := hostErrors[h.ID]; ok {
+				hostErrs = append(hostErrs, herr)
 			}
 		}
+	}
+	primaryErr := errors.Join(hostErrs...)
 
+	if !anySuccess {
 		errorMsg := "All hosts failed"
 		if primaryErr != nil {
 			errorMsg = primaryErr.Error()
@@ -1438,8 +1482,10 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 
 		diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hostID, primaryErr)
 		// add extra notes for all host-specific errors
-		for hid, herr := range hostErrors {
-			diag.WithNote(fmt.Sprintf("Host %s error: %v", hid, herr))
+		for _, h := range hosts {
+			if herr, ok := hostErrors[h.ID]; ok {
+				diag.WithNote(fmt.Sprintf("Host %s error: %v", h.ID, herr))
+			}
 		}
 
 		return ModuleResult{
@@ -1518,7 +1564,7 @@ func (e *Executor) executeModule(ctx context.Context, moduleConfig playbook.Step
 		Duration:    time.Since(startTime),
 		Details:     execResult.Details,
 		HostResults: hostResults,
-		FailedHost:  failedHost, // Last failed host if any
+		FailedHost:  failedHost, // First failed host in input order, if any
 		FailedHosts: failedHosts,
 	}
 }

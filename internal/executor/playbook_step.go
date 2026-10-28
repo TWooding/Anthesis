@@ -29,7 +29,7 @@ func (e *Executor) loadNestedPlaybook(step playbook.Step, parentFile string, act
 	}
 
 	if childPb.Vars == nil {
-		childPb.Vars = make(map[string]interface{})
+		childPb.Vars = make(map[string]any)
 	}
 
 	// If the child playbook omitted targets entirely, inherit the active parent hosts.
@@ -82,19 +82,28 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 	}
 
 	// Collect facts since targets might be entirely different from the parent
-	successfulChildHosts, factsResult := e.collectFactsForHosts(ctx, childHosts)
+	successfulChildHosts, factsResult := e.collectFactsForHosts(ctx, childPb, childHosts)
 	if len(factsResult.FailedHosts) > 0 {
 		// Just fail the active parent hosts so they don't continue if the playbook execution fails on its targets
 		var failedParentIDs []string
 		for _, h := range activeParentHosts {
 			failedParentIDs = append(failedParentIDs, h.ID)
 		}
+
+		// Wrap the underlying facts collection error instead of discarding it.
+		factsErr := fmt.Errorf("facts collection failed for nested playbook hosts")
+		message := "Facts collection failed for nested playbook hosts"
+		if factsResult.Error != nil {
+			factsErr = fmt.Errorf("facts collection failed for nested playbook hosts: %w", factsResult.Error)
+			message = fmt.Sprintf("%s: %v", message, factsResult.Error)
+		}
+
 		return ModuleResult{
 			StepName:    stepName,
 			ModuleName:  "playbook",
 			Success:     false,
-			Error:       fmt.Errorf("facts collection failed for nested playbook hosts"),
-			Message:     "Facts collection failed for nested playbook hosts",
+			Error:       factsErr,
+			Message:     message,
 			FailedHosts: failedParentIDs,
 		}
 	}

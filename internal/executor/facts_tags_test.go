@@ -68,7 +68,7 @@ func TestCollectFactsForHosts_TagsStayAvailableWhenConnectionFails(t *testing.T)
 	}, 1, false)
 	host := &inventory.Host{ID: "h1", Address: "10.0.0.1", ConnectorType: "ssh", Tags: map[string]string{"env": "dev"}}
 
-	_, result := exec.collectFactsForHosts(context.Background(), []*inventory.Host{host})
+	_, result := exec.collectFactsForHosts(context.Background(), nil, []*inventory.Host{host})
 
 	require.Equal(t, []string{"h1"}, result.FailedHosts, "the connection must have failed for this test to mean anything")
 	registered, ok := exec.variableSubstitutor.GetVariable("host_h1_facts")

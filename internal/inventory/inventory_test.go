@@ -215,6 +215,14 @@ func TestExpandHostRangeWithStep(t *testing.T) {
 	assert.Equal(t, []string{"node-01", "node-04", "node-07", "node-10"}, ids)
 }
 
+func TestExpandHostRangeRejectsOversizedRange(t *testing.T) {
+	_, err := expandHostRange("node-[0..999999]")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "node-[0..999999]")
+	assert.Contains(t, err.Error(), "expands to 1000000 hosts")
+	assert.Contains(t, err.Error(), "maximum of 10000")
+}
+
 func TestInventoryHostRangeExpansionWithExcept(t *testing.T) {
 	log := logger.New()
 	mgr := NewMultiInventoryManager(log)

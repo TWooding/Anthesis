@@ -71,12 +71,12 @@ type Host struct {
 }
 
 // normalizeStringMap gracefully extracts a map[string]string from various unmarshaled types
-func normalizeStringMap(mRaw interface{}) map[string]string {
+func normalizeStringMap(mRaw any) map[string]string {
 	if mRaw == nil {
 		return nil
 	}
 	result := make(map[string]string)
-	if m, ok := mRaw.(map[string]interface{}); ok {
+	if m, ok := mRaw.(map[string]any); ok {
 		for k, v := range m {
 			if vs, ok := v.(string); ok {
 				result[k] = vs
@@ -86,7 +86,7 @@ func normalizeStringMap(mRaw interface{}) map[string]string {
 		for k, v := range m {
 			result[k] = v
 		}
-	} else if m, ok := mRaw.(map[interface{}]interface{}); ok {
+	} else if m, ok := mRaw.(map[any]any); ok {
 		for k, v := range m {
 			if ks, ok := k.(string); ok {
 				if vs, ok := v.(string); ok {
@@ -101,15 +101,15 @@ func normalizeStringMap(mRaw interface{}) map[string]string {
 	return result
 }
 
-// normalizeMapInterface gracefully extracts a map[string]interface{} from various unmarshaled types
-func normalizeMapInterface(mRaw interface{}) map[string]interface{} {
+// normalizeMapInterface gracefully extracts a map[string]any from various unmarshaled types
+func normalizeMapInterface(mRaw any) map[string]any {
 	if mRaw == nil {
 		return nil
 	}
-	if m, ok := mRaw.(map[string]interface{}); ok {
+	if m, ok := mRaw.(map[string]any); ok {
 		return m
-	} else if m, ok := mRaw.(map[interface{}]interface{}); ok {
-		result := make(map[string]interface{})
+	} else if m, ok := mRaw.(map[any]any); ok {
+		result := make(map[string]any)
 		for k, v := range m {
 			if ks, ok := k.(string); ok {
 				result[ks] = v
@@ -121,9 +121,9 @@ func normalizeMapInterface(mRaw interface{}) map[string]interface{} {
 }
 
 // UnmarshalYAML custom unmarshaler for Host
-func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
+func (h *Host) UnmarshalYAML(unmarshal func(any) error) error {
 	// First, try to unmarshal into a map to handle both old and new formats
-	var raw map[string]interface{}
+	var raw map[string]any
 	if err := unmarshal(&raw); err != nil {
 		return err
 	}
@@ -172,9 +172,9 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	// Handle ssh_jump
 	if sshJump, ok := raw["ssh_jump"]; ok {
 		switch jumps := sshJump.(type) {
-		case []interface{}:
+		case []any:
 			for _, j := range jumps {
-				if jmap, ok := j.(map[string]interface{}); ok {
+				if jmap, ok := j.(map[string]any); ok {
 					hop := SSHHop{}
 					if host, ok := jmap["host"].(string); ok {
 						hop.Host = host
@@ -197,7 +197,7 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 					h.SSHJump = append(h.SSHJump, hop)
 				}
 			}
-		case map[string]interface{}:
+		case map[string]any:
 			// Single jump host format
 			hop := SSHHop{}
 			if host, ok := jumps["host"].(string); ok {
@@ -232,7 +232,7 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 	if groupsRaw, ok := raw["groups"]; ok {
 		switch g := groupsRaw.(type) {
-		case []interface{}:
+		case []any:
 			h.Groups = make([]string, len(g))
 			for i, v := range g {
 				if gs, ok := v.(string); ok {
@@ -271,7 +271,7 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	// Handle except list for ranged host definitions
 	if exceptRaw, ok := raw["except"]; ok {
 		switch e := exceptRaw.(type) {
-		case []interface{}:
+		case []any:
 			h.Except = make([]string, 0, len(e))
 			for _, value := range e {
 				if s, ok := value.(string); ok {
@@ -288,10 +288,10 @@ func (h *Host) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 // Group represents a group of hosts
 type Group struct {
-	Name     string                 `json:"name"`
-	Hosts    []string               `json:"hosts"`
-	Children []string               `json:"children,omitempty"`
-	Vars     map[string]interface{} `json:"vars,omitempty"`
+	Name     string         `json:"name"`
+	Hosts    []string       `json:"hosts"`
+	Children []string       `json:"children,omitempty"`
+	Vars     map[string]any `json:"vars,omitempty"`
 }
 
 // Metadata represents inventory metadata
@@ -304,10 +304,10 @@ type Metadata struct {
 
 // GroupConfig represents group configuration with scaling and constraints
 type GroupConfig struct {
-	Selector    []string               `yaml:"selector" json:"selector"`
-	Scaling     *ScalingConfig         `yaml:"scaling,omitempty" json:"scaling,omitempty"`
-	Constraints []string               `yaml:"constraints,omitempty" json:"constraints,omitempty"`
-	Vars        map[string]interface{} `yaml:"vars,omitempty" json:"vars,omitempty"`
+	Selector    []string       `yaml:"selector" json:"selector"`
+	Scaling     *ScalingConfig `yaml:"scaling,omitempty" json:"scaling,omitempty"`
+	Constraints []string       `yaml:"constraints,omitempty" json:"constraints,omitempty"`
+	Vars        map[string]any `yaml:"vars,omitempty" json:"vars,omitempty"`
 }
 
 // ScalingConfig represents scaling configuration for a group
@@ -327,7 +327,7 @@ type InventoryConfig struct {
 }
 
 // UnmarshalYAML custom unmarshaler for InventoryConfig to handle host range expansion
-func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
+func (c *InventoryConfig) UnmarshalYAML(unmarshal func(any) error) error {
 	type BaseConfig struct {
 		APIVersion string                 `yaml:"apiVersion" json:"apiVersion"`
 		Kind       string                 `yaml:"kind" json:"kind"`
@@ -336,7 +336,7 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 	}
 	type RawConfig struct {
 		BaseConfig `yaml:",inline"`
-		Hosts      interface{} `yaml:"hosts,omitempty" json:"hosts,omitempty"`
+		Hosts      any `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 	}
 
 	var raw RawConfig
@@ -349,22 +349,22 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 	c.Metadata = raw.Metadata
 	c.Groups = raw.Groups
 
-	var rawHostsList []map[string]interface{}
+	var rawHostsList []map[string]any
 	switch v := raw.Hosts.(type) {
-	case []interface{}:
+	case []any:
 		for _, item := range v {
 			if m := normalizeMapInterface(item); m != nil {
 				rawHostsList = append(rawHostsList, m)
 			}
 		}
-	case map[string]interface{}:
+	case map[string]any:
 		for k, val := range v {
 			if m := normalizeMapInterface(val); m != nil {
 				m["hostname"] = k
 				rawHostsList = append(rawHostsList, m)
 			}
 		}
-	case map[interface{}]interface{}:
+	case map[any]any:
 		for key, val := range v {
 			if ks, ok := key.(string); ok {
 				if m := normalizeMapInterface(val); m != nil {
@@ -477,6 +477,11 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(interface{}) error) error
 	return nil
 }
 
+// maxRangeExpansion caps how many hosts a single "[start..end]" range may
+// expand to, so a typo (e.g. "[0..999999999]") cannot allocate an unbounded
+// host list.
+const maxRangeExpansion = 10000
+
 // expandHostRange expands a host ID with range syntax like "machine-[01..99]" to ["machine-01", "machine-02", ..., "machine-99"]
 func expandHostRange(s string) ([]string, error) {
 	startIdx := strings.Index(s, "[")
@@ -530,7 +535,13 @@ func expandHostRange(s string) ([]string, error) {
 	if hasLeadingZero(startStr) || hasLeadingZero(endStr) {
 		padLen = max(padLen, max(len(startStr), len(endStr)))
 	}
-	result := make([]string, 0, (end-start)/step+1)
+	count := (end-start)/step + 1
+	if count > maxRangeExpansion {
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryParse,
+			fmt.Sprintf("host range '%s' expands to %d hosts, exceeding the maximum of %d", s, count, maxRangeExpansion)).
+			WithHelp("Reduce the range or split it into multiple smaller ranges.")
+	}
+	result := make([]string, 0, count)
 	for i := start; i <= end; i += step {
 		numStr := fmt.Sprintf("%0*d", padLen, i)
 		result = append(result, prefix+numStr)
@@ -691,7 +702,7 @@ func (i *Inventory) AddHost(host *Host) {
 			i.groups[groupName] = &Group{
 				Name:  groupName,
 				Hosts: []string{host.ID},
-				Vars:  make(map[string]interface{}),
+				Vars:  make(map[string]any),
 			}
 			i.logger.Debug("Created new group for host", "host_id", host.ID, "group", groupName)
 		}
@@ -1005,7 +1016,7 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 		}
 
 		if group.Vars == nil {
-			group.Vars = make(map[string]interface{})
+			group.Vars = make(map[string]any)
 		}
 
 		// Add group-specific metadata

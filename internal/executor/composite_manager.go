@@ -2,7 +2,10 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/inventory"
@@ -69,13 +72,13 @@ func (m *CompositeManager) CloseConnection(hostID string) error {
 	host, err := m.invMgr.GetHost(hostID)
 	if err != nil {
 		// Try to close on all managers to be safe
-		var lastErr error
-		for _, mgr := range m.managers {
-			if err := mgr.CloseConnection(hostID); err != nil {
-				lastErr = err
+		var errs []error
+		for _, ct := range slices.Sorted(maps.Keys(m.managers)) {
+			if err := m.managers[ct].CloseConnection(hostID); err != nil {
+				errs = append(errs, err)
 			}
 		}
-		return lastErr
+		return errors.Join(errs...)
 	}
 
 	connType := connector.ConnectionType(host.ConnectorType)
@@ -92,13 +95,13 @@ func (m *CompositeManager) CloseConnection(hostID string) error {
 
 // CloseAll closes all connections in all managers
 func (m *CompositeManager) CloseAll() error {
-	var lastErr error
-	for _, mgr := range m.managers {
-		if err := mgr.CloseAll(); err != nil {
-			lastErr = err
+	var errs []error
+	for _, ct := range slices.Sorted(maps.Keys(m.managers)) {
+		if err := m.managers[ct].CloseAll(); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return lastErr
+	return errors.Join(errs...)
 }
 
 // Type returns a placeholder type

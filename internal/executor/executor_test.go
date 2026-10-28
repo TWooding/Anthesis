@@ -106,7 +106,7 @@ func TestExecuteModule_AllHostsFail_DiagnosticContainsIndividualErrors(t *testin
 	hosts := []*inventory.Host{{ID: "h1"}, {ID: "h2"}}
 
 	// use playbook.Step type
-	result := exec.executeModule(context.Background(), playbook.Step{Module: "fail"}, hosts)
+	result := exec.executeModule(context.Background(), nil, playbook.Step{Module: "fail"}, hosts)
 	assert.False(t, result.Success, "module should have failed")
 
 	// there should be a diagnostic attached
@@ -146,7 +146,7 @@ func TestGetConnectionManagerAndConfig_DisallowLocal(t *testing.T) {
 		ConnectorType: string(connector.ConnectionTypeSSH),
 	}
 
-	_, _, err := exec.getConnectionManagerAndConfig(host)
+	_, _, err := exec.getConnectionManagerAndConfig(context.Background(), host)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "security.disallow_local")
 }
