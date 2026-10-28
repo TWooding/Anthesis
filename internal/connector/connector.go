@@ -2,9 +2,14 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 )
+
+// ErrConnectionNotFound is returned when a pooled connection for the requested
+// host does not exist. Producers wrap it with %w; callers use errors.Is.
+var ErrConnectionNotFound = errors.New("connection not found")
 
 // ConnectionType represents the type of connection (SSH, WinRM, etc.)
 type ConnectionType string
@@ -48,10 +53,10 @@ type Connection interface {
 	// User returns the username
 	User() string
 
-	// IsAlive checks if the connection is still active
-
 	// CopyFile copies a local file to the remote host
 	CopyFile(ctx context.Context, localPath string, remotePath string, mode os.FileMode) error
+
+	// IsAlive checks if the connection is still active
 	IsAlive() bool
 }
 
@@ -93,7 +98,7 @@ type ConnectionConfig struct {
 	Key      string
 
 	// Additional metadata
-	Metadata map[string]interface{}
+	Metadata map[string]any
 }
 
 // Manager manages connections to remote hosts with connection pooling

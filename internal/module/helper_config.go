@@ -7,10 +7,10 @@ import (
 	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
-// ValidateConfigMap checks if the provided configuration is a map[string]interface{}.
+// ValidateConfigMap checks if the provided configuration is a map[string]any.
 // It returns the map if valid, or a diagnostic error if invalid.
-func ValidateConfigMap(moduleName string, config any) (map[string]interface{}, error) {
-	cfgMap, ok := config.(map[string]interface{})
+func ValidateConfigMap(moduleName string, config any) (map[string]any, error) {
+	cfgMap, ok := config.(map[string]any)
 	if !ok {
 		return nil, diagnostic.ModuleValidationError(moduleName, "configuration must be a map")
 	}
@@ -18,7 +18,7 @@ func ValidateConfigMap(moduleName string, config any) (map[string]interface{}, e
 }
 
 // ParseRequiredStringField parses a required string field from the config map.
-func ParseRequiredStringField(moduleName string, config map[string]interface{}, fieldName string) (string, error) {
+func ParseRequiredStringField(moduleName string, config map[string]any, fieldName string) (string, error) {
 	value, exists := config[fieldName]
 	if !exists {
 		return "", diagnostic.ModuleValidationError(moduleName, fmt.Sprintf("%s is required", fieldName))
@@ -31,7 +31,7 @@ func ParseRequiredStringField(moduleName string, config map[string]interface{}, 
 }
 
 // ParseOptionalStringField parses an optional string field from the config map.
-func ParseOptionalStringField(moduleName string, config map[string]interface{}, fieldName string) (string, error) {
+func ParseOptionalStringField(moduleName string, config map[string]any, fieldName string) (string, error) {
 	value, exists := config[fieldName]
 	if !exists {
 		return "", nil
@@ -47,7 +47,7 @@ func ParseOptionalStringField(moduleName string, config map[string]interface{}, 
 }
 
 // ParseOptionalBoolField parses an optional boolean field from the config map.
-func ParseOptionalBoolField(moduleName string, config map[string]interface{}, fieldName string) (bool, error) {
+func ParseOptionalBoolField(moduleName string, config map[string]any, fieldName string) (bool, error) {
 	value, exists := config[fieldName]
 	if !exists {
 		return false, nil
@@ -63,7 +63,7 @@ func ParseOptionalBoolField(moduleName string, config map[string]interface{}, fi
 }
 
 // ParseOptionalBoolPtrField parses an optional boolean field and returns a pointer.
-func ParseOptionalBoolPtrField(moduleName string, config map[string]interface{}, fieldName string) (*bool, error) {
+func ParseOptionalBoolPtrField(moduleName string, config map[string]any, fieldName string) (*bool, error) {
 	value, exists := config[fieldName]
 	if !exists || value == nil {
 		return nil, nil
@@ -76,7 +76,7 @@ func ParseOptionalBoolPtrField(moduleName string, config map[string]interface{},
 }
 
 // ParseOptionalIntField parses an optional integer field from the config map.
-func ParseOptionalIntField(moduleName string, config map[string]interface{}, fieldName string) (*int, error) {
+func ParseOptionalIntField(moduleName string, config map[string]any, fieldName string) (*int, error) {
 	value, exists := config[fieldName]
 	if !exists || value == nil {
 		return nil, nil
@@ -96,7 +96,7 @@ func ParseOptionalIntField(moduleName string, config map[string]interface{}, fie
 }
 
 // ParseOptionalInt64Field parses an optional integer field as int64.
-func ParseOptionalInt64Field(moduleName string, config map[string]interface{}, fieldName string) (*int64, error) {
+func ParseOptionalInt64Field(moduleName string, config map[string]any, fieldName string) (*int64, error) {
 	value, exists := config[fieldName]
 	if !exists || value == nil {
 		return nil, nil
@@ -116,7 +116,7 @@ func ParseOptionalInt64Field(moduleName string, config map[string]interface{}, f
 }
 
 // ParseOptionalStringSliceField parses an optional string slice field from the config map.
-func ParseOptionalStringSliceField(moduleName string, config map[string]interface{}, fieldName string) ([]string, error) {
+func ParseOptionalStringSliceField(moduleName string, config map[string]any, fieldName string) ([]string, error) {
 	value, exists := config[fieldName]
 	if !exists || value == nil {
 		return nil, nil
@@ -124,7 +124,7 @@ func ParseOptionalStringSliceField(moduleName string, config map[string]interfac
 	switch v := value.(type) {
 	case []string:
 		return v, nil
-	case []interface{}:
+	case []any:
 		result := make([]string, 0, len(v))
 		for _, item := range v {
 			strItem, ok := item.(string)
@@ -140,7 +140,7 @@ func ParseOptionalStringSliceField(moduleName string, config map[string]interfac
 }
 
 // ParseOptionalStringMapField parses an optional map[string]string field from the config map.
-func ParseOptionalStringMapField(moduleName string, config map[string]interface{}, fieldName string) (map[string]string, error) {
+func ParseOptionalStringMapField(moduleName string, config map[string]any, fieldName string) (map[string]string, error) {
 	value, exists := config[fieldName]
 	if !exists || value == nil {
 		return nil, nil
@@ -149,7 +149,7 @@ func ParseOptionalStringMapField(moduleName string, config map[string]interface{
 	switch v := value.(type) {
 	case map[string]string:
 		return v, nil
-	case map[string]interface{}:
+	case map[string]any:
 		for key, item := range v {
 			strItem, ok := item.(string)
 			if !ok {
@@ -158,7 +158,7 @@ func ParseOptionalStringMapField(moduleName string, config map[string]interface{
 			result[key] = strItem
 		}
 		return result, nil
-	case map[interface{}]interface{}:
+	case map[any]any:
 		for key, item := range v {
 			strKey, ok := key.(string)
 			if !ok {

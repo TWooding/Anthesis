@@ -14,7 +14,7 @@ import (
 
 // ConditionEvaluator handles evaluation of conditional expressions.
 type ConditionEvaluator struct {
-	variables map[string]interface{}
+	variables map[string]any
 	mutex     sync.RWMutex
 	logger    logger.Logger
 }
@@ -44,13 +44,13 @@ func wrapConditionError(condition string, err error) error {
 // NewConditionEvaluator creates a new condition evaluator.
 func NewConditionEvaluator(logger logger.Logger) *ConditionEvaluator {
 	return &ConditionEvaluator{
-		variables: make(map[string]interface{}),
+		variables: make(map[string]any),
 		logger:    logger,
 	}
 }
 
 // RegisterVariable registers a variable for use in conditions.
-func (ce *ConditionEvaluator) RegisterVariable(name string, value interface{}) {
+func (ce *ConditionEvaluator) RegisterVariable(name string, value any) {
 	ce.mutex.Lock()
 	defer ce.mutex.Unlock()
 	ce.variables[name] = value
@@ -60,7 +60,7 @@ func (ce *ConditionEvaluator) RegisterVariable(name string, value interface{}) {
 }
 
 // GetVariable retrieves a variable value.
-func (ce *ConditionEvaluator) GetVariable(name string) (interface{}, bool) {
+func (ce *ConditionEvaluator) GetVariable(name string) (any, bool) {
 	ce.mutex.RLock()
 	defer ce.mutex.RUnlock()
 	val, exists := ce.variables[name]
@@ -117,21 +117,21 @@ func Validate(condition string) error {
 }
 
 // EvaluateWithVariables evaluates an expression against an explicit variable map.
-func EvaluateWithVariables(condition string, variables map[string]interface{}) (bool, error) {
+func EvaluateWithVariables(condition string, variables map[string]any) (bool, error) {
 	ce := &ConditionEvaluator{variables: variables}
 	if ce.variables == nil {
-		ce.variables = make(map[string]interface{})
+		ce.variables = make(map[string]any)
 	}
 	return ce.Evaluate(condition)
 }
 
 // resolveVariable resolves a dot-notation path to a value.
-func (ce *ConditionEvaluator) resolveVariable(path string) (interface{}, error) {
+func (ce *ConditionEvaluator) resolveVariable(path string) (any, error) {
 	parts := strings.Split(path, ".")
-	var current interface{} = ce.variables
+	var current any = ce.variables
 
 	for i, part := range parts {
-		currentMap, ok := current.(map[string]interface{})
+		currentMap, ok := current.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("cannot traverse into non-map field '%s' (at '%s')", parts[i-1], part)
 		}
@@ -231,7 +231,7 @@ func (p *parser) parseComparison(evaluate bool) (bool, error) {
 	return p.evaluateOp(op.val, leftVal, rightVal)
 }
 
-func (p *parser) parseValue(evaluate bool) (interface{}, error) {
+func (p *parser) parseValue(evaluate bool) (any, error) {
 	tok := p.current()
 	p.advance()
 
@@ -258,7 +258,7 @@ func (p *parser) parseValue(evaluate bool) (interface{}, error) {
 	}
 }
 
-func (p *parser) toBool(val interface{}) (bool, error) {
+func (p *parser) toBool(val any) (bool, error) {
 	if b, ok := val.(bool); ok {
 		return b, nil
 	}
@@ -268,7 +268,7 @@ func (p *parser) toBool(val interface{}) (bool, error) {
 	return false, fmt.Errorf("cannot convert %v to bool", val)
 }
 
-func (p *parser) evaluateOp(op string, left, right interface{}) (bool, error) {
+func (p *parser) evaluateOp(op string, left, right any) (bool, error) {
 	lStr := valueToString(left)
 	rStr := valueToString(right)
 
@@ -443,7 +443,7 @@ func isIdentChar(ch byte) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
 }
 
-func valueToString(value interface{}) string {
+func valueToString(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v

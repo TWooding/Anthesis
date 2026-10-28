@@ -3,13 +3,16 @@ package config
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"github.com/twooding/anthesis/internal/diagnostic"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/viper"
+
+	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
 // Config represents application configuration
@@ -128,9 +131,10 @@ func (s *Service) Load(cfgFile string) error {
 	// If a config file is found, read it in
 	if err := viper.ReadInConfig(); err != nil {
 		shouldCreate := false
-		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+		var cfgNotFound viper.ConfigFileNotFoundError
+		if errors.As(err, &cfgNotFound) {
 			shouldCreate = true
-		} else if configPath != "" && os.IsNotExist(err) {
+		} else if configPath != "" && errors.Is(err, fs.ErrNotExist) {
 			// viper returns os.PathError for explicit config file missing
 			shouldCreate = true
 		}
@@ -255,16 +259,25 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 		}
 	}
 
-	// Write the config file
-	// We use a temporary method or just standard os call if needed, but viper usually uses 0644.
-	// Let's ensure restricted permissions AFTER viper writes it if possible.
+	// Create the file with owner-only permissions before viper writes it, so
+	// the generated secrets are never group/world readable, even briefly.
+	f, err := os.OpenFile(configPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return diagnostic.ConfigError("failed to create default config file", err)
+	}
+	if err := f.Close(); err != nil {
+		return diagnostic.ConfigError("failed to prepare default config file", err)
+	}
+
+	// Write the config file (viper rewrites the existing file, keeping its permissions)
 	if err := viper.WriteConfigAs(configPath); err != nil {
 		return diagnostic.ConfigError("failed to write default config file", err)
 	}
 
-	// Restrict permissions to owner only (0600)
-	if err := os.Chmod(configPath, 0600); err != nil {
-		fmt.Printf("Warning: Failed to set permissions on config file: %v\n", err)
+	// Defense-in-depth: reassert owner-only permissions in case anything
+	// recreated the file with broader permissions.
+	if err := os.Chmod(configPath, 0o600); err != nil {
+		return diagnostic.ConfigError("failed to set permissions on config file", err)
 	}
 
 	// Log that we created a default config (this will be available after logger is initialized)
@@ -438,7 +451,7 @@ func (s *Service) Validate() error {
 
 	// Validate inventories file exists if specified
 	if s.config.InventoriesFile != "" {
-		if _, err := os.Stat(s.config.InventoriesFile); os.IsNotExist(err) {
+		if _, err := os.Stat(s.config.InventoriesFile); errors.Is(err, fs.ErrNotExist) {
 			return diagnostic.ConfigError(fmt.Sprintf("inventories file not found: %s", s.config.InventoriesFile), nil)
 		}
 	}

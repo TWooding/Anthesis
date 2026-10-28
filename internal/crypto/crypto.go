@@ -32,6 +32,9 @@ func credentialCipher(secret string) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
+// EncryptCredential encrypts a credential with AES-256-GCM under a key derived
+// from secret, returning it prefixed with "enc:v1:". An empty plaintext is
+// passed through as "" — there is nothing to encrypt.
 func EncryptCredential(secret, plain string) (string, error) {
 	if plain == "" {
 		return "", nil
@@ -53,6 +56,10 @@ func EncryptCredential(secret, plain string) (string, error) {
 	return credentialCipherPrefix + base64.StdEncoding.EncodeToString(payload), nil
 }
 
+// DecryptCredential decrypts a credential produced by EncryptCredential.
+// A value without the "enc:v1:" prefix is returned as-is: this is a
+// deliberate migration passthrough so credentials stored before encryption
+// was introduced keep working. An empty stored value decrypts to "".
 func DecryptCredential(secret, stored string) (string, error) {
 	if stored == "" {
 		return "", nil

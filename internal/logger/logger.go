@@ -17,11 +17,11 @@ type Diagnostic interface {
 
 // Logger interface defines the logging contract
 type Logger interface {
-	Debug(msg string, keysAndValues ...interface{})
-	Info(msg string, keysAndValues ...interface{})
-	Warn(msg string, keysAndValues ...interface{})
-	Error(msg string, keysAndValues ...interface{})
-	Fatal(msg string, keysAndValues ...interface{})
+	Debug(msg string, keysAndValues ...any)
+	Info(msg string, keysAndValues ...any)
+	Warn(msg string, keysAndValues ...any)
+	Error(msg string, keysAndValues ...any)
+	Fatal(msg string, keysAndValues ...any)
 	ErrorDiagnostic(diag Diagnostic)
 	PrintDiagnostic(diag Diagnostic)
 }
@@ -37,7 +37,15 @@ func New() Logger {
 	return NewWithLevel("info")
 }
 
-// NewWithLevel creates a new logger instance with specified level
+// NewWithLevel creates a new logger instance with the specified level.
+//
+// An unrecognized level string is clamped to "info", so no level input can
+// make the build fail.
+//
+// Build below panics only if the hard-coded production config handed to zap
+// is invalid — a programmer error, in the spirit of zap's own Must-style
+// helpers — and is unreachable from any runtime input. There is deliberately
+// no silent fallback logger.
 func NewWithLevel(level string) Logger {
 	config := zap.NewProductionConfig()
 
@@ -52,6 +60,7 @@ func NewWithLevel(level string) Logger {
 	case "error":
 		zapLevel = zapcore.ErrorLevel
 	default:
+		// Unknown level: clamp to info rather than fail
 		zapLevel = zapcore.InfoLevel
 	}
 
@@ -84,23 +93,23 @@ func NewWithLevel(level string) Logger {
 	}
 }
 
-func (l *zapLogger) Debug(msg string, keysAndValues ...interface{}) {
+func (l *zapLogger) Debug(msg string, keysAndValues ...any) {
 	l.zap.Debugw(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Info(msg string, keysAndValues ...interface{}) {
+func (l *zapLogger) Info(msg string, keysAndValues ...any) {
 	l.zap.Infow(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Warn(msg string, keysAndValues ...interface{}) {
+func (l *zapLogger) Warn(msg string, keysAndValues ...any) {
 	l.zap.Warnw(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Error(msg string, keysAndValues ...interface{}) {
+func (l *zapLogger) Error(msg string, keysAndValues ...any) {
 	l.zap.Errorw(msg, keysAndValues...)
 }
 
-func (l *zapLogger) Fatal(msg string, keysAndValues ...interface{}) {
+func (l *zapLogger) Fatal(msg string, keysAndValues ...any) {
 	l.zap.Fatalw(msg, keysAndValues...)
 }
 

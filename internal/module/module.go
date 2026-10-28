@@ -2,8 +2,17 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+)
+
+// Sentinel errors for registry operations. Wrap with %w so callers can use errors.Is.
+var (
+	// ErrModuleAlreadyRegistered is returned by Registry.Register when the type is taken.
+	ErrModuleAlreadyRegistered = errors.New("module already registered")
+	// ErrModuleNotFound is returned by Registry.Get when no module is registered under the type.
+	ErrModuleNotFound = errors.New("module not found")
 )
 
 // Module defines the interface that all Anthesis modules must implement
@@ -26,14 +35,14 @@ type ApplyResult struct {
 	Changed bool
 	Message string
 	Changes []string // Add Changes field to match PlanResult
-	Details map[string]interface{}
+	Details map[string]any
 }
 
 // PlanResult contains the planned changes for a module
 type PlanResult struct {
 	WillChange bool
 	Changes    []string
-	Details    map[string]interface{}
+	Details    map[string]any
 }
 
 // Registry manages module registration and retrieval
@@ -60,7 +69,7 @@ func (r *Registry) Register(moduleType string, module Module) error {
 	defer r.mutex.Unlock()
 
 	if _, exists := r.modules[moduleType]; exists {
-		return fmt.Errorf("module %s already registered", moduleType)
+		return fmt.Errorf("module %s already registered: %w", moduleType, ErrModuleAlreadyRegistered)
 	}
 
 	r.modules[moduleType] = module
@@ -74,7 +83,7 @@ func (r *Registry) Get(moduleType string) (Module, error) {
 
 	module, exists := r.modules[moduleType]
 	if !exists {
-		return nil, fmt.Errorf("module %s not found", moduleType)
+		return nil, fmt.Errorf("module %s not found: %w", moduleType, ErrModuleNotFound)
 	}
 
 	return module, nil

@@ -79,7 +79,7 @@ func (h *HostnameModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	return &module.PlanResult{
 		WillChange: needsChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"current": currentHostname,
 			"target":  cfg.Name,
 		},
@@ -108,7 +108,7 @@ func (h *HostnameModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 			Changed: false,
 			Message: "hostname is already correct",
 			Changes: []string{"No changes required"},
-			Details: map[string]interface{}{
+			Details: map[string]any{
 				"hostname": cfg.Name,
 			},
 		}, nil
@@ -147,7 +147,7 @@ func (h *HostnameModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 		Changed: true,
 		Message: fmt.Sprintf("Changed hostname to %s", cfg.Name),
 		Changes: []string{fmt.Sprintf("Changed hostname from %q to %q", currentHostname, cfg.Name)},
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"hostname": cfg.Name,
 		},
 	}, nil

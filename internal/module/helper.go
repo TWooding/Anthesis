@@ -20,7 +20,7 @@ type TargetHostCtx struct {
 // GetTargetHostCtx extracts standard host information from the module configuration
 // and retrieves the correct connector.Connection.
 func GetTargetHostCtx(ctx context.Context, config any, connManager connector.Manager, logger logger.Logger) (*TargetHostCtx, error) {
-	configMap, ok := config.(map[string]interface{})
+	configMap, ok := config.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("configuration must be a map")
 	}
