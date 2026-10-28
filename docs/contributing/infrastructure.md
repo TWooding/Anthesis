@@ -93,6 +93,6 @@ Modules are registered with a `Registry` (also in `internal/module/module.go`) a
 
 1. Command-line flags (highest)
 2. Environment variables (`ANTHESIS_*`)
-3. Configuration file (`~/.anthesis.yaml`)
+3. Configuration file (`~/.anthesis/anthesis.yaml`)
 4. Default values (lowest)
 

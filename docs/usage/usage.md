@@ -85,7 +85,7 @@ anthesis apply playbook.yaml --inventories inventory.yaml
 All commands support these global flags:
 
 - `-v, --verbose`: Enable verbose output
-- `--config string`: Config file path (default: `$HOME/.anthesis.yaml`)
+- `--config string`: Config file path (default: `~/.anthesis/anthesis.yaml`)
 - `--inventories string`: Path to inventories file
 
 ### `anthesis apply [playbook]`
@@ -216,12 +216,14 @@ Anthesis can be configured through multiple sources (in order of precedence):
 
 1. Command-line flags
 2. Environment variables (`ANTHESIS_*`)
-3. Configuration file (`.anthesis.yaml`)
+3. Configuration file (`~/.anthesis/anthesis.yaml`)
 4. Default values
 
 ### Configuration File
 
-Create `~/.anthesis.yaml`:
+Anthesis stores its configuration, database, and other persistent state in
+`~/.anthesis/` — nothing is written to the working directory. Create or edit
+`~/.anthesis/anthesis.yaml`:
 
 ```yaml
 log_level: info

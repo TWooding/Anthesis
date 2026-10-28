@@ -98,6 +98,42 @@ func NewService() *Service {
 	}
 }
 
+// DataDir returns the Anthesis user state directory (~/.anthesis on Unix,
+// %USERPROFILE%\.anthesis on Windows) and creates it with 0700 permissions
+// if it does not exist. All persistent state (config, database) lives here
+// so nothing is written to the working directory.
+func DataDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to determine home directory: %w", err)
+	}
+	dir := filepath.Join(home, ".anthesis")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("failed to create %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// DefaultConfigPath returns the default config file path inside DataDir
+// (~/.anthesis/anthesis.yaml).
+func DefaultConfigPath() (string, error) {
+	dir, err := DataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "anthesis.yaml"), nil
+}
+
+// DefaultDBPath returns the default SQLite database path inside DataDir
+// (~/.anthesis/anthesis.db).
+func DefaultDBPath() (string, error) {
+	dir, err := DataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "anthesis.db"), nil
+}
+
 // Load loads configuration from file and environment
 func (s *Service) Load(cfgFile string) error {
 	// Reset viper to prevent stale state across multiple Load calls (unit tests etc.)
@@ -106,7 +142,7 @@ func (s *Service) Load(cfgFile string) error {
 	// Determine config file path by precedence:
 	// 1. --config flag
 	// 2. ANTHESIS_CONFIG env var
-	// 3. default search paths (home/current dir)
+	// 3. ~/.anthesis/anthesis.yaml (created with defaults if missing)
 	configPath := cfgFile
 	if configPath == "" {
 		configPath = os.Getenv("ANTHESIS_CONFIG")
@@ -117,11 +153,14 @@ func (s *Service) Load(cfgFile string) error {
 		viper.SetConfigFile(configPath)
 		viper.SetConfigType("yaml")
 	} else {
-		// Search config in home directory and current directory
-		viper.AddConfigPath("$HOME")
-		viper.AddConfigPath(".")
+		// Standard location: ~/.anthesis/anthesis.yaml
+		p, err := DefaultConfigPath()
+		if err != nil {
+			return diagnostic.ConfigError("failed to determine default config path", err)
+		}
+		configPath = p
+		viper.SetConfigFile(p)
 		viper.SetConfigType("yaml")
-		viper.SetConfigName(".anthesis")
 	}
 
 	viper.SetEnvPrefix("ANTHESIS")
@@ -131,11 +170,9 @@ func (s *Service) Load(cfgFile string) error {
 	// If a config file is found, read it in
 	if err := viper.ReadInConfig(); err != nil {
 		shouldCreate := false
-		var cfgNotFound viper.ConfigFileNotFoundError
-		if errors.As(err, &cfgNotFound) {
-			shouldCreate = true
-		} else if configPath != "" && errors.Is(err, fs.ErrNotExist) {
-			// viper returns os.PathError for explicit config file missing
+		if errors.Is(err, fs.ErrNotExist) {
+			// viper returns an *fs.PathError for a SetConfigFile target that
+			// does not exist yet — create it with defaults.
 			shouldCreate = true
 		}
 
@@ -248,8 +285,12 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	if cfgFile != "" {
 		configPath = cfgFile
 	} else {
-		// Use default location: current directory
-		configPath = ".anthesis.yaml"
+		// Standard location: ~/.anthesis/anthesis.yaml
+		p, err := DefaultConfigPath()
+		if err != nil {
+			return diagnostic.ConfigError("failed to determine default config path", err)
+		}
+		configPath = p
 	}
 
 	// Ensure the directory exists for requested config path
@@ -284,6 +325,10 @@ func (s *Service) createDefaultConfig(cfgFile string) error {
 	fmt.Printf("Created default configuration file: %s\n", configPath)
 	fmt.Printf("IMPORTANT: A secure session secret has been automatically generated.\n")
 	fmt.Printf("You can customize the configuration in %s\n", configPath)
+
+	// Point viper at the file we just wrote so the immediate re-read in Load
+	// and any later Save use it, even when it was not found by the search paths.
+	viper.SetConfigFile(configPath)
 
 	return nil
 }
@@ -486,9 +531,14 @@ func (s *Service) Save() error {
 	viper.Set("web.sso.redirect_url", s.config.SSORedirectURL)
 	viper.Set("web.sso.scopes", s.config.SSOScopes)
 
-	// If no config file is used/found, simplify to ".anthesis.yaml" in current dir
+	// If no config file is used/found, write to the standard location
+	// (~/.anthesis/anthesis.yaml) instead of the current directory.
 	if viper.ConfigFileUsed() == "" {
-		viper.SetConfigFile(".anthesis.yaml")
+		p, err := DefaultConfigPath()
+		if err != nil {
+			return diagnostic.ConfigError("failed to determine config path", err)
+		}
+		viper.SetConfigFile(p)
 	}
 
 	return viper.WriteConfig()
