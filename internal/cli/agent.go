@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -27,7 +28,7 @@ func init() {
 	rootCmd.AddCommand(agentCmd)
 	agentCmd.Flags().StringVar(&agentSource, "source", "", "Source URL or file path for the playbook (required)")
 	agentCmd.Flags().DurationVar(&agentInterval, "interval", 5*time.Minute, "Polling interval")
-	_ = agentCmd.MarkFlagRequired("source")
+	_ = agentCmd.MarkFlagRequired("source") // cannot fail: flag defined above
 }
 
 func runAgent(ctx context.Context) error {
@@ -35,7 +36,10 @@ func runAgent(ctx context.Context) error {
 	invMgr := appContainer.InventoryManager()
 
 	// Non-interactive: the agent runs unattended (service/daemon) and must never prompt
-	executor := appContainer.CreateExecutor(false)
+	executor, err := appContainer.CreateExecutor(false)
+	if err != nil {
+		return fmt.Errorf("create executor: %w", err)
+	}
 
 	log.Info("Initializing Agent Mode")
 

@@ -1,6 +1,7 @@
 package container
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/twooding/anthesis/internal/config"
@@ -70,13 +71,17 @@ func (c *Container) Initialize(cfgFile string, verbose bool, inventoriesFile str
 	}
 
 	// Initialize default executor (interactive for CLI)
-	c.executor = c.CreateExecutor(true)
+	exec, err := c.CreateExecutor(true)
+	if err != nil {
+		return err
+	}
+	c.executor = exec
 
 	return nil
 }
 
 // CreateExecutor creates a new executor with the current configuration
-func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
+func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error) {
 	cfg := c.config.Get()
 
 	sshTimeout := time.Duration(cfg.SSHTimeout) * time.Second
@@ -97,7 +102,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 	)
 
 	// WinRM Manager
-	connManagers[connector.ConnectionTypeWinRM] = winrm.NewWinRMManagerWithConfig(
+	connManagers[connector.ConnectionTypeWinRM] = winrm.NewConnectionManagerWithConfig(
 		c.logger,
 		sshTimeout,
 		keepAliveDuration,
@@ -113,20 +118,30 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 
 	// Register Modules
 	registry := module.NewRegistry()
-	_ = registry.Register("debug", builtin.NewDebugModule(compositeManager, c.logger))
-	_ = registry.Register("file", builtin.NewFileModule(compositeManager, c.logger))
-	_ = registry.Register("copy", builtin.NewCopyModule(compositeManager, c.logger))
-	_ = registry.Register("package", builtin.NewPackageModule(compositeManager, c.logger))
-	_ = registry.Register("service", builtin.NewServiceModule(compositeManager, c.logger))
-	_ = registry.Register("shell", builtin.NewShellModule(compositeManager, c.logger))
-	_ = registry.Register("transfer", builtin.NewTransferModule(compositeManager, c.logger))
-	_ = registry.Register("user", builtin.NewUserModule(compositeManager, c.logger))
-	_ = registry.Register("group", builtin.NewGroupModule(compositeManager, c.logger))
-	_ = registry.Register("cron", builtin.NewCronModule(compositeManager, c.logger))
-	_ = registry.Register("firewall", builtin.NewFirewallModule(compositeManager, c.logger))
-	_ = registry.Register("sysctl", builtin.NewSysctlModule(compositeManager, c.logger))
-	_ = registry.Register("hostname", builtin.NewHostnameModule(compositeManager, c.logger))
-	_ = registry.Register("reboot", builtin.NewRebootModule(compositeManager, c.logger))
+	builtinModules := []struct {
+		name string
+		mod  module.Module
+	}{
+		{"debug", builtin.NewDebugModule(compositeManager, c.logger)},
+		{"file", builtin.NewFileModule(compositeManager, c.logger)},
+		{"copy", builtin.NewCopyModule(compositeManager, c.logger)},
+		{"package", builtin.NewPackageModule(compositeManager, c.logger)},
+		{"service", builtin.NewServiceModule(compositeManager, c.logger)},
+		{"shell", builtin.NewShellModule(compositeManager, c.logger)},
+		{"transfer", builtin.NewTransferModule(compositeManager, c.logger)},
+		{"user", builtin.NewUserModule(compositeManager, c.logger)},
+		{"group", builtin.NewGroupModule(compositeManager, c.logger)},
+		{"cron", builtin.NewCronModule(compositeManager, c.logger)},
+		{"firewall", builtin.NewFirewallModule(compositeManager, c.logger)},
+		{"sysctl", builtin.NewSysctlModule(compositeManager, c.logger)},
+		{"hostname", builtin.NewHostnameModule(compositeManager, c.logger)},
+		{"reboot", builtin.NewRebootModule(compositeManager, c.logger)},
+	}
+	for _, m := range builtinModules {
+		if err := registry.Register(m.name, m.mod); err != nil {
+			return nil, fmt.Errorf("register module %q: %w", m.name, err)
+		}
+	}
 
 	return executor.New(
 		c.logger,
@@ -135,7 +150,7 @@ func (c *Container) CreateExecutor(interactive bool) *executor.Executor {
 		connManagers,
 		cfg.MaxParallel,
 		cfg.DisallowLocal,
-	)
+	), nil
 }
 
 // Config returns the configuration service

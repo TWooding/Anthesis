@@ -60,8 +60,14 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	}
 
 	// Add visibility columns if they don't exist (Migration)
-	_, _ = db.Exec("ALTER TABLE playbooks ADD COLUMN owner_id INTEGER DEFAULT 1")
-	_, _ = db.Exec("ALTER TABLE playbooks ADD COLUMN visibility TEXT DEFAULT 'global'")
+	_, err = db.Exec("ALTER TABLE playbooks ADD COLUMN owner_id INTEGER DEFAULT 1")
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add owner_id column", "error", err)
+	}
+	_, err = db.Exec("ALTER TABLE playbooks ADD COLUMN visibility TEXT DEFAULT 'global'")
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add visibility column", "error", err)
+	}
 
 	createHostsTableSQL := `
 	CREATE TABLE IF NOT EXISTS hosts (

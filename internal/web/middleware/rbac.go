@@ -13,12 +13,14 @@ import (
 func checkPermission(c *gin.Context, perm models.Permission, onDenied func(c *gin.Context)) bool {
 	session := sessions.Default(c)
 	roleVal := session.Get("role")
-	if roleVal == nil {
+	roleStr, ok := roleVal.(string)
+	if !ok {
+		// Missing or malformed role can never grant permission.
 		onDenied(c)
 		return false
 	}
 
-	role := models.Role(roleVal.(string))
+	role := models.Role(roleStr)
 	if !models.RoleHasPermission(role, perm) {
 		onDenied(c)
 		return false
@@ -61,11 +63,11 @@ func RequirePermissionPage(perm models.Permission, redirectTo string) gin.Handle
 func InjectUserContext() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
-		if user := session.Get("user"); user != nil {
-			c.Set("currentUser", user.(string))
+		if user, ok := session.Get("user").(string); ok {
+			c.Set("currentUser", user)
 		}
-		if role := session.Get("role"); role != nil {
-			c.Set("currentRole", role.(string))
+		if role, ok := session.Get("role").(string); ok {
+			c.Set("currentRole", role)
 		}
 		c.Next()
 	}

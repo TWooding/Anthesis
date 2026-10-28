@@ -36,7 +36,10 @@ func makeTestServer(t *testing.T) *Server {
 	registry := module.NewRegistry()
 	exec := executor.New(log, invMgr, registry, connManagers, cfg.Get().MaxParallel, false)
 
-	s := NewServer(log, "0", ":memory:", invMgr, exec, cfg)
+	s, err := NewServer(log, "0", ":memory:", invMgr, exec, cfg)
+	if err != nil {
+		t.Fatalf("failed to create test server: %v", err)
+	}
 	return s
 }
 

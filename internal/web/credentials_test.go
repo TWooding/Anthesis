@@ -36,7 +36,10 @@ func TestJumpHostPasswords(t *testing.T) {
 		t.Fatalf("round trip: %q", dec)
 	}
 
-	view := redactJumpHosts(hopsOf(t, stored))
+	view, err := redactJumpHosts(hopsOf(t, stored))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(view, credentialCipherPrefix) || !strings.Contains(view, `"has_password":true`) {
 		t.Fatalf("API view leaks password: %s", view)
 	}

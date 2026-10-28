@@ -64,6 +64,7 @@ type RateLimiter struct {
 	visitors map[string]*visitor
 	limit    int           // max attempts within the window
 	window   time.Duration // sliding window size
+	stopCh   chan struct{} // closed by Stop to end the cleanup goroutine
 }
 
 // NewRateLimiter creates a RateLimiter that allows at most `limit` requests
@@ -74,18 +75,35 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 		visitors: make(map[string]*visitor),
 		limit:    limit,
 		window:   window,
+		stopCh:   make(chan struct{}),
 	}
 
 	// Background cleanup every 2× window so the map doesn't grow unbounded.
 	go func() {
 		ticker := time.NewTicker(window * 2)
 		defer ticker.Stop()
-		for range ticker.C {
-			rl.cleanup()
+		for {
+			select {
+			case <-rl.stopCh:
+				return
+			case <-ticker.C:
+				rl.cleanup()
+			}
 		}
 	}()
 
 	return rl
+}
+
+// Stop terminates the background cleanup goroutine. It is safe to call
+// multiple times.
+func (rl *RateLimiter) Stop() {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if rl.stopCh != nil {
+		close(rl.stopCh)
+		rl.stopCh = nil
+	}
 }
 
 // Allow reports whether the given key (typically an IP) is under the limit.

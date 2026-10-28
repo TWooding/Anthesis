@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
@@ -15,6 +16,12 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
 )
+
+// scheduledRunTimeout bounds how long a scheduled playbook execution may run
+// when fired by the scheduler (no request context to inherit). It is tighter
+// than DefaultPlaybookTimeout for interactive runs: nobody is waiting on a
+// scheduled execution, so a stuck playbook shouldn't hold resources for an hour.
+const scheduledRunTimeout = 30 * time.Minute
 
 // ScheduledJob represents a scheduled job
 type ScheduledJob struct {
@@ -33,6 +40,7 @@ type ScheduledJob struct {
 
 // Scheduler manages scheduled playbook executions
 type Scheduler struct {
+	mu               sync.Mutex // guards jobs
 	scheduler        gocron.Scheduler
 	db               *sql.DB
 	logger           logger.Logger
@@ -125,7 +133,13 @@ func (s *Scheduler) loadScheduledJobs() error {
 	}
 
 	// Ensure next run times are updated for all loaded jobs
+	s.mu.Lock()
+	jobIDs := make([]int, 0, len(s.jobs))
 	for jobID := range s.jobs {
+		jobIDs = append(jobIDs, jobID)
+	}
+	s.mu.Unlock()
+	for _, jobID := range jobIDs {
 		s.updateNextRunTime(jobID)
 	}
 
@@ -135,12 +149,16 @@ func (s *Scheduler) loadScheduledJobs() error {
 // scheduleJob schedules a job with the cron scheduler
 func (s *Scheduler) scheduleJob(jobID, playbookID int, cronExpr string) error {
 	// Remove existing job if it exists
-	if jobUUID, exists := s.jobs[jobID]; exists {
-		err := s.scheduler.RemoveJob(jobUUID)
-		if err != nil {
+	s.mu.Lock()
+	jobUUID, exists := s.jobs[jobID]
+	if exists {
+		delete(s.jobs, jobID)
+	}
+	s.mu.Unlock()
+	if exists {
+		if err := s.scheduler.RemoveJob(jobUUID); err != nil {
 			s.logger.Error("Failed to remove existing job", "job_id", jobID, "error", err)
 		}
-		delete(s.jobs, jobID)
 	}
 
 	// Create job name for better tracking
@@ -166,7 +184,9 @@ func (s *Scheduler) scheduleJob(jobID, playbookID int, cronExpr string) error {
 		return fmt.Errorf("failed to create job: %w", err)
 	}
 
+	s.mu.Lock()
 	s.jobs[jobID] = job.ID()
+	s.mu.Unlock()
 
 	return nil
 }
@@ -202,7 +222,8 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 	}
 
 	// Execute playbook
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), scheduledRunTimeout)
+	defer cancel()
 	result, err := s.executor.Apply(ctx, pb)
 	status := "completed"
 	if err != nil {
@@ -247,7 +268,9 @@ func (s *Scheduler) updateJobStatus(jobID int, status string, lastRun *time.Time
 // updateNextRunTime updates the next run time for a scheduled job
 func (s *Scheduler) updateNextRunTime(jobID int) {
 	// Get the gocron job UUID
+	s.mu.Lock()
 	jobUUID, exists := s.jobs[jobID]
+	s.mu.Unlock()
 	if !exists {
 		s.logger.Debug("Job not found in scheduler", "job_id", jobID)
 		return
@@ -311,7 +334,11 @@ func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int,
 		if insertErr != nil {
 			return insertErr
 		}
-		jobID, _ = result.LastInsertId()
+		id, idErr := result.LastInsertId()
+		if idErr != nil {
+			return fmt.Errorf("failed to get new scheduled job id: %w", idErr)
+		}
+		jobID = id
 		return nil
 	})
 	if err != nil {
@@ -447,9 +474,14 @@ func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playboo
 			}
 		} else {
 			// Remove from scheduler if disabled
-			if jobUUID, exists := s.jobs[id]; exists {
-				_ = s.scheduler.RemoveJob(jobUUID)
+			s.mu.Lock()
+			jobUUID, exists := s.jobs[id]
+			if exists {
 				delete(s.jobs, id)
+			}
+			s.mu.Unlock()
+			if exists {
+				_ = s.scheduler.RemoveJob(jobUUID)
 			}
 		}
 	}
@@ -463,12 +495,16 @@ func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playboo
 // DeleteScheduledJob deletes a scheduled job
 func (s *Scheduler) DeleteScheduledJob(id int) error {
 	// Remove from scheduler
-	if jobUUID, exists := s.jobs[id]; exists {
-		err := s.scheduler.RemoveJob(jobUUID)
-		if err != nil {
+	s.mu.Lock()
+	jobUUID, exists := s.jobs[id]
+	if exists {
+		delete(s.jobs, id)
+	}
+	s.mu.Unlock()
+	if exists {
+		if err := s.scheduler.RemoveJob(jobUUID); err != nil {
 			s.logger.Error("Failed to remove job from scheduler", "job_id", id, "error", err)
 		}
-		delete(s.jobs, id)
 	}
 
 	// Delete from database using queue system

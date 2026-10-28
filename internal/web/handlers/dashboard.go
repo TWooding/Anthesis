@@ -12,15 +12,21 @@ import (
 
 // DashboardHandlers handles dashboard related requests
 type DashboardHandlers struct {
-	db                *sql.DB
-	logger            logger.Logger
-	inventoryManager  interface{ GetAllHosts() []*inventory.Host }
+	db               *sql.DB
+	logger           logger.Logger
+	inventoryManager interface {
+		GetAllHosts() []*inventory.Host
+		GetHostCount() int
+	}
 	getHostStatusFunc func(hostID string) string
 	store             *models.RoleStore
 }
 
 // NewDashboardHandlers creates a new DashboardHandlers instance
-func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager interface{ GetAllHosts() []*inventory.Host }, getHostStatusFunc func(string) string, store *models.RoleStore) *DashboardHandlers {
+func NewDashboardHandlers(db *sql.DB, logger logger.Logger, inventoryManager interface {
+	GetAllHosts() []*inventory.Host
+	GetHostCount() int
+}, getHostStatusFunc func(string) string, store *models.RoleStore) *DashboardHandlers {
 	return &DashboardHandlers{
 		db:                db,
 		logger:            logger,
@@ -105,14 +111,7 @@ func (h *DashboardHandlers) GetStats() models.DashboardStats {
 
 	// Count unique hosts from all sources
 	// Database hosts are now loaded into inventory manager, so GetHostCount() includes them
-	// Use type assertion to check if the manager has GetHostCount method
-	if manager, ok := h.inventoryManager.(interface{ GetHostCount() int }); ok {
-		hostsCount = manager.GetHostCount()
-	} else {
-		// Fallback for interface that might not have the method yet (though we just added it)
-		allHosts := h.inventoryManager.GetAllHosts()
-		hostsCount = len(allHosts)
-	}
+	hostsCount = h.inventoryManager.GetHostCount()
 
 	// Count executions
 	err = h.db.QueryRow("SELECT COUNT(*) FROM executions").Scan(&executionsCount)

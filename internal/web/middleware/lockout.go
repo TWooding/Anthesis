@@ -29,6 +29,7 @@ type AccountLockout struct {
 	maxAttempts int
 	window      time.Duration // sliding window for counting failures
 	baseLockout time.Duration // initial lockout duration
+	stopCh      chan struct{} // closed by Stop to end the cleanup goroutine
 }
 
 // NewAccountLockout creates a new AccountLockout tracker.
@@ -41,18 +42,35 @@ func NewAccountLockout(maxAttempts int, window, baseLockout time.Duration) *Acco
 		maxAttempts: maxAttempts,
 		window:      window,
 		baseLockout: baseLockout,
+		stopCh:      make(chan struct{}),
 	}
 
 	// Background cleanup every 2× window.
 	go func() {
 		ticker := time.NewTicker(window * 2)
 		defer ticker.Stop()
-		for range ticker.C {
-			al.cleanup()
+		for {
+			select {
+			case <-al.stopCh:
+				return
+			case <-ticker.C:
+				al.cleanup()
+			}
 		}
 	}()
 
 	return al
+}
+
+// Stop terminates the background cleanup goroutine. It is safe to call
+// multiple times.
+func (al *AccountLockout) Stop() {
+	al.mu.Lock()
+	defer al.mu.Unlock()
+	if al.stopCh != nil {
+		close(al.stopCh)
+		al.stopCh = nil
+	}
 }
 
 // IsLocked reports whether the account is currently locked out.

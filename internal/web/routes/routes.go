@@ -1,8 +1,6 @@
 package routes
 
 import (
-	"time"
-
 	"github.com/gin-gonic/gin"
 	"github.com/twooding/anthesis/internal/web/handlers"
 	"github.com/twooding/anthesis/internal/web/middleware"
@@ -60,12 +58,9 @@ type ServerAPI interface {
 }
 
 // SetupRoutes configures the API routes
-func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, inactivityTimeout, sessionTimeout int, sessionSecret string) {
+func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, loginRL *middleware.RateLimiter, inactivityTimeout, sessionTimeout int, sessionSecret string) {
 	// Serve static files (CSS, JS, etc.)
 	router.Static("/static", "./internal/web/static")
-
-	// Rate limiter: allow 10 login attempts per IP per 15 minutes
-	loginRL := middleware.NewRateLimiter(10, 15*time.Minute)
 
 	// Inject the setup-required middleware before auth routes
 	router.Use(s.SetupRequiredMiddleware())

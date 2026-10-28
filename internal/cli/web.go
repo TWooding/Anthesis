@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"net/http"
 
 	"github.com/spf13/cobra"
 	"github.com/twooding/anthesis/internal/web"
@@ -33,26 +35,36 @@ func runWeb(ctx context.Context) error {
 	cfg := appContainer.Config()
 
 	// Create non-interactive executor for web
-	exec := appContainer.CreateExecutor(false)
+	exec, err := appContainer.CreateExecutor(false)
+	if err != nil {
+		return err
+	}
 
 	log.Info("Starting Anthesis Web UI", "port", webPort, "db", dbPath)
 
-	server := web.NewServer(log, webPort, dbPath, invMgr, exec, cfg)
-
-	// Start server in a goroutine
-	go func() {
-		if err := server.Start(); err != nil {
-			log.Error("Failed to start web server", "error", err)
-		}
-	}()
-
-	// Wait for context cancellation
-	<-ctx.Done()
-	log.Info("Shutting down web server")
-
-	if err := server.Stop(); err != nil {
-		log.Error("Error stopping web server", "error", err)
+	server, err := web.NewServer(log, webPort, dbPath, invMgr, exec, cfg)
+	if err != nil {
+		return err
 	}
 
-	return nil
+	// Run the server, propagating a startup failure, and shut down when the
+	// command context is cancelled.
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- server.Start()
+	}()
+
+	select {
+	case err := <-serverErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		log.Info("Shutting down web server")
+		if err := server.Stop(); err != nil {
+			log.Error("Error stopping web server", "error", err)
+		}
+		return nil
+	}
 }

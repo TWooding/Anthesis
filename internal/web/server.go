@@ -29,7 +29,6 @@ import (
 	"github.com/gin-gonic/gin"
 	_ "github.com/glebarez/sqlite"
 	"github.com/goccy/go-yaml"
-	"github.com/spf13/viper"
 	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/executor"
@@ -75,10 +74,18 @@ type Server struct {
 	roleStore         *models.RoleStore
 	serverStarted     chan struct{}
 	healthCheckStop   chan struct{}
+	dbMu              sync.RWMutex // guards db and dbOps during reset
+	accountLockout    *middleware.AccountLockout
+	loginRateLimiter  *middleware.RateLimiter
 }
 
+// DefaultPlaybookTimeout is the maximum duration a playbook execution may run
+// before it is cancelled. Used for both interactive (web) and scheduled runs
+// so they share the same bound.
+const DefaultPlaybookTimeout = 30 * time.Minute
+
 // NewServer creates a new web server instance
-func NewServer(logger logger.Logger, port string, dbPath string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) *Server {
+func NewServer(logger logger.Logger, port string, dbPath string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) (*Server, error) {
 	// Set Gin to release mode for security
 	gin.SetMode(gin.ReleaseMode)
 
@@ -127,8 +134,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	// Initialize database
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		logger.Error("Failed to open database", "error", err)
-		panic(err)
+		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
 	// SQLite optimizations: WAL mode for better concurrent read performance,
@@ -171,8 +177,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 
 	// Initialize database tables
 	if err := database.InitDB(db, logger); err != nil {
-		logger.Error("Failed to initialize database", "error", err)
-		panic(err) // In production, handle this better
+		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
 
 	if err := sealStoredJumpHosts(db, cfg.Get().CredentialSecret); err != nil {
@@ -202,6 +207,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		15*time.Minute,
 		middleware.DefaultLockoutDuration,
 	)
+	server.accountLockout = accountLockout
 
 	server.handlers = handlers.NewHandlers(db, logger, exec, inventoryManager, server.getHostStatus, roleStore, accountLockout)
 
@@ -214,23 +220,23 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	// Initialize scheduler
 	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation, cfg.Get().CredentialSecret)
 	if err != nil {
-		logger.Error("Failed to create scheduler", "error", err)
-		panic(err) // In production, handle this better
+		return nil, fmt.Errorf("failed to create scheduler: %w", err)
 	}
 	server.scheduler = scheduler
 	if err := server.scheduler.InitDB(); err != nil {
-		logger.Error("Failed to initialize scheduler", "error", err)
-		panic(err) // In production, handle this better
+		return nil, fmt.Errorf("failed to initialize scheduler: %w", err)
 	}
 
 	// Load HTML templates from embedded filesystem
 	tmpl := template.Must(template.New("").ParseFS(templateFS, "templates/*.html"))
 	r.SetHTMLTemplate(tmpl)
 
-	// Setup routes with inactivity timeout
-	routes.SetupRoutes(r, server, server.handlers, cfg.Get().InactivityTimeout, cfg.Get().SessionTimeout, cfg.Get().SessionSecret)
+	// Create login rate limiter and setup routes with inactivity timeout
+	loginRL := middleware.NewRateLimiter(10, 15*time.Minute)
+	server.loginRateLimiter = loginRL
+	routes.SetupRoutes(r, server, server.handlers, loginRL, cfg.Get().InactivityTimeout, cfg.Get().SessionTimeout, cfg.Get().SessionSecret)
 
-	return server
+	return server, nil
 }
 
 // handleDiagnosticError checks if an error is a diagnostic error and returns structured error data
@@ -276,9 +282,10 @@ func (s *Server) jsonError(c *gin.Context, status int, message string) {
 	c.JSON(status, gin.H{"error": message})
 }
 
-func (s *Server) bindJSON(c *gin.Context, dst interface{}) bool {
+func (s *Server) bindJSON(c *gin.Context, dst any) bool {
 	if err := c.ShouldBindJSON(dst); err != nil {
-		s.jsonError(c, http.StatusBadRequest, err.Error())
+		s.logger.Error("JSON bind failed", "error", err)
+		s.jsonError(c, http.StatusBadRequest, "Invalid request body")
 		return false
 	}
 	return true
@@ -327,7 +334,7 @@ func (s *Server) LoginPage(c *gin.Context) {
 	errorMsg := session.Get("error")
 	timeoutParam := c.Query("timeout")
 
-	var displayError interface{}
+	var displayError any
 	if timeoutParam == "1" {
 		displayError = "Your session has expired. Please log in again."
 	} else if errorMsg != nil {
@@ -431,7 +438,9 @@ func (s *Server) SSOCallback(c *gin.Context) {
 		return
 	}
 
-	token, err := oauthCfg.Exchange(context.Background(), code)
+	ssoCtx, ssoCancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer ssoCancel()
+	token, err := oauthCfg.Exchange(ssoCtx, code)
 	if err != nil {
 		s.logger.Error("Failed to exchange token", "error", err)
 		c.Redirect(http.StatusFound, "/login")
@@ -444,18 +453,24 @@ func (s *Server) SSOCallback(c *gin.Context) {
 		return
 	}
 
-	req, _ := http.NewRequestWithContext(context.Background(), "GET", cfg.SSOUserInfoURL, nil)
+	req, _ := http.NewRequestWithContext(ssoCtx, "GET", cfg.SSOUserInfoURL, nil)
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
-	resp, err := http.DefaultClient.Do(req)
+	ssoClient := &http.Client{Timeout: 10 * time.Second}
+	resp, err := ssoClient.Do(req)
 	if err != nil {
 		s.logger.Error("Failed to fetch userinfo", "error", err)
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		s.logger.Error("Failed to read userinfo response body", "error", err)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
 
-	var info map[string]interface{}
+	var info map[string]any
 	if err := json.Unmarshal(body, &info); err != nil {
 		s.logger.Error("Failed to parse userinfo", "error", err)
 		c.Redirect(http.StatusFound, "/login")
@@ -548,8 +563,13 @@ func (s *Server) SSODiscover(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "discovery document returned non-OK status"})
 		return
 	}
-	body, _ := io.ReadAll(resp.Body)
-	var doc map[string]interface{}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		s.logger.Error("Failed to read discovery response body", "error", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to read discovery document"})
+		return
+	}
+	var doc map[string]any
 	if err := json.Unmarshal(body, &doc); err != nil {
 		s.logger.Error("Failed to parse discovery document", "error", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid discovery document"})
@@ -567,7 +587,7 @@ func (s *Server) SSODiscover(c *gin.Context) {
 		out["userinfo_url"] = v
 	}
 	// scopes_supported can be an array
-	if v, ok := doc["scopes_supported"].([]interface{}); ok {
+	if v, ok := doc["scopes_supported"].([]any); ok {
 		var scopes []string
 		for _, s2 := range v {
 			if s3, ok := s2.(string); ok {
@@ -1577,7 +1597,10 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 		// Determine overall status for the range
 		status := s.getRangeStatus(groupHosts)
 
-		sshJumpJSON := redactJumpHosts(rep.SSHJump)
+		sshJumpJSON, jumpErr := redactJumpHosts(rep.SSHJump)
+		if jumpErr != nil {
+			s.logger.Error("Failed to redact jump hosts", "error", jumpErr)
+		}
 
 		result = append(result, gin.H{
 			"type":           "range",
@@ -1638,7 +1661,10 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				hStatus := s.getRangeStatus(rangeSubgroup)
 				hAddressPattern := s.detectAddressPattern(rangeSubgroup)
 
-				hSSHJump := redactJumpHosts(rep.SSHJump)
+				hSSHJump, jumpErr := redactJumpHosts(rep.SSHJump)
+				if jumpErr != nil {
+					s.logger.Error("Failed to redact jump hosts", "error", jumpErr)
+				}
 
 				result = append(result, gin.H{
 					"type":           "range",
@@ -1680,7 +1706,10 @@ func (s *Server) groupHostsIntoRanges(hosts []*inventory.Host) []gin.H {
 				// Get actual status from in-memory cache or database
 				status := s.getHostStatus(host.ID)
 
-				sshJumpJSON := redactJumpHosts(host.SSHJump)
+				sshJumpJSON, jumpErr := redactJumpHosts(host.SSHJump)
+				if jumpErr != nil {
+					s.logger.Error("Failed to redact jump hosts", "error", jumpErr)
+				}
 
 				result = append(result, gin.H{
 					"type":           "host",
@@ -2895,11 +2924,10 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 			}
 		}()
 
-		// Set a timeout for the execution to prevent goroutine leaks
-		timeout := viper.GetDuration("playbook.timeout")
-		if timeout == 0 {
-			timeout = 1 * time.Hour // Default timeout
-		}
+		// Set a timeout for the execution to prevent goroutine leaks.
+		// Use the shared DefaultPlaybookTimeout so interactive and scheduled
+		// runs share the same bound; the hidden viper key is no longer read.
+		timeout := DefaultPlaybookTimeout
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
@@ -3066,7 +3094,7 @@ func (s *Server) PlanPlaybook(c *gin.Context) {
 	plan, err := s.executor.Plan(ctx, pb)
 	if err != nil {
 		s.logger.Error("Failed to generate plan", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate plan: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate plan"})
 		return
 	}
 
@@ -3213,19 +3241,24 @@ func (s *Server) ResetDatabase(c *gin.Context) {
 		s.logger.Info("Scheduler stopped for database reset")
 	}
 
-	// Stop the database operation queue to prevent operations on closed connection
+	// Stop the database operation queue to prevent operations on closed connection.
+	// dbMu write lock interlocks with submitDBOperation (RLock) and Stop so a
+	// concurrent reset/stop cannot send on a closed channel or double-close.
+	s.dbMu.Lock()
 	if s.dbOps != nil {
 		s.logger.Info("Stopping database operation queue for reset")
 		close(s.dbOps)
 		s.dbOpWg.Wait()
+		s.dbOps = nil
 		s.logger.Info("Database operation queue stopped")
 	}
+	s.dbMu.Unlock()
 
 	// Reset the database
 	newDB, err := database.ResetDB(s.db, s.dbPath, s.logger)
 	if err != nil {
 		s.logger.Error("Failed to reset database", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset database: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset database"})
 
 		// Try to restart components even if reset failed
 		s.restartComponentsAfterReset()
@@ -3233,8 +3266,9 @@ func (s *Server) ResetDatabase(c *gin.Context) {
 	}
 
 	// Update the server's database reference
+	s.dbMu.Lock()
 	s.db = newDB
-
+	s.dbMu.Unlock()
 	// Restart components with new database
 	s.restartComponentsAfterReset()
 
@@ -3268,7 +3302,9 @@ func (s *Server) restartComponentsAfterReset() {
 	}
 
 	// Restart the database operation queue
+	s.dbMu.Lock()
 	s.dbOps = make(chan DBOperation, 100)
+	s.dbMu.Unlock()
 	s.startDBOperationQueue()
 	s.logger.Info("Database operation queue restarted after reset")
 
@@ -3518,8 +3554,17 @@ func (s *Server) submitDBOperation(name string, fn func() error) error {
 		Result: make(chan error, 1),
 	}
 
+	// Snapshot the channel under the read lock so a concurrent ResetDatabase
+	// (write lock) cannot close s.dbOps while we send.
+	s.dbMu.RLock()
+	ch := s.dbOps
+	s.dbMu.RUnlock()
+	if ch == nil {
+		return fmt.Errorf("database operation queue is not running")
+	}
+
 	select {
-	case s.dbOps <- op:
+	case ch <- op:
 		// Operation submitted successfully
 	case <-time.After(30 * time.Second):
 		return fmt.Errorf("timeout submitting database operation '%s' to queue", name)
@@ -3563,11 +3608,23 @@ func (s *Server) Stop() error {
 		}
 	}
 
-	// Stop the database operation queue
+	// Stop the database operation queue. Interlock with ResetDatabase via the
+	// write lock so we cannot double-close a channel reset already closed.
+	s.dbMu.Lock()
 	if s.dbOps != nil {
 		s.logger.Info("Stopping database operation queue")
 		close(s.dbOps)
+		s.dbOps = nil
 		s.dbOpWg.Wait()
+	}
+	s.dbMu.Unlock()
+
+	// Stop background janitors (lockout cleanup, rate limiter).
+	if s.accountLockout != nil {
+		s.accountLockout.Stop()
+	}
+	if s.loginRateLimiter != nil {
+		s.loginRateLimiter.Stop()
 	}
 
 	if s.db != nil {
@@ -3700,7 +3757,7 @@ func (s *Server) getHostStatus(hostID string) string {
 }
 
 // sanitizeAndFormatJSON formats JSON string and redacts sensitive information
-func (s *Server) sanitizeAndFormatJSON(v interface{}) string {
+func (s *Server) sanitizeAndFormatJSON(v any) string {
 	// Marshal to JSON first to get a generic map/interface structure
 	// This handles struct tags and everything correctly
 	data, err := json.Marshal(v)
@@ -3717,7 +3774,7 @@ func (s *Server) sanitizeAndFormatJSONString(jsonStr string) string {
 		return ""
 	}
 
-	var v interface{}
+	var v any
 	if err := json.Unmarshal([]byte(jsonStr), &v); err != nil {
 		// return original if it's not valid JSON
 		return jsonStr
@@ -3734,9 +3791,9 @@ func (s *Server) sanitizeAndFormatJSONString(jsonStr string) string {
 }
 
 // sanitizeRecursive recursively redacts sensitive fields
-func (s *Server) sanitizeRecursive(v interface{}) {
+func (s *Server) sanitizeRecursive(v any) {
 	switch val := v.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		for k, vVal := range val {
 			// Check if key is sensitive
 			kLower := strings.ToLower(k)
@@ -3752,7 +3809,7 @@ func (s *Server) sanitizeRecursive(v interface{}) {
 				s.sanitizeRecursive(vVal)
 			}
 		}
-	case []interface{}:
+	case []any:
 		for _, vVal := range val {
 			s.sanitizeRecursive(vVal)
 		}
@@ -3790,7 +3847,8 @@ func (s *Server) AddInventoryGroup(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "A group with this name already exists"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create group: " + err.Error()})
+		s.logger.Error("Failed to create inventory group", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create group"})
 		return
 	}
 
@@ -3807,7 +3865,8 @@ func (s *Server) UpdateInventoryGroup(c *gin.Context) {
 		Vars     string `json:"vars"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.logger.Error("JSON bind failed", "error", err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
 
@@ -3825,7 +3884,8 @@ func (s *Server) UpdateInventoryGroup(c *gin.Context) {
 
 	_, err := s.db.Exec("UPDATE inventory_groups SET name = ?, selector = ?, vars = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", input.Name, input.Selector, input.Vars, id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update group: " + err.Error()})
+		s.logger.Error("Failed to update inventory group", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update group"})
 		return
 	}
 

@@ -35,6 +35,13 @@ with better performance, developer experience, and cloud-native architecture.`,
 		_ = cmd.Usage()
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// --version only prints version information: skip the full container
+		// initialization (config load/validation, inventory loading, module
+		// registration) and any config-file side effects it may cause.
+		if versionFlag {
+			return nil
+		}
+
 		// Initialize the container with configuration
 		appContainer = container.New()
 		if err := appContainer.Initialize(cfgFile, verbose, inventoriesFile); err != nil {

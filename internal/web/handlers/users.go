@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -184,7 +185,7 @@ func (h *UserHandlers) UpdateUser(c *gin.Context) {
 	// Verify user exists
 	var existingUsername, existingRole string
 	if err := h.db.QueryRow("SELECT username, role FROM users WHERE id = ?", userID).Scan(&existingUsername, &existingRole); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 		} else {
 			h.logger.Error("Failed to look up user", "error", err)
@@ -204,7 +205,7 @@ func (h *UserHandlers) UpdateUser(c *gin.Context) {
 
 	// Build update query dynamically
 	setClauses := []string{}
-	args := []interface{}{}
+	args := []any{}
 
 	if req.Role != "" {
 		if !h.store.IsValidRole(req.Role) {
@@ -260,7 +261,7 @@ func (h *UserHandlers) DeleteUser(c *gin.Context) {
 	// Verify user exists and check constraints
 	var username, role string
 	if err := h.db.QueryRow("SELECT username, role FROM users WHERE id = ?", userID).Scan(&username, &role); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 		} else {
 			h.logger.Error("Failed to look up user", "error", err)

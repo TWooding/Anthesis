@@ -330,63 +330,33 @@
             background: #6c757d;
         }
 
-        .inv-group {
-            margin-bottom: 1rem;
+        .inv-host-list {
             border: 1px solid #e9ecef;
             border-radius: 8px;
             overflow: hidden;
             background: white;
         }
 
-        .inv-group-header {
-            display: flex;
-            align-items: center;
-            padding: 0.75rem 1rem;
+        .inv-group-chip {
+            font-size: 0.7rem;
+            padding: 0.1rem 0.5rem;
+            border-radius: 10px;
+            border: 1px solid #dee2e6;
             background: #f8f9fa;
+            color: #495057;
             cursor: pointer;
-            user-select: none;
-            border-bottom: 1px solid #e9ecef;
             transition: background 0.15s;
         }
 
-        .inv-group-header:hover {
+        .inv-group-chip:hover {
             background: #e9ecef;
         }
 
-        .inv-group-chevron {
-            margin-right: 0.75rem;
-            transition: transform 0.2s;
-            color: #6c757d;
-            font-size: 0.75rem;
+        .inv-group-chip.active {
+            background: #007bff;
+            border-color: #007bff;
+            color: white;
         }
-
-        .inv-group-header.collapsed .inv-group-chevron {
-            transform: rotate(-90deg);
-        }
-
-        .inv-group-name {
-            font-weight: 600;
-            color: #212529;
-            font-size: 0.95rem;
-        }
-
-        .inv-group-count {
-            margin-left: 0.5rem;
-            font-size: 0.8rem;
-            color: #6c757d;
-            background: #dee2e6;
-            padding: 0.1rem 0.5rem;
-            border-radius: 10px;
-        }
-
-        .inv-group-body {
-            padding: 0;
-        }
-
-        .inv-group-body.collapsed {
-            display: none;
-        }
-
         .inv-host-card {
             display: grid;
             grid-template-columns: 1fr auto;
@@ -666,6 +636,8 @@
                 <select id="inv-filter-group" class="inv-filter-select" onchange="applyFilters()">
                     <option value="">All Groups</option>
                 </select>
+                <button type="button" id="inv-edit-group-btn" class="inv-btn-sm inv-btn-edit" style="display: none;"
+                    onclick="editSelectedGroup()" title="Edit the selected group">&#128221; Edit Group</button>
                 <select id="inv-filter-status" class="inv-filter-select" onchange="applyFilters()">
                     <option value="">All Statuses</option>
                     <option value="reachable">Reachable</option>
@@ -688,7 +660,7 @@
             </div>
 
             <div id="inventory-list">
-                <!-- Groups and hosts rendered here -->
+                <!-- Flat host list rendered here -->
             </div>
             {{else if eq .Title "Execution History"}}
             <button class="btn" onclick="loadExecutions()">Refresh</button>
@@ -1206,8 +1178,8 @@
                     <input type="text" id="group-name" required pattern="[a-zA-Z0-9_-]+">
                 </div>
                 <div class="form-group">
-                    <label for="group-selector">Selector (JSON array of key=value):</label>
-                    <input type="text" id="group-selector" placeholder='["os=linux", "env=prod"]'>
+                    <label for="group-selector">Selector (key=value or JSON array):</label>
+                    <input type="text" id="group-selector" placeholder='role=web  or  ["os=linux", "env=prod"]'>
                 </div>
                 <div class="form-group">
                     <label for="group-vars">Variables (JSON):</label>
@@ -1306,10 +1278,18 @@
                 return;
             }
 
-            // Format check selector JSON
+            // Format check selector: accept both plain "key=value" syntax and
+            // JSON arrays. If the input is not JSON, wrap it as a single-element
+            // array so the API receives a valid selector string either way.
             let selectorStr = document.getElementById('group-selector').value;
             try {
-                if(selectorStr.trim()) JSON.parse(selectorStr);
+                if (selectorStr.trim() && selectorStr.trim().startsWith('[')) {
+                    JSON.parse(selectorStr);
+                } else if (selectorStr.trim() && !selectorStr.trim().startsWith('[')) {
+                    // Plain selector syntax (e.g. "role=web") — wrap as JSON array.
+                    selectorStr = JSON.stringify([selectorStr.trim()]);
+                    document.getElementById('group-selector').value = selectorStr;
+                }
             } catch(err) {
                 alert('Invalid JSON in Selector field');
                 return;
@@ -2545,73 +2525,16 @@ steps:
                     return;
                 }
 
-                // Organize hosts by group
-                const groupedHosts = {};
-                const hostSeen = {};
+                // Flat list: each host appears exactly once; its groups render as
+                // chips on the host row instead of repeating the row per group.
+                const sortedHosts = hosts.slice().sort((a, b) =>
+                    (a.id || '').localeCompare(b.id || '', undefined, { numeric: true, sensitivity: 'base' })
+                );
 
-                hosts.forEach(host => {
-                    const groupsList = host.groups ? host.groups.split(',').map(g => g.trim()).filter(g => g) : [];
-                    if (groupsList.length === 0) {
-                        if (!groupedHosts['_ungrouped']) groupedHosts['_ungrouped'] = [];
-                        groupedHosts['_ungrouped'].push(host);
-                    } else {
-                        groupsList.forEach(g => {
-                            if (!groupedHosts[g]) groupedHosts[g] = [];
-                            // Avoid duplicating the same host under the same group
-                            const key = g + ':' + host.id;
-                            if (!hostSeen[key]) {
-                                groupedHosts[g].push(host);
-                                hostSeen[key] = true;
-                            }
-                        });
-                    }
-                });
-
-                // Sort group names, "ungrouped" last
-                const sortedGroups = Object.keys(groupedHosts).sort((a, b) => {
-                    if (a === '_ungrouped') return 1;
-                    if (b === '_ungrouped') return -1;
-                    return a.localeCompare(b);
-                });
-
-                sortedGroups.forEach(groupName => {
-                    const groupHosts = groupedHosts[groupName];
-                    const displayName = groupName === '_ungrouped' ? 'Ungrouped' : groupName;
-
-                    const groupEl = document.createElement('div');
-                    groupEl.className = 'inv-group';
-
-                    const header = document.createElement('div');
-                    header.className = 'inv-group-header';
-                    const groupData = apiGroups.find(g => g.name === groupName) || {};
-                    let editBtn = '';
-                    if (groupName !== '_ungrouped' && canWriteInventory) {
-                        const escapedName = escapeHtml(groupName);
-                        editBtn = `<button class="inv-btn-sm" style="margin-left:auto; z-index: 10;" onclick="event.stopPropagation(); showEditGroupModal('${escapedName}')">📝 Edit Group</button>`;
-                    }
-                    header.innerHTML = `
-                        <span class="inv-group-chevron">&#9660;</span>
-                        <span class="inv-group-name">${escapeHtml(displayName)}</span>
-                        <span class="inv-group-count">${groupHosts.length}</span>
-                        ${editBtn}
-                    `;
-                    header.addEventListener('click', function (e) {
-                        if (e.target.tagName === 'BUTTON') return;
-                        this.classList.toggle('collapsed');
-                        body.classList.toggle('collapsed');
-                    });
-
-                    const body = document.createElement('div');
-                    body.className = 'inv-group-body';
-
-                    groupHosts.forEach(host => {
-                        body.appendChild(renderHostCard(host));
-                    });
-
-                    groupEl.appendChild(header);
-                    groupEl.appendChild(body);
-                    list.appendChild(groupEl);
-                });
+                const hostList = document.createElement('div');
+                hostList.className = 'inv-host-list';
+                sortedHosts.forEach(host => hostList.appendChild(renderHostCard(host)));
+                list.appendChild(hostList);
             } catch (error) {
                 console.error('Failed to load inventory:', error);
                 const list = document.getElementById('inventory-list');
@@ -2699,12 +2622,19 @@ steps:
                 statusText = `<span style="font-size:0.75rem; color: #6c757d; margin-left: 0.25rem;">${escapeHtml(statusStr)}</span>`;
             }
 
+            // Group chips: clickable filters, current group filter highlighted
+            const groupFilterVal = (document.getElementById('inv-filter-group') || {}).value || '';
+            const groupChips = (host.groups || '').split(',').map(g => g.trim()).filter(Boolean).map(g =>
+                `<button type="button" class="inv-group-chip${g === groupFilterVal ? ' active' : ''}" title="Filter by group ${escapeAttr(g)}" onclick="filterByGroup('${escapeAttr(g)}')">${escapeHtml(g)}</button>`
+            ).join('');
+
             card.innerHTML = `
                 <div class="inv-host-info">
                     <div class="inv-host-primary">
                         <span class="inv-status-dot ${statusClass}" title="${escapeAttr(statusStr)}"></span>
                         <span class="inv-host-id">${escapeHtml(host.id)}</span>
                         ${isRange ? `<span class="inv-range-badge">${host.count} hosts</span>` : ''}
+                        ${groupChips}
                         <span class="inv-host-source${sourceClass}">${escapeHtml(host.source || 'yaml')}</span>
                         ${statusText}
                     </div>
@@ -2768,6 +2698,28 @@ steps:
             if (currentVal) {
                 select.value = currentVal;
             }
+            updateEditGroupButton(apiGroups);
+        }
+
+        function filterByGroup(name) {
+            const select = document.getElementById('inv-filter-group');
+            if (!select) return;
+            // Clicking the chip of the currently filtered group clears the filter
+            select.value = select.value === name ? '' : name;
+            loadInventory();
+        }
+
+        function editSelectedGroup() {
+            const select = document.getElementById('inv-filter-group');
+            if (select && select.value) showEditGroupModal(select.value);
+        }
+
+        function updateEditGroupButton(apiGroups) {
+            const btn = document.getElementById('inv-edit-group-btn');
+            const select = document.getElementById('inv-filter-group');
+            if (!btn || !select) return;
+            const group = (apiGroups || []).find(g => g.name === select.value);
+            btn.style.display = canWriteInventory && group && group.source === 'database' ? '' : 'none';
         }
 
         let searchTimeout = null;

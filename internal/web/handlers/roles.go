@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -199,7 +200,7 @@ func (h *RoleHandlers) UpdateRole(c *gin.Context) {
 	// Look up existing role
 	var roleName, existingDesc string
 	if err := h.db.QueryRow("SELECT name, description FROM custom_roles WHERE id = ?", roleID).Scan(&roleName, &existingDesc); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Custom role not found"})
 		} else {
 			h.logger.Error("Failed to look up role", "error", err)
@@ -312,7 +313,7 @@ func (h *RoleHandlers) DeleteRole(c *gin.Context) {
 
 	var roleName string
 	if err := h.db.QueryRow("SELECT name FROM custom_roles WHERE id = ?", roleID).Scan(&roleName); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Custom role not found"})
 		} else {
 			h.logger.Error("Failed to look up role", "error", err)

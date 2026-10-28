@@ -151,7 +151,10 @@ func runInventoriesListAll(cmd *cobra.Command) error {
 		}
 
 		// Count hosts and groups
-		inventory, _ := invMgr.GetInventory(name)
+		inventory, exists := invMgr.GetInventory(name)
+		if !exists {
+			return diagnostic.InventoryNotFoundError(name)
+		}
 		hosts := inventory.GetHosts()
 		fmt.Printf("  Hosts: %d\n", len(hosts))
 		fmt.Printf("  Groups: %d\n", len(config.Groups))
@@ -174,7 +177,10 @@ func runInventoriesList(cmd *cobra.Command, inventoryName string) error {
 		return diagnostic.InventoryNotFoundError(inventoryName)
 	}
 
-	config, _ := invMgr.GetInventoryConfig(inventoryName)
+	config, exists := invMgr.GetInventoryConfig(inventoryName)
+	if !exists {
+		return diagnostic.InventoryNotFoundError(inventoryName)
+	}
 
 	fmt.Printf("Hosts in inventory: %s\n", inventoryName)
 	if config.Metadata.Description != "" {
@@ -212,7 +218,10 @@ func runInventoriesGroups(cmd *cobra.Command, inventoryName string) error {
 		return diagnostic.InventoryNotFoundError(inventoryName)
 	}
 
-	config, _ := invMgr.GetInventoryConfig(inventoryName)
+	config, exists := invMgr.GetInventoryConfig(inventoryName)
+	if !exists {
+		return diagnostic.InventoryNotFoundError(inventoryName)
+	}
 
 	fmt.Printf("Groups in inventory: %s\n", inventoryName)
 	fmt.Println("=" + fmt.Sprintf("%*s", len(inventoryName)+20, ""))

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -54,7 +55,7 @@ func TestLookupUserAssignsRandomToken(t *testing.T) {
 	if _, _, again, _ := h.LookupUser("a"); again != tok1 {
 		t.Fatalf("token not stable: %q vs %q", again, tok1)
 	}
-	if _, _, _, err := h.LookupUser("missing"); err != sql.ErrNoRows {
+	if _, _, _, err := h.LookupUser("missing"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing user: %v", err)
 	}
 }

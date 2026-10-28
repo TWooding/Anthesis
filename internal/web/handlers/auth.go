@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -14,19 +14,12 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// dummyHash is a real bcrypt hash (same cost as user hashes) of a random
-// password nobody knows. Comparing against it when the user doesn't exist (or
-// has no local password) costs the same time as a real check, so response
-// timing doesn't reveal which usernames exist.
-var dummyHash = func() []byte {
-	pw := make([]byte, 32)
-	_, _ = rand.Read(pw)
-	h, err := bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)
-	if err != nil {
-		panic(err)
-	}
-	return h
-}()
+// dummyHash is a real bcrypt hash (bcrypt.DefaultCost) of a random password
+// generated once and hardcoded; nobody knows the password. Comparing against
+// it when the user doesn't exist (or has no local password) costs the same
+// time as a real check, so response timing doesn't reveal which usernames
+// exist.
+var dummyHash = []byte("$2a$10$HnkFVyQfmS9.PrQl/ZI27upvPGLtPd1xIe38lHY/0nsBWpWVRur/a")
 
 // AuthHandlers handles authentication related requests
 type AuthHandlers struct {
@@ -91,7 +84,7 @@ func (h *AuthHandlers) Login(c *gin.Context) {
 
 	var hashedPassword string
 	err := h.db.QueryRow("SELECT password_hash FROM users WHERE username = ?", username).Scan(&hashedPassword)
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		h.logger.Error("Database error during login", "error", err)
 		session.Set("error", "Internal server error")
 		_ = session.Save()

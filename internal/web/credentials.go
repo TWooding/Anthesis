@@ -29,7 +29,10 @@ type hostTarget struct {
 	SSHJump       string // JSON list of hops; only host:port matters
 }
 
-func (t hostTarget) normalized() hostTarget {
+// normalized canonicalizes the target so equivalent spellings compare equal.
+// Unparsable ssh_jump JSON is logged (when a logger is given) and treated as
+// no hops, same as loadDatabaseHostsIntoInventory.
+func (t hostTarget) normalized(l logger.Logger) hostTarget {
 	t.ID = strings.TrimSpace(t.ID)
 	t.Address = strings.ToLower(strings.TrimSpace(t.Address))
 	t.ConnectorType = strings.ToLower(strings.TrimSpace(t.ConnectorType))
@@ -37,9 +40,12 @@ func (t hostTarget) normalized() hostTarget {
 		t.ConnectorType = "ssh"
 	}
 
-	// Unparsable JSON means no hops, same as loadDatabaseHostsIntoInventory.
 	var hops []inventory.SSHHop
-	_ = json.Unmarshal([]byte(t.SSHJump), &hops)
+	if s := strings.TrimSpace(t.SSHJump); s != "" {
+		if err := json.Unmarshal([]byte(s), &hops); err != nil && l != nil {
+			l.Warn("Unparsable ssh_jump JSON; treating as no jump hosts", "error", err)
+		}
+	}
 	parts := make([]string, len(hops))
 	for i, h := range hops {
 		parts[i] = hopKey(h)
@@ -156,7 +162,9 @@ func sealJumpHosts(secret, incoming, stored string) (string, error) {
 	if err := json.Unmarshal([]byte(incoming), &hops); err != nil {
 		return "", fmt.Errorf("invalid ssh_jump JSON: %w", err)
 	}
-	_ = json.Unmarshal([]byte(stored), &old) // unreadable stored hops just aren't carried over
+	// A stored blob we can't parse (corrupt or hand-edited) carries no hop
+	// passwords forward — the safe direction — so the error is ignored.
+	_ = json.Unmarshal([]byte(stored), &old)
 
 	sameHop := func(a, b inventory.SSHHop) bool {
 		return hopKey(a) == hopKey(b) && strings.TrimSpace(a.User) == strings.TrimSpace(b.User)
@@ -182,12 +190,12 @@ func sealJumpHosts(secret, incoming, stored string) (string, error) {
 		}
 		h.Password = enc
 	}
-	return mustJSON(hops), nil
+	return marshalJSON(hops)
 }
 
 // redactJumpHosts renders hops for API responses: passwords are replaced by a
 // has_password flag.
-func redactJumpHosts(hops []inventory.SSHHop) string {
+func redactJumpHosts(hops []inventory.SSHHop) (string, error) {
 	type hopView struct {
 		inventory.SSHHop
 		HasPassword bool `json:"has_password,omitempty"`
@@ -197,15 +205,15 @@ func redactJumpHosts(hops []inventory.SSHHop) string {
 		views[i] = hopView{SSHHop: h, HasPassword: h.Password != ""}
 		views[i].Password = ""
 	}
-	return mustJSON(views)
+	return marshalJSON(views)
 }
 
-func mustJSON(v any) string {
+func marshalJSON(v any) (string, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		panic(err) // only called with plain structs
+		return "", fmt.Errorf("failed to marshal JSON: %w", err)
 	}
-	return string(b)
+	return string(b), nil
 }
 
 // sealStoredJumpHosts encrypts plaintext jump-host passwords written before
@@ -244,7 +252,11 @@ func sealStoredJumpHosts(db *sql.DB, secret string) error {
 			}
 		}
 		if changed {
-			if _, err := db.Exec("UPDATE hosts SET ssh_jump = ? WHERE id = ?", mustJSON(hops), id); err != nil {
+			payload, err := marshalJSON(hops)
+			if err != nil {
+				return err
+			}
+			if _, err := db.Exec("UPDATE hosts SET ssh_jump = ? WHERE id = ?", payload, id); err != nil {
 				return err
 			}
 		}
@@ -255,7 +267,7 @@ func sealStoredJumpHosts(db *sql.DB, secret string) error {
 func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, incomingSudo string, existing *credentialRecord, target hostTarget) (credentialWriteValues, error) {
 	out := credentialWriteValues{}
 
-	if existing != nil && existing.Target.normalized() != target.normalized() {
+	if existing != nil && existing.Target.normalized(l) != target.normalized(l) {
 		// Treat as a new host: only freshly supplied credentials are kept.
 		out.Cleared = incomingPassword == "" && (existing.Password != "" || existing.SudoPassword.String != "")
 		if out.Cleared && l != nil {
