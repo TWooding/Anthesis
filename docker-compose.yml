@@ -1,0 +1,18 @@
+services:
+  anthesis:
+    image: anthesis:dev
+    container_name: anthesis
+    ports:
+      - "8080:8080"
+    environment:
+      # SSO (use discovery or fill the endpoints after Kanidm is up)
+      WEB_SSO_ENABLED: "false"
+      WEB_SSO_CLIENT_ID: ""
+      WEB_SSO_CLIENT_SECRET: ""
+      WEB_SSO_AUTH_URL: ""
+      WEB_SSO_TOKEN_URL: ""
+      WEB_SSO_USERINFO_URL: ""
+      WEB_SSO_REDIRECT_URL: "http://localhost:8080/sso/callback"
+      WEB_SSO_SCOPES: "openid,email,profile"
+    networks:
+      - anth_net

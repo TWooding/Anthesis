@@ -1,0 +1,5 @@
+# Go tooling (gofmt, go vet, compilers) and CI formatters expect LF.
+# Without this, core.autocrlf checkouts make `gofmt -l` flag every file.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
