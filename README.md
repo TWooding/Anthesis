@@ -127,7 +127,7 @@ A comprehensive web UI for managing playbooks, inventory, executions, and schedu
 
 ## Configuration
 
-Anthesis can be configured through configuration files (`.anthesis.yaml`), environment variables, or command-line flags. See [Usage Guide](docs/usage/usage.md) for configuration options.
+Anthesis stores all persistent state — configuration (`~/.anthesis/anthesis.yaml`), the SQLite database (`~/.anthesis/anthesis.db`) — under `~/.anthesis/` and can be further configured through environment variables or command-line flags. See [Usage Guide](docs/usage/usage.md) for configuration options.
 
 ## Development
 

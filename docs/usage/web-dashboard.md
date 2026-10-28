@@ -14,7 +14,7 @@ anthesis web
 anthesis web --port 3000
 ```
 
-By default, the web dashboard binds to port `8080` and creates an SQLite database `anthesis.db` in your system path (e.g., `/var/lib/anthesis/anthesis.db` in systemd setups).
+By default, the web dashboard binds to port `8080` and creates an SQLite database at `~/.anthesis/anthesis.db`. Override with `--db <path>` or the `ANTHESIS_DB` environment variable (e.g., `/var/lib/anthesis/anthesis.db` in systemd setups).
 
 ## Features overview
 

@@ -10,7 +10,7 @@ These variables affect the general behavior of Anthesis.
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `ANTHESIS_CONFIG` | Path to the configuration file. | `$HOME/.anthesis.yaml` |
+| `ANTHESIS_CONFIG` | Path to the configuration file. | `~/.anthesis/anthesis.yaml` |
 | `ANTHESIS_LOG_LEVEL` | Logging verbosity (`debug`, `info`, `warn`, `error`). | `info` |
 | `ANTHESIS_VERBOSE` | Enable verbose output (boolean: `true`/`false`). | `false` |
 | `ANTHESIS_INVENTORIES` | Path to the default inventories file. | |
@@ -33,7 +33,7 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `ANTHESIS_PORT` | Port the web server listens on. | `8080` |
-| `ANTHESIS_DB` | Path to the SQLite database file. | |
+| `ANTHESIS_DB` | Path to the SQLite database file. | `~/.anthesis/anthesis.db` |
 | `ANTHESIS_WEB_SESSION_SECRET` | Secret key for session encryption. | (Auto-generated) |
 | `ANTHESIS_WEB_SESSION_TIMEOUT` | Session timeout in minutes. | `480` |
 | `ANTHESIS_WEB_INACTIVITY_TIMEOUT` | Inactivity timeout in minutes. | `30` |

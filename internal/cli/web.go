@@ -3,9 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 
 	"github.com/spf13/cobra"
+	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/web"
 )
 
@@ -25,8 +28,8 @@ func init() {
 	rootCmd.AddCommand(webCmd)
 
 	webCmd.Flags().StringVarP(&webPort, "port", "p", "8080", "port to run the web server on")
-	// Database path
-	webCmd.Flags().StringVarP(&dbPath, "db", "d", "anthesis.db", "path to the SQLite database file.")
+	// Database path (empty = ANTHESIS_DB env var or ~/.anthesis/anthesis.db)
+	webCmd.Flags().StringVarP(&dbPath, "db", "d", "", "path to the SQLite database file (default: ~/.anthesis/anthesis.db)")
 }
 
 func runWeb(ctx context.Context) error {
@@ -39,8 +42,20 @@ func runWeb(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Resolve the database path by precedence: --db flag, ANTHESIS_DB env var,
+	// then the standard location (~/.anthesis/anthesis.db).
+	if dbPath == "" {
+		if v := os.Getenv("ANTHESIS_DB"); v != "" {
+			dbPath = v
+		} else {
+			p, err := config.DefaultDBPath()
+			if err != nil {
+				return fmt.Errorf("failed to determine default database path: %w", err)
+			}
+			dbPath = p
+		}
+	}
 
-	log.Info("Starting Anthesis Web UI", "port", webPort, "db", dbPath)
 
 	server, err := web.NewServer(log, webPort, dbPath, invMgr, exec, cfg)
 	if err != nil {
