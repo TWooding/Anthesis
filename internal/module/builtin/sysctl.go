@@ -121,7 +121,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult
 		return &module.PlanResult{
 			WillChange: false,
 			Changes:    []string{"Skip sysctl configuration (unsupported on this OS)"},
-			Details:    map[string]interface{}{"skipped": true},
+			Details:    map[string]any{"skipped": true},
 		}, nil
 	}
 
@@ -176,7 +176,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"parameter_count": len(cfg.Params),
 			"persist":         cfg.Persist,
 			"reload":          cfg.Reload,
@@ -186,7 +186,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult
 }
 
 func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
-	cfgMap, ok := config.(map[string]interface{})
+	cfgMap, ok := config.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("configuration must be a map")
 	}
@@ -210,7 +210,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			Changed: false,
 			Message: "Skipped: sysctl module supports Linux targets only",
 			Changes: []string{"Skip sysctl configuration (unsupported on this OS)"},
-			Details: map[string]interface{}{"skipped": true},
+			Details: map[string]any{"skipped": true},
 		}, nil
 	}
 
@@ -229,7 +229,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		}
 
 		if err != nil || !exists || normalizeSysctlValue(currentRuntime) != normalizeSysctlValue(desired) {
-			cmd := fmt.Sprintf("sysctl -w %s=%s", key, shellQuote(desired))
+			cmd := fmt.Sprintf("sysctl -w %s=%s", shellQuote(key), shellQuote(desired))
 			result, execErr := hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, hostCtx.Escalation)
 			if execErr != nil {
 				return nil, fmt.Errorf("failed to set runtime sysctl %s: %w", key, execErr)
@@ -305,7 +305,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		Changed: changed,
 		Message: message,
 		Changes: changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"parameter_count": len(cfg.Params),
 			"persist":         cfg.Persist,
 			"reload":          cfg.Reload,
@@ -314,7 +314,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 	}, nil
 }
 
-func parseSysctlConfig(configMap map[string]interface{}) (*SysctlConfig, error) {
+func parseSysctlConfig(configMap map[string]any) (*SysctlConfig, error) {
 	cfg := &SysctlConfig{
 		Params:     map[string]string{},
 		Persist:    true,
@@ -352,7 +352,7 @@ func parseSysctlConfig(configMap map[string]interface{}) (*SysctlConfig, error) 
 	}
 
 	if paramsValue, exists := configMap["params"]; exists {
-		paramsMap, ok := paramsValue.(map[string]interface{})
+		paramsMap, ok := paramsValue.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("params must be a map")
 		}
@@ -398,7 +398,7 @@ func parseSysctlConfig(configMap map[string]interface{}) (*SysctlConfig, error) 
 	return cfg, nil
 }
 
-func configValueToString(value interface{}) (string, error) {
+func configValueToString(value any) (string, error) {
 	switch v := value.(type) {
 	case string:
 		if strings.TrimSpace(v) == "" {
@@ -425,7 +425,7 @@ func configValueToString(value interface{}) (string, error) {
 	}
 }
 
-func (s *SysctlModule) isLinuxTarget(ctx context.Context, conn connector.Connection, configMap map[string]interface{}) (bool, error) {
+func (s *SysctlModule) isLinuxTarget(ctx context.Context, conn connector.Connection, configMap map[string]any) (bool, error) {
 	if osFamily, ok := configMap["_host_os_family"].(string); ok && strings.TrimSpace(osFamily) != "" {
 		return strings.Contains(strings.ToLower(osFamily), "linux"), nil
 	}

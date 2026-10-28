@@ -255,7 +255,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"src":            cfg.Src,
 			"dest":           cfg.Dest,
 			"mode":           cfg.Mode,
@@ -394,7 +394,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 	return &module.ApplyResult{
 		Changed: transferred || metadataChanged,
 		Message: message,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"src":   cfg.Src,
 			"dest":  cfg.Dest,
 			"mode":  cfg.Mode,
@@ -477,7 +477,7 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 	current, _ := t.getRemoteMetadata(ctx, conn, cfg.Dest)
 
 	// Properly quote the destination path
-	quotedDest := fmt.Sprintf("'%s'", strings.ReplaceAll(cfg.Dest, "'", "'\\''"))
+	quotedDest := shellQuote(cfg.Dest)
 
 	// Set file mode (permissions)
 	if cfg.Mode != "" {
@@ -555,7 +555,7 @@ func (t *TransferModule) getRemoteMetadata(ctx context.Context, conn connector.C
 	}
 
 	// Assume Unix-like
-	quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "'\\''"))
+	quotedPath := shellQuote(path)
 	// Use stat to get octal mode, owner, and group
 	cmd := fmt.Sprintf("stat -c '%%a:%%U:%%G' %s 2>/dev/null", quotedPath)
 	res, err := conn.ExecuteCommand(ctx, cmd)
@@ -594,7 +594,7 @@ func (t *TransferModule) getRemoteDirEntries(ctx context.Context, conn connector
 	result := make(map[string]int64)
 
 	if _, ok := conn.(*winrm.Connection); ok {
-		quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "''"))
+		quotedPath := psQuote(path)
 		cmd := fmt.Sprintf("Get-ChildItem -Path %s | ForEach-Object { \"$($_.Name):$($_.Length)\" }", quotedPath)
 		res, err := conn.ExecuteCommand(ctx, cmd)
 		if err != nil {
@@ -620,7 +620,7 @@ func (t *TransferModule) getRemoteDirEntries(ctx context.Context, conn connector
 			}
 		}
 	} else {
-		quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "'\\''"))
+		quotedPath := shellQuote(path)
 		// Use ls -A1 to list all except . and ..
 		cmd := fmt.Sprintf("cd %s && ls -A1 | xargs -I {} stat -c '%%n:%%s' {}", quotedPath)
 		res, err := conn.ExecuteCommand(ctx, cmd)
@@ -718,14 +718,20 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 	// First check if it's a directory
 	isDir := false
 	if _, ok := conn.(*winrm.Connection); ok {
-		quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "''"))
+		quotedPath := psQuote(path)
 		cmd := fmt.Sprintf("Test-Path %s -PathType Container", quotedPath)
-		res, _ := conn.ExecuteCommand(ctx, cmd)
+		res, err := conn.ExecuteCommand(ctx, cmd)
+		if res == nil {
+			return "", err
+		}
 		isDir = strings.TrimSpace(res.Stdout) == "True"
 	} else {
-		quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "'\\''"))
+		quotedPath := shellQuote(path)
 		cmd := fmt.Sprintf("[ -d %s ] && echo true", quotedPath)
-		res, _ := conn.ExecuteCommand(ctx, cmd)
+		res, err := conn.ExecuteCommand(ctx, cmd)
+		if res == nil {
+			return "", err
+		}
 		isDir = strings.TrimSpace(res.Stdout) == "true"
 	}
 
@@ -750,7 +756,7 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 
 	if _, ok := conn.(*winrm.Connection); ok {
 		// PowerShell - use backtick escaping for PowerShell paths or double single quotes
-		quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "''"))
+		quotedPath := psQuote(path)
 		cmd := fmt.Sprintf("Get-FileHash -Path %s -Algorithm SHA256 | Select-Object -ExpandProperty Hash", quotedPath)
 		res, err := conn.ExecuteCommand(ctx, cmd)
 		if err != nil {
@@ -763,7 +769,7 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 	}
 
 	// Assume Unix-like
-	quotedPath := fmt.Sprintf("'%s'", strings.ReplaceAll(path, "'", "'\\''"))
+	quotedPath := shellQuote(path)
 	cmd := fmt.Sprintf("sha256sum %s 2>/dev/null || shasum -a 256 %s 2>/dev/null", quotedPath, quotedPath)
 	res, err := conn.ExecuteCommand(ctx, cmd)
 	if err != nil {

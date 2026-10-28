@@ -70,7 +70,7 @@ type copyHandler interface {
 }
 
 func (c *CopyModule) getHandler(config any) copyHandler {
-	configMap, ok := config.(map[string]interface{})
+	configMap, ok := config.(map[string]any)
 	if !ok {
 		return &posixCopyHandler{logger: c.logger}
 	}
@@ -136,7 +136,7 @@ func (c *CopyModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"sources": sources,
 			"dest":    cfg.Dest,
 		},
@@ -165,7 +165,7 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		return &module.ApplyResult{
 			Changed: false,
 			Message: fmt.Sprintf("No files matched pattern: %s", cfg.Src),
-			Details: map[string]interface{}{
+			Details: map[string]any{
 				"sources": []string{},
 				"dest":    cfg.Dest,
 			},
@@ -254,7 +254,7 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		Changed: changed,
 		Message: message,
 		Changes: results,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"sources": sources,
 			"dest":    cfg.Dest,
 		},

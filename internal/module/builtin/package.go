@@ -32,8 +32,8 @@ type PackageConfig struct {
 // PackagesConfig for handling multiple packages
 type PackagesConfig struct {
 	Packages       []PackageConfig `yaml:"packages" json:"packages"`
-	State          string          `yaml:"state,omitempty" json:"state,omitempty"`              // top-level default state, overridden per-package
-	Batch          bool            `yaml:"batch,omitempty" json:"batch,omitempty"`               // batch checks and actions by state group (fewer SSH round trips)
+	State          string          `yaml:"state,omitempty" json:"state,omitempty"` // top-level default state, overridden per-package
+	Batch          bool            `yaml:"batch,omitempty" json:"batch,omitempty"` // batch checks and actions by state group (fewer SSH round trips)
 	UpdateCache    bool            `yaml:"update_cache,omitempty" json:"update_cache,omitempty"`
 	AllowRestart   bool            `yaml:"allow_restart,omitempty" json:"allow_restart,omitempty"`
 	PackageManager string          `yaml:"package_manager,omitempty" json:"package_manager,omitempty"`
@@ -128,7 +128,7 @@ func (p *PackageModule) Validate(config any) error {
 		return diagnostic.ModuleValidationError("package", "packages field is required (must be a list)")
 	}
 
-	packagesList, ok := packages.([]interface{})
+	packagesList, ok := packages.([]any)
 	if !ok {
 		return fmt.Errorf("packages must be a list")
 	}
@@ -141,7 +141,7 @@ func (p *PackageModule) Validate(config any) error {
 	defaultState, _ := configMap["state"].(string)
 
 	for i, pkg := range packagesList {
-		pkgMap, ok := pkg.(map[string]interface{})
+		pkgMap, ok := pkg.(map[string]any)
 		if !ok {
 			return fmt.Errorf("package %d must be a map", i)
 		}
@@ -172,7 +172,7 @@ func (p *PackageModule) Validate(config any) error {
 	return nil
 }
 
-func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}, defaultState string) error {
+func (p *PackageModule) validateSinglePackage(pkgMap map[string]any, defaultState string) error {
 	if _, err := module.ParseRequiredStringField("package", pkgMap, "name"); err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}, def
 
 	if optionsVal, exists := pkgMap["options"]; exists {
 		switch optionsVal.(type) {
-		case []interface{}, []string:
+		case []any, []string:
 			return nil
 		default:
 			return fmt.Errorf("options must be a list of strings")
@@ -209,7 +209,7 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]interface{}, def
 }
 
 func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
-	configMap, ok := config.(map[string]interface{})
+	configMap, ok := config.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
 	}
@@ -240,7 +240,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	changes := []string{}
 	willChange := false
 
-	packagesList, ok := configMap["packages"].([]interface{})
+	packagesList, ok := configMap["packages"].([]any)
 	if !ok {
 		return nil, fmt.Errorf("packages must be a list")
 	}
@@ -251,7 +251,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	// query is read-only — report installation status without changing anything
 	allQuery := true
 	for _, pkg := range packagesList {
-		pkgMap, ok := pkg.(map[string]interface{})
+		pkgMap, ok := pkg.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -264,7 +264,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 
 	if allQuery && len(packagesList) > 0 {
 		for _, pkg := range packagesList {
-			pkgMap, ok := pkg.(map[string]interface{})
+			pkgMap, ok := pkg.(map[string]any)
 			if !ok {
 				continue
 			}
@@ -285,7 +285,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 		return &module.PlanResult{
 			WillChange: false,
 			Changes:    changes,
-			Details: map[string]interface{}{
+			Details: map[string]any{
 				"package_manager": packageManager,
 				"host":            hostCtx.HostID,
 			},
@@ -293,7 +293,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	}
 
 	for _, pkg := range packagesList {
-		pkgMap, ok := pkg.(map[string]interface{})
+		pkgMap, ok := pkg.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("package must be a map, got %T", pkg)
 		}
@@ -352,7 +352,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"package_manager": packageManager,
 			"host":            hostCtx.HostID,
 		},
@@ -360,7 +360,7 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 }
 
 func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
-	configMap, ok := config.(map[string]interface{})
+	configMap, ok := config.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", config)
 	}
@@ -382,7 +382,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 
 	// Global options
 	var globalOptions []string
-	if optsVal, exists := configMap["options"].([]interface{}); exists {
+	if optsVal, exists := configMap["options"].([]any); exists {
 		for _, o := range optsVal {
 			globalOptions = append(globalOptions, fmt.Sprintf("%v", o))
 		}
@@ -400,7 +400,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 	}
 
 	// Handle packages
-	packagesList, ok := configMap["packages"].([]interface{})
+	packagesList, ok := configMap["packages"].([]any)
 	if !ok {
 		return nil, fmt.Errorf("packages must be a list")
 	}
@@ -409,7 +409,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 	if batch {
 		allNames := make([]string, 0, len(packagesList))
 		for _, pkg := range packagesList {
-			pkgMap, ok := pkg.(map[string]interface{})
+			pkgMap, ok := pkg.(map[string]any)
 			if !ok {
 				continue
 			}
@@ -503,19 +503,19 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 			Changed: changed,
 			Message: message,
 			Changes: results,
-			Details: map[string]interface{}{
-				"package_manager":  packageManager,
-				"host":             hostCtx.HostID,
-				"results":          results,
-				"packages_status":  pkgStatuses,
-				"batched":          true,
+			Details: map[string]any{
+				"package_manager": packageManager,
+				"host":            hostCtx.HostID,
+				"results":         results,
+				"packages_status": pkgStatuses,
+				"batched":         true,
 			},
 		}, nil
 	}
 
 	// Per-package path (existing behavior, with top-level state default)
 	for _, pkg := range packagesList {
-		pkgMap, ok := pkg.(map[string]interface{})
+		pkgMap, ok := pkg.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("package must be a map, got %T", pkg)
 		}
@@ -539,7 +539,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 
 		var pkgOptions []string
 		pkgOptions = append(pkgOptions, globalOptions...)
-		if optsVal, ok := pkgMap["options"].([]interface{}); ok {
+		if optsVal, ok := pkgMap["options"].([]any); ok {
 			for _, o := range optsVal {
 				pkgOptions = append(pkgOptions, fmt.Sprintf("%v", o))
 			}
@@ -565,11 +565,11 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		Changed: changed,
 		Message: message,
 		Changes: results,
-		Details: map[string]interface{}{
-			"package_manager":  packageManager,
-			"host":             hostCtx.HostID,
-			"results":          results,
-			"packages_status":  pkgStatuses,
+		Details: map[string]any{
+			"package_manager": packageManager,
+			"host":            hostCtx.HostID,
+			"results":         results,
+			"packages_status": pkgStatuses,
 		},
 	}, nil
 }
@@ -753,7 +753,7 @@ func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Conne
 
 // resolvePackageState returns the effective state for a package, falling back
 // to the top-level default when the per-package state is empty.
-func resolvePackageState(pkgMap map[string]interface{}, defaultState string) string {
+func resolvePackageState(pkgMap map[string]any, defaultState string) string {
 	if stateVal, ok := pkgMap["state"].(string); ok && stateVal != "" {
 		return stateVal
 	}
@@ -765,10 +765,10 @@ func resolvePackageState(pkgMap map[string]interface{}, defaultState string) str
 
 // groupPackagesByState resolves each package's effective state (using the
 // top-level default) and groups package names by state.
-func groupPackagesByState(packagesList []interface{}, defaultState string) map[string][]string {
+func groupPackagesByState(packagesList []any, defaultState string) map[string][]string {
 	groups := make(map[string][]string)
 	for _, pkg := range packagesList {
-		pkgMap, ok := pkg.(map[string]interface{})
+		pkgMap, ok := pkg.(map[string]any)
 		if !ok {
 			continue
 		}

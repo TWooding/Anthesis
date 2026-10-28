@@ -126,7 +126,7 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 	return &module.PlanResult{
 		WillChange: true,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"shell":        cfg.Shell,
 			"command":      cfg.Command,
 			"chdir":        cfg.Chdir,
@@ -154,7 +154,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 	if len(cfg.Environment) > 0 {
 		envParts := make([]string, 0, len(cfg.Environment))
 		for k, v := range cfg.Environment {
-			envParts = append(envParts, fmt.Sprintf("%s=%s", k, v))
+			envParts = append(envParts, fmt.Sprintf("%s=%s", k, shellQuote(v)))
 		}
 		envStr := strings.Join(envParts, " ")
 		cmd = fmt.Sprintf("%s %s", envStr, cmd)
@@ -162,7 +162,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 
 	// Then, handle directory changes
 	if cfg.Chdir != "" {
-		cmd = fmt.Sprintf("cd %s && %s", cfg.Chdir, cmd)
+		cmd = fmt.Sprintf("cd %s && %s", shellQuote(cfg.Chdir), cmd)
 	} else if cfg.RunAs != "" {
 		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", cfg.RunAs, cmd)
 	}
@@ -240,7 +240,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		Changed: changed,
 		Message: message,
 		Changes: changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"command":         cfg.Command,
 			"exit_code":       result.ExitCode,
 			"stdout":          result.Stdout,
@@ -263,14 +263,14 @@ func (s *ShellModule) evaluateChangedWhen(changedWhen string, result *connector.
 		return false, nil
 	}
 
-	resultVars := map[string]interface{}{
+	resultVars := map[string]any{
 		"exit_code":   result.ExitCode,
 		"stdout":      result.Stdout,
 		"stderr":      result.Stderr,
 		"duration_ms": result.Duration.Milliseconds(),
 	}
 
-	variables := map[string]interface{}{
+	variables := map[string]any{
 		"exit_code":   result.ExitCode,
 		"stdout":      result.Stdout,
 		"stderr":      result.Stderr,

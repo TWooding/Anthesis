@@ -64,7 +64,7 @@ type fileHandler interface {
 }
 
 func (f *FileModule) getHandler(config any) fileHandler {
-	configMap, ok := config.(map[string]interface{})
+	configMap, ok := config.(map[string]any)
 	if !ok {
 		return &posixFileHandler{logger: f.logger}
 	}
@@ -151,7 +151,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		return &module.PlanResult{
 			WillChange: false,
 			Changes:    []string{fmt.Sprintf("Path %s didn't match any files", cfg.Path)},
-			Details: map[string]interface{}{
+			Details: map[string]any{
 				"path":  cfg.Path,
 				"state": cfg.State,
 			},
@@ -256,7 +256,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"path":  cfg.Path,
 			"state": cfg.State,
 		},
@@ -289,7 +289,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		return &module.ApplyResult{
 			Changed: false,
 			Message: fmt.Sprintf("Path %s didn't match any files", cfg.Path),
-			Details: map[string]interface{}{
+			Details: map[string]any{
 				"path":  cfg.Path,
 				"state": cfg.State,
 			},
@@ -369,7 +369,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 	return &module.ApplyResult{
 		Changed: anyChanged,
 		Message: finalMessage,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"path":  cfg.Path,
 			"state": cfg.State,
 			"mode":  cfg.Mode,
@@ -467,7 +467,7 @@ func normalizeModeForCompare(mode string) (string, error) {
 }
 func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if file exists
-	cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
+	cmd := fmt.Sprintf("test -e %s", shellQuote(cfg.Path))
 	res, _ := h.execute(ctx, conn, cmd) // Ignore error, check exit code
 	fileExists := res != nil && res.ExitCode == 0
 
@@ -476,16 +476,16 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 	if !fileExists {
 		// Create directory structure
 		dir := path.Dir(cfg.Path)
-		cmd := fmt.Sprintf("mkdir -p '%s'", dir)
+		cmd := fmt.Sprintf("mkdir -p %s", shellQuote(dir))
 		if res, err := h.execute(ctx, conn, cmd); err != nil || (res != nil && res.ExitCode != 0) {
-			return false, fmt.Errorf("failed to create directory %s: %v", dir, getErrorMsg(res, err))
+			return false, fmt.Errorf("failed to create directory %s: %s", dir, getErrorMsg(res, err))
 		}
 
 		// Create empty file if no content
 		if cfg.Content == "" {
-			cmd := fmt.Sprintf("touch '%s'", cfg.Path)
+			cmd := fmt.Sprintf("touch %s", shellQuote(cfg.Path))
 			if res, err := h.execute(ctx, conn, cmd); err != nil || (res != nil && res.ExitCode != 0) {
-				return false, fmt.Errorf("failed to execute touch %s: %v", cfg.Path, getErrorMsg(res, err))
+				return false, fmt.Errorf("failed to execute touch %s: %s", cfg.Path, getErrorMsg(res, err))
 			}
 			changed = true
 		}
@@ -508,7 +508,7 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 		}
 
 		desiredB64 := base64.StdEncoding.EncodeToString([]byte(cfg.Content))
-		cmd := fmt.Sprintf("(printf '%%s' '%s' | base64 -d > '%s') || (printf '%%s' '%s' | base64 --decode > '%s')", desiredB64, cfg.Path, desiredB64, cfg.Path)
+		cmd := fmt.Sprintf("(printf '%%s' %s | base64 -d > %s) || (printf '%%s' %s | base64 --decode > %s)", shellQuote(desiredB64), shellQuote(cfg.Path), shellQuote(desiredB64), shellQuote(cfg.Path))
 		res, err := h.execute(ctx, conn, cmd)
 		if err != nil || (res != nil && res.ExitCode != 0) {
 			errMsg := "unknown error"
@@ -527,9 +527,9 @@ func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector
 
 func (h *posixFileHandler) isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error) {
 	desiredB64 := base64.StdEncoding.EncodeToString([]byte(desiredContent))
-	quotedPath := strings.ReplaceAll(path, "'", "'\\''")
+	quotedPath := shellQuote(path)
 
-	cmd := fmt.Sprintf("if [ -f '%s' ]; then if base64 -w 0 '%s' >/dev/null 2>&1; then base64 -w 0 '%s'; else base64 '%s' | tr -d '\\n'; fi; else echo '__NOT_FILE__'; fi", quotedPath, quotedPath, quotedPath, quotedPath)
+	cmd := fmt.Sprintf("if [ -f %s ]; then if base64 -w 0 %s >/dev/null 2>&1; then base64 -w 0 %s; else base64 %s | tr -d '\\n'; fi; else echo '__NOT_FILE__'; fi", quotedPath, quotedPath, quotedPath, quotedPath)
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
 		return true, fmt.Errorf("failed to read remote file content: %s", getErrorMsg(res, err))
@@ -548,7 +548,7 @@ func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn conne
 		return false, fmt.Errorf("src is required when state is 'link'")
 	}
 
-	inspectCmd := fmt.Sprintf("if [ -L '%s' ]; then echo '__LINK__'; readlink '%s'; elif [ -e '%s' ]; then echo '__EXISTS__'; else echo '__MISSING__'; fi", cfg.Path, cfg.Path, cfg.Path)
+	inspectCmd := fmt.Sprintf("if [ -L %s ]; then echo '__LINK__'; readlink %s; elif [ -e %s ]; then echo '__EXISTS__'; else echo '__MISSING__'; fi", shellQuote(cfg.Path), shellQuote(cfg.Path), shellQuote(cfg.Path))
 	res, err := h.execute(ctx, conn, inspectCmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
 		return false, fmt.Errorf("failed to inspect symlink state for %s: %s", cfg.Path, getErrorMsg(res, err))
@@ -557,11 +557,11 @@ func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn conne
 	output := strings.TrimSpace(res.Stdout)
 	if output == "__MISSING__" {
 		dir := path.Dir(cfg.Path)
-		mkdirCmd := fmt.Sprintf("mkdir -p '%s'", dir)
+		mkdirCmd := fmt.Sprintf("mkdir -p %s", shellQuote(dir))
 		if res, err := h.execute(ctx, conn, mkdirCmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to create directory %s: %s", dir, getErrorMsg(res, err))
 		}
-		lnCmd := fmt.Sprintf("ln -s '%s' '%s'", cfg.Src, cfg.Path)
+		lnCmd := fmt.Sprintf("ln -s %s %s", shellQuote(cfg.Src), shellQuote(cfg.Path))
 		if res, err := h.execute(ctx, conn, lnCmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to create symlink %s -> %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
 		}
@@ -577,7 +577,7 @@ func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn conne
 		if currentTarget == cfg.Src {
 			return false, nil
 		}
-		updateCmd := fmt.Sprintf("ln -sfn '%s' '%s'", cfg.Src, cfg.Path)
+		updateCmd := fmt.Sprintf("ln -sfn %s %s", shellQuote(cfg.Src), shellQuote(cfg.Path))
 		if res, err := h.execute(ctx, conn, updateCmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to update symlink %s -> %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
 		}
@@ -588,7 +588,7 @@ func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn conne
 		return false, fmt.Errorf("path %s exists and is not a symlink; set force: true to replace", cfg.Path)
 	}
 
-	replaceCmd := fmt.Sprintf("rm -rf '%s' && ln -s '%s' '%s'", cfg.Path, cfg.Src, cfg.Path)
+	replaceCmd := fmt.Sprintf("rm -rf %s && ln -s %s %s", shellQuote(cfg.Path), shellQuote(cfg.Src), shellQuote(cfg.Path))
 	if res, err := h.execute(ctx, conn, replaceCmd); err != nil || (res != nil && res.ExitCode != 0) {
 		return false, fmt.Errorf("failed to replace %s with symlink to %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
 	}
@@ -601,12 +601,12 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 		return false, fmt.Errorf("src is required when state is 'hard'")
 	}
 
-	checkSrcCmd := fmt.Sprintf("test -e '%s'", cfg.Src)
+	checkSrcCmd := fmt.Sprintf("test -e %s", shellQuote(cfg.Src))
 	if res, err := h.execute(ctx, conn, checkSrcCmd); err != nil || res == nil || res.ExitCode != 0 {
 		return false, fmt.Errorf("source path %s does not exist", cfg.Src)
 	}
 
-	inspectCmd := fmt.Sprintf("if [ ! -e '%s' ]; then echo '__MISSING__'; elif [ -d '%s' ]; then echo '__DIR__'; else stat -c '%%d:%%i' '%s'; stat -c '%%d:%%i' '%s'; fi", cfg.Path, cfg.Path, cfg.Src, cfg.Path)
+	inspectCmd := fmt.Sprintf("if [ ! -e %s ]; then echo '__MISSING__'; elif [ -d %s ]; then echo '__DIR__'; else stat -c '%%d:%%i' %s; stat -c '%%d:%%i' %s; fi", shellQuote(cfg.Path), shellQuote(cfg.Path), shellQuote(cfg.Src), shellQuote(cfg.Path))
 	res, err := h.execute(ctx, conn, inspectCmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
 		return false, fmt.Errorf("failed to inspect hard link state for %s: %s", cfg.Path, getErrorMsg(res, err))
@@ -615,11 +615,11 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 	output := strings.TrimSpace(res.Stdout)
 	if output == "__MISSING__" {
 		dir := path.Dir(cfg.Path)
-		mkdirCmd := fmt.Sprintf("mkdir -p '%s'", dir)
+		mkdirCmd := fmt.Sprintf("mkdir -p %s", shellQuote(dir))
 		if res, err := h.execute(ctx, conn, mkdirCmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to create directory %s: %s", dir, getErrorMsg(res, err))
 		}
-		createCmd := fmt.Sprintf("ln '%s' '%s'", cfg.Src, cfg.Path)
+		createCmd := fmt.Sprintf("ln %s %s", shellQuote(cfg.Src), shellQuote(cfg.Path))
 		if res, err := h.execute(ctx, conn, createCmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to create hard link %s => %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
 		}
@@ -630,7 +630,7 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 		if !cfg.Force {
 			return false, fmt.Errorf("path %s is a directory; set force: true to replace", cfg.Path)
 		}
-		replaceCmd := fmt.Sprintf("rm -rf '%s' && ln '%s' '%s'", cfg.Path, cfg.Src, cfg.Path)
+		replaceCmd := fmt.Sprintf("rm -rf %s && ln %s %s", shellQuote(cfg.Path), shellQuote(cfg.Src), shellQuote(cfg.Path))
 		if res, err := h.execute(ctx, conn, replaceCmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to replace directory %s with hard link to %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
 		}
@@ -650,7 +650,7 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 		return false, fmt.Errorf("path %s exists but is not a hard link to %s; set force: true to replace", cfg.Path, cfg.Src)
 	}
 
-	replaceCmd := fmt.Sprintf("rm -f '%s' && ln '%s' '%s'", cfg.Path, cfg.Src, cfg.Path)
+	replaceCmd := fmt.Sprintf("rm -f %s && ln %s %s", shellQuote(cfg.Path), shellQuote(cfg.Src), shellQuote(cfg.Path))
 	if res, err := h.execute(ctx, conn, replaceCmd); err != nil || (res != nil && res.ExitCode != 0) {
 		return false, fmt.Errorf("failed to replace %s with hard link to %s: %s", cfg.Path, cfg.Src, getErrorMsg(res, err))
 	}
@@ -660,12 +660,12 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 
 func (h *posixFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if directory exists
-	cmd := fmt.Sprintf("test -d '%s'", cfg.Path)
+	cmd := fmt.Sprintf("test -d %s", shellQuote(cfg.Path))
 	res, _ := h.execute(ctx, conn, cmd)
 	dirExists := res != nil && res.ExitCode == 0
 
 	if !dirExists {
-		cmd := fmt.Sprintf("mkdir -p '%s'", cfg.Path)
+		cmd := fmt.Sprintf("mkdir -p %s", shellQuote(cfg.Path))
 		if res, err := h.execute(ctx, conn, cmd); err != nil || (res != nil && res.ExitCode != 0) {
 			return false, fmt.Errorf("failed to create directory %s: %s", cfg.Path, getErrorMsg(res, err))
 		}
@@ -680,7 +680,7 @@ func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Conn
 	if err != nil {
 		h.logger.Debug("Failed to check current state for removal", "path", cfg.Path, "error", err)
 		// Fallback to simple check if state check fails
-		cmd := fmt.Sprintf("test -e '%s'", cfg.Path)
+		cmd := fmt.Sprintf("test -e %s", shellQuote(cfg.Path))
 		res, _ := h.execute(ctx, conn, cmd)
 		exists = res != nil && res.ExitCode == 0
 	}
@@ -694,7 +694,7 @@ func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Conn
 	if isDir || cfg.Recursive {
 		rmCmd = "rm -rf"
 	}
-	fullCmd := fmt.Sprintf("%s '%s'", rmCmd, cfg.Path)
+	fullCmd := fmt.Sprintf("%s %s", rmCmd, shellQuote(cfg.Path))
 
 	if res, err := h.execute(ctx, conn, fullCmd); err != nil || (res != nil && res.ExitCode != 0) {
 		return false, fmt.Errorf("failed to remove %s: %s", cfg.Path, getErrorMsg(res, err))
@@ -734,7 +734,7 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 				chmodArgs = "-R "
 			}
 			if cfg.Recursive {
-				cmd := fmt.Sprintf("chmod %s-c %s '%s'", chmodArgs, cfg.Mode, cfg.Path)
+				cmd := fmt.Sprintf("chmod %s-c %s %s", chmodArgs, cfg.Mode, shellQuote(cfg.Path))
 				res, err := h.execute(ctx, conn, cmd)
 				if err != nil || res == nil || res.ExitCode != 0 {
 					h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
@@ -744,7 +744,7 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 					changed = true
 				}
 			} else {
-				cmd := fmt.Sprintf("chmod %s '%s'", cfg.Mode, cfg.Path)
+				cmd := fmt.Sprintf("chmod %s %s", cfg.Mode, shellQuote(cfg.Path))
 				res, err := h.execute(ctx, conn, cmd)
 				if err != nil || res == nil || res.ExitCode != 0 {
 					h.logger.Debug("Failed to set permissions", "path", cfg.Path, "error", err)
@@ -781,7 +781,7 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 			}
 
 			if cfg.Recursive {
-				cmd := fmt.Sprintf("chown %s-c %s '%s'", chownArgs, ownerDetail, cfg.Path)
+				cmd := fmt.Sprintf("chown %s-c %s %s", chownArgs, ownerDetail, shellQuote(cfg.Path))
 				res, err := h.execute(ctx, conn, cmd)
 				if err != nil || res == nil || res.ExitCode != 0 {
 					return false, fmt.Errorf("failed to set ownership on %s: %s", cfg.Path, getErrorMsg(res, err))
@@ -790,7 +790,7 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 					changed = true
 				}
 			} else {
-				cmd := fmt.Sprintf("chown %s '%s'", ownerDetail, cfg.Path)
+				cmd := fmt.Sprintf("chown %s %s", ownerDetail, shellQuote(cfg.Path))
 				res, err := h.execute(ctx, conn, cmd)
 				if err != nil || res == nil || res.ExitCode != 0 {
 					return false, fmt.Errorf("failed to set ownership on %s: %s", cfg.Path, getErrorMsg(res, err))
@@ -805,7 +805,7 @@ func (h *posixFileHandler) setPermissions(ctx context.Context, conn connector.Co
 
 func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
 	// Check if path exists
-	cmd := fmt.Sprintf("test -e '%s'", path)
+	cmd := fmt.Sprintf("test -e %s", shellQuote(path))
 	res, _ := h.execute(ctx, conn, cmd)
 	exists = res != nil && res.ExitCode == 0
 
@@ -814,12 +814,12 @@ func (h *posixFileHandler) checkCurrentState(ctx context.Context, conn connector
 	}
 
 	// Check if it's a directory
-	cmd = fmt.Sprintf("test -d '%s'", path)
+	cmd = fmt.Sprintf("test -d %s", shellQuote(path))
 	res, _ = h.execute(ctx, conn, cmd)
 	isDir = res != nil && res.ExitCode == 0
 
 	// Get permissions, owner, group using stat
-	cmd = fmt.Sprintf("stat -c '%%a %%U %%G' '%s' 2>/dev/null || ls -ld '%s' | awk '{print substr($1,2,3), $3, $4}'", path, path)
+	cmd = fmt.Sprintf("stat -c '%%a %%U %%G' %s 2>/dev/null || ls -ld %s | awk '{print substr($1,2,3), $3, $4}'", shellQuote(path), shellQuote(path))
 	res, err = h.execute(ctx, conn, cmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
 		h.logger.Debug("Failed to get file metadata", "path", path, "error", getErrorMsg(res, err))

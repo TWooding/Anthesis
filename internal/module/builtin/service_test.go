@@ -21,7 +21,7 @@ func TestServiceModule_BuildCommand(t *testing.T) {
 			serviceManager: "systemd",
 			action:         "start",
 			serviceName:    "nginx",
-			expected:       "systemctl start nginx",
+			expected:       "systemctl start 'nginx'",
 		},
 		{
 			name:           "Systemd is-active (with run_as)",
@@ -29,28 +29,28 @@ func TestServiceModule_BuildCommand(t *testing.T) {
 			action:         "is-active",
 			serviceName:    "myservice",
 			runAs:          "myuser",
-			expected:       "sudo -u myuser bash -c 'XDG_RUNTIME_DIR=/run/user/$(id -u myuser) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u myuser)/bus systemctl --user is-active myservice'",
+			expected:       "sudo -u 'myuser' bash -c 'XDG_RUNTIME_DIR=/run/user/$(id -u '\\''myuser'\\'') DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u '\\''myuser'\\'')/bus systemctl --user is-active '\\''myservice'\\'''",
 		},
 		{
 			name:           "Systemd is-enabled (no run_as)",
 			serviceManager: "systemd",
 			action:         "is-enabled",
 			serviceName:    "nginx",
-			expected:       "systemctl is-enabled nginx",
+			expected:       "systemctl is-enabled 'nginx'",
 		},
 		{
 			name:           "SysV is-active (no run_as)",
 			serviceManager: "sysv",
 			action:         "is-active",
 			serviceName:    "nginx",
-			expected:       "service nginx status",
+			expected:       "service 'nginx' status",
 		},
 		{
 			name:           "Windows is-active (no run_as)",
 			serviceManager: "windows",
 			action:         "is-active",
 			serviceName:    "nginx",
-			expected:       "sc query nginx | findstr RUNNING",
+			expected:       "sc query \"nginx\" | findstr RUNNING",
 		},
 		{
 			name:           "SysV restart (with run_as, error)",
@@ -66,7 +66,7 @@ func TestServiceModule_BuildCommand(t *testing.T) {
 			action:         "start",
 			serviceName:    "nginx",
 			runAs:          "myuser", // currently runAs is ignored for windows, returning standard command
-			expected:       "sc start nginx",
+			expected:       "sc start \"nginx\"",
 		},
 	}
 

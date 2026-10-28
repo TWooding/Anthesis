@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
-	_ "github.com/twooding/anthesis/internal/diagnostic"
+	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
 )
 
@@ -74,7 +74,7 @@ func (u *UserModule) Validate(config any) error {
 	if state != "" {
 		validStates := []string{"present", "absent"}
 		if !slices.Contains(validStates, state) {
-			return fmt.Errorf("state must be one of: %s", strings.Join(validStates, ", "))
+			return diagnostic.ModuleInvalidStateError("user", state, validStates)
 		}
 	}
 
@@ -181,7 +181,7 @@ func (u *UserModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"user":  cfg.Name,
 			"state": cfg.State,
 			"host":  hostCtx.HostID,
@@ -225,7 +225,7 @@ func (u *UserModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		Changed: changed,
 		Message: message,
 		Changes: results,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"user":  cfg.Name,
 			"state": cfg.State,
 			"host":  hostCtx.HostID,
@@ -381,16 +381,16 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 		if !exists {
 			// Create user
 			cmd := u.buildUserAddCommand(cfg, targetOS)
-			u.logger.Debug("Creating remote user", "host", hostID, "command", cmd)
+			u.logger.Debug("Creating remote user", "host", hostID, "user", cfg.Name)
 			if isWindows {
 				result, err := conn.ExecuteCommand(ctx, cmd)
-				if err != nil || result.ExitCode != 0 {
-					return false, "", nil, fmt.Errorf("failed to create user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				if err != nil || result == nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to create user on %s: %s", hostID, getErrorMsg(result, err))
 				}
 			} else {
 				result, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
-				if err != nil || result.ExitCode != 0 {
-					return false, "", nil, fmt.Errorf("failed to create user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				if err != nil || result == nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to create user on %s: %s", hostID, getErrorMsg(result, err))
 				}
 			}
 			changed = true
@@ -411,16 +411,16 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 		if exists {
 			// Delete user
 			cmd := u.buildUserDelCommand(cfg, targetOS)
-			u.logger.Debug("Deleting remote user", "host", hostID, "command", cmd)
+			u.logger.Debug("Deleting remote user", "host", hostID, "user", cfg.Name)
 			if isWindows {
 				result, err := conn.ExecuteCommand(ctx, cmd)
-				if err != nil || result.ExitCode != 0 {
-					return false, "", nil, fmt.Errorf("failed to delete user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				if err != nil || result == nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to delete user on %s: %s", hostID, getErrorMsg(result, err))
 				}
 			} else {
 				result, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
-				if err != nil || result.ExitCode != 0 {
-					return false, "", nil, fmt.Errorf("failed to delete user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+				if err != nil || result == nil || result.ExitCode != 0 {
+					return false, "", nil, fmt.Errorf("failed to delete user on %s: %s", hostID, getErrorMsg(result, err))
 				}
 			}
 			changed = true
@@ -449,7 +449,7 @@ func (u *UserModule) userExists(username string) (bool, error) {
 
 func (u *UserModule) createLocalUser(ctx context.Context, cfg *UserConfig, targetOS string) error {
 	cmd := u.buildUserAddCommand(cfg, targetOS)
-	u.logger.Debug("Creating local user", "command", cmd)
+	u.logger.Debug("Creating local user", "user", cfg.Name)
 
 	var cmdExec *exec.Cmd
 	if strings.ToLower(targetOS) == "windows" {
@@ -473,7 +473,7 @@ func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig, targe
 	// Build usermod command for modifications
 	cmd := u.buildUserModCommand(cfg, targetOS)
 	if cmd != "" {
-		u.logger.Debug("Modifying local user", "command", cmd)
+		u.logger.Debug("Modifying local user", "user", cfg.Name)
 
 		var cmdExec *exec.Cmd
 		if strings.ToLower(targetOS) == "windows" {
@@ -501,16 +501,16 @@ func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connec
 	// Build usermod command for modifications
 	cmd := u.buildUserModCommand(cfg, targetOS)
 	if cmd != "" {
-		u.logger.Debug("Modifying remote user", "host", hostID, "command", cmd)
+		u.logger.Debug("Modifying remote user", "host", hostID, "user", cfg.Name)
 		if strings.ToLower(targetOS) == "windows" {
 			result, err := conn.ExecuteCommand(ctx, cmd)
-			if err != nil || result.ExitCode != 0 {
-				return false, nil, fmt.Errorf("failed to modify user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+			if err != nil || result == nil || result.ExitCode != 0 {
+				return false, nil, fmt.Errorf("failed to modify user on %s: %s", hostID, getErrorMsg(result, err))
 			}
 		} else {
 			result, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig)
-			if err != nil || result.ExitCode != 0 {
-				return false, nil, fmt.Errorf("failed to modify user on %s: %v (stderr: %s)", hostID, err, result.Stderr)
+			if err != nil || result == nil || result.ExitCode != 0 {
+				return false, nil, fmt.Errorf("failed to modify user on %s: %s", hostID, getErrorMsg(result, err))
 			}
 		}
 
@@ -523,7 +523,7 @@ func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connec
 
 func (u *UserModule) deleteLocalUser(ctx context.Context, cfg *UserConfig, targetOS string) error {
 	cmd := u.buildUserDelCommand(cfg, targetOS)
-	u.logger.Debug("Deleting local user", "command", cmd)
+	u.logger.Debug("Deleting local user", "user", cfg.Name)
 
 	var cmdExec *exec.Cmd
 	if strings.ToLower(targetOS) == "windows" {
@@ -568,19 +568,19 @@ func (u *UserModule) buildUserAddCommand(cfg *UserConfig, targetOS string) strin
 	if cfg.GID != nil {
 		args = append(args, "-g", strconv.Itoa(*cfg.GID))
 	} else if cfg.Group != "" {
-		args = append(args, "-g", cfg.Group)
+		args = append(args, "-g", shellQuote(cfg.Group))
 	}
 
 	if len(cfg.Groups) > 0 {
-		args = append(args, "-G", strings.Join(cfg.Groups, ","))
+		args = append(args, "-G", shellQuote(strings.Join(cfg.Groups, ",")))
 	}
 
 	if cfg.Comment != "" {
-		args = append(args, "-c", fmt.Sprintf("\"%s\"", cfg.Comment))
+		args = append(args, "-c", shellQuote(cfg.Comment))
 	}
 
 	if cfg.Home != "" {
-		args = append(args, "-d", cfg.Home)
+		args = append(args, "-d", shellQuote(cfg.Home))
 		if cfg.MoveHome {
 			args = append(args, "-m")
 		}
@@ -598,7 +598,7 @@ func (u *UserModule) buildUserAddCommand(cfg *UserConfig, targetOS string) strin
 	}
 
 	if cfg.Shell != "" {
-		args = append(args, "-s", cfg.Shell)
+		args = append(args, "-s", shellQuote(cfg.Shell))
 	}
 
 	if cfg.System {
@@ -610,10 +610,12 @@ func (u *UserModule) buildUserAddCommand(cfg *UserConfig, targetOS string) strin
 	}
 
 	if cfg.Password != "" {
-		args = append(args, "-p", fmt.Sprintf("\"%s\"", cfg.Password))
+		// Single-quote the hash: bcrypt hashes contain '$' which must not
+		// undergo shell expansion inside double quotes.
+		args = append(args, "-p", shellQuote(cfg.Password))
 	}
 
-	args = append(args, cfg.Name)
+	args = append(args, shellQuote(cfg.Name))
 
 	return strings.Join(args, " ")
 }
@@ -641,26 +643,26 @@ func (u *UserModule) buildUserModCommand(cfg *UserConfig, targetOS string) strin
 		args = append(args, "-g", strconv.Itoa(*cfg.GID))
 		hasChanges = true
 	} else if cfg.Group != "" {
-		args = append(args, "-g", cfg.Group)
+		args = append(args, "-g", shellQuote(cfg.Group))
 		hasChanges = true
 	}
 
 	if len(cfg.Groups) > 0 {
 		if cfg.Append {
-			args = append(args, "-a", "-G", strings.Join(cfg.Groups, ","))
+			args = append(args, "-a", "-G", shellQuote(strings.Join(cfg.Groups, ",")))
 		} else {
-			args = append(args, "-G", strings.Join(cfg.Groups, ","))
+			args = append(args, "-G", shellQuote(strings.Join(cfg.Groups, ",")))
 		}
 		hasChanges = true
 	}
 
 	if cfg.Comment != "" {
-		args = append(args, "-c", fmt.Sprintf("\"%s\"", cfg.Comment))
+		args = append(args, "-c", shellQuote(cfg.Comment))
 		hasChanges = true
 	}
 
 	if cfg.Home != "" {
-		args = append(args, "-d", cfg.Home)
+		args = append(args, "-d", shellQuote(cfg.Home))
 		if cfg.MoveHome {
 			args = append(args, "-m")
 		}
@@ -668,7 +670,7 @@ func (u *UserModule) buildUserModCommand(cfg *UserConfig, targetOS string) strin
 	}
 
 	if cfg.Shell != "" {
-		args = append(args, "-s", cfg.Shell)
+		args = append(args, "-s", shellQuote(cfg.Shell))
 		hasChanges = true
 	}
 
@@ -678,7 +680,7 @@ func (u *UserModule) buildUserModCommand(cfg *UserConfig, targetOS string) strin
 	}
 
 	if cfg.Password != "" {
-		args = append(args, "-p", fmt.Sprintf("\"%s\"", cfg.Password))
+		args = append(args, "-p", shellQuote(cfg.Password))
 		hasChanges = true
 	}
 
@@ -686,7 +688,7 @@ func (u *UserModule) buildUserModCommand(cfg *UserConfig, targetOS string) strin
 		return ""
 	}
 
-	args = append(args, cfg.Name)
+	args = append(args, shellQuote(cfg.Name))
 
 	return strings.Join(args, " ")
 }

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
-	"github.com/twooding/anthesis/internal/logger"
 )
 
 // sharedHelpers provides canonical implementations of cross-cutting
@@ -24,8 +23,7 @@ import (
 // only elevates cmd1 — wrapping in bash -c ensures sudo owns both.
 func escalatedExecute(ctx context.Context, conn connector.Connection, cmd string, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
 	if escConfig != nil {
-		escaped := strings.ReplaceAll(cmd, "'", "'\\''")
-		wrappedCmd := fmt.Sprintf("bash -c '%s'", escaped)
+		wrappedCmd := fmt.Sprintf("bash -c %s", shellQuote(cmd))
 		return conn.ExecuteEscalatedCommand(ctx, wrappedCmd, *escConfig)
 	}
 	return conn.ExecuteCommand(ctx, cmd)
@@ -114,6 +112,22 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+// psQuote wraps a value in single quotes for a PowerShell command line,
+// doubling any embedded single quotes — the PowerShell literal-string escape.
+func psQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+// cmdQuote wraps a value in double quotes for interpolation into a cmd.exe
+// command line. Embedded double quotes cannot be escaped portably by cmd.exe,
+// so they are rejected rather than risking argument injection.
+func cmdQuote(value string) (string, error) {
+	if strings.Contains(value, `"`) {
+		return "", fmt.Errorf("value %q contains a double quote, which cannot be safely quoted for cmd.exe", value)
+	}
+	return `"` + value + `"`, nil
+}
+
 // expandHomePaths replaces a leading "~" in each path with the home directory
 // of the user the connection logs in as. Only a bare "~" or "~" followed by a
 // path separator is expanded ("~\" counts as a separator on Windows only);
@@ -189,7 +203,3 @@ func lookupHomeDir(ctx context.Context, conn connector.Connection, windows bool)
 	}
 	return home, nil
 }
-
-// _ = logger to ensure the import is used in files that reference
-// shared helpers but don't directly create a logger.
-var _ logger.Logger

@@ -102,7 +102,7 @@ func (r *RebootModule) Plan(ctx context.Context, config any) (*module.PlanResult
 	return &module.PlanResult{
 		WillChange: true,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"delay":        cfg.Delay,
 			"timeout":      cfg.Timeout,
 			"message":      cfg.Message,
@@ -155,7 +155,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			cmd = "sync && shutdown -r now"
 		}
 		if cfg.Message != "" {
-			cmd = fmt.Sprintf("%s '%s'", cmd, strings.ReplaceAll(cfg.Message, "'", "'\\''"))
+			cmd = fmt.Sprintf("%s %s", cmd, shellQuote(cfg.Message))
 		}
 		if cfg.Force != nil && *cfg.Force {
 			// Fallback to SysRq for emergency reboot if standard shutdown -f fails or isn't enough
@@ -208,7 +208,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		return &module.ApplyResult{
 			Changed: true,
 			Message: "Context cancelled while waiting for shutdown",
-			Details: map[string]interface{}{"wait_time": "0s"},
+			Details: map[string]any{"wait_time": "0s"},
 		}, ctx.Err()
 	}
 
@@ -219,7 +219,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			return &module.ApplyResult{
 				Changed: true,
 				Message: "Context cancelled during reboot poll",
-				Details: map[string]interface{}{"wait_time": "0s"},
+				Details: map[string]any{"wait_time": "0s"},
 			}, ctx.Err()
 		default:
 		}
@@ -250,7 +250,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			return &module.ApplyResult{
 				Changed: true,
 				Message: "Context cancelled during reboot poll wait",
-				Details: map[string]interface{}{"wait_time": "0s"},
+				Details: map[string]any{"wait_time": "0s"},
 			}, ctx.Err()
 		}
 	}
@@ -263,7 +263,7 @@ func (r *RebootModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		Changed: true,
 		Message: fmt.Sprintf("Reboot initiated (%s)", waitStatus),
 		Changes: []string{fmt.Sprintf("Reboot command run: %s", cmd)},
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"command":      cmd,
 			"delay":        cfg.Delay,
 			"timeout":      cfg.Timeout,

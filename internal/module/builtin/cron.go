@@ -123,7 +123,7 @@ func (c *CronModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		}
 	}
 
-	return &module.PlanResult{WillChange: willChange, Changes: changes, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State, "current": currentEntry, "desired": wantEntry}}, nil
+	return &module.PlanResult{WillChange: willChange, Changes: changes, Details: map[string]any{"name": cfg.Name, "state": cfg.State, "current": currentEntry, "desired": wantEntry}}, nil
 }
 
 func (c *CronModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
@@ -187,10 +187,10 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		message = strings.Join(messages, "; ")
 	}
 
-	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"name": cfg.Name, "state": cfg.State}}, nil
+	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]any{"name": cfg.Name, "state": cfg.State}}, nil
 }
 func (c *CronModule) parseConfig(cfgData any) (*CronConfig, error) {
-	configMap, ok := cfgData.(map[string]interface{})
+	configMap, ok := cfgData.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("expected config to be a map, got %T", cfgData)
 	}
@@ -363,7 +363,7 @@ func (c *CronModule) configureCron(ctx context.Context, isRemote bool, hostID, u
 func (c *CronModule) readUnixCrontab(ctx context.Context, isRemote bool, hostID, user, hostPassword string) (string, error) {
 	cmd := "crontab -l"
 	if user != "" {
-		cmd = fmt.Sprintf("crontab -l -u %s", escapeShellArg(user))
+		cmd = fmt.Sprintf("crontab -l -u %s", shellQuote(user))
 	}
 
 	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
@@ -408,7 +408,7 @@ func (c *CronModule) writeUnixCrontab(ctx context.Context, isRemote bool, hostID
 		crontab += "\n"
 	}
 
-	writeCmd := fmt.Sprintf("echo '%s' | crontab%s -", escapeSingleQuotes(crontab), userFlag(user))
+	writeCmd := fmt.Sprintf("echo %s | crontab%s -", shellQuote(crontab), userFlag(user))
 	writeResult, err := runCommandResult(ctx, isRemote, hostID, writeCmd, c.connManager, nil)
 	if err != nil {
 		return err
@@ -454,7 +454,7 @@ func isCrontabPrivilegeError(output string) bool {
 }
 
 func (c *CronModule) fetchWindowsTask(ctx context.Context, isRemote bool, hostID, name string) (bool, string, error) {
-	cmd := fmt.Sprintf("schtasks /Query /TN %s /FO LIST /V", escapeShellArg(name))
+	cmd := fmt.Sprintf("schtasks /Query /TN %s /FO LIST /V", shellQuote(name))
 	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
 	if err != nil {
 		return false, "", err
@@ -472,7 +472,7 @@ func (c *CronModule) fetchWindowsTask(ctx context.Context, isRemote bool, hostID
 }
 
 func (c *CronModule) removeWindowsTask(ctx context.Context, isRemote bool, hostID, name string) error {
-	cmd := fmt.Sprintf("schtasks /Delete /TN %s /F", escapeShellArg(name))
+	cmd := fmt.Sprintf("schtasks /Delete /TN %s /F", shellQuote(name))
 	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
 	if err != nil {
 		return err
@@ -525,9 +525,5 @@ func userFlag(user string) string {
 	if user == "" {
 		return ""
 	}
-	return fmt.Sprintf(" -u %s", escapeShellArg(user))
-}
-
-func escapeSingleQuotes(input string) string {
-	return strings.ReplaceAll(input, "'", "'\\''")
+	return fmt.Sprintf(" -u %s", shellQuote(user))
 }

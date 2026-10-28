@@ -113,7 +113,7 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	targetOS := f.resolveOS(ctx, hostCtx)
 
 	willChange := false
-	rulePlans := make([]map[string]interface{}, 0)
+	rulePlans := make([]map[string]any, 0)
 	changes := []string{}
 
 	for _, rule := range cfg.Rules {
@@ -143,7 +143,7 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*module.PlanResu
 			willChange = true
 		}
 
-		rulePlans = append(rulePlans, map[string]interface{}{
+		rulePlans = append(rulePlans, map[string]any{
 			"name":         rule.Name,
 			"needs_change": ruleNeedsChange,
 			"exists":       exists,
@@ -153,7 +153,7 @@ func (f *FirewallModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	return &module.PlanResult{
 		WillChange: willChange,
 		Changes:    changes,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"rules":  rulePlans,
 			"target": hostCtx.OSFamily,
 		},
@@ -221,7 +221,7 @@ func (f *FirewallModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 		Changed: changed,
 		Message: msg,
 		Changes: messages,
-		Details: map[string]interface{}{
+		Details: map[string]any{
 			"provider": cfg.Provider,
 			"host":     hostCtx.HostID,
 			"changed":  changed,
@@ -249,9 +249,9 @@ func (f *FirewallModule) parseConfig(config any) (*FirewallConfig, error) {
 		return nil, err
 	}
 
-	if rules, ok := cfgMap["rules"].([]interface{}); ok {
+	if rules, ok := cfgMap["rules"].([]any); ok {
 		for _, r := range rules {
-			if rm, ok := r.(map[string]interface{}); ok {
+			if rm, ok := r.(map[string]any); ok {
 				rule := FirewallRule{
 					State:     "present",
 					Direction: "in",
@@ -596,9 +596,13 @@ func (f *FirewallModule) deleteFirewalldRule(ctx context.Context, name string, i
 	lines := strings.Split(out, "\n")
 	for _, line := range lines {
 		if strings.Contains(line, marker) {
-			args := strings.TrimSpace(line)
+			// shellQuote the entire rule line: it is remote command output and
+			// must not be re-injected into a shell command unescaped.
+			args := shellQuote(strings.TrimSpace(line))
 			delCmd := fmt.Sprintf("PATH=$PATH:/usr/sbin:/sbin firewall-cmd --permanent --direct --remove-rule %s", args)
-			f.runCommand(ctx, isRemote, hostID, delCmd)
+			if _, err := f.runCommand(ctx, isRemote, hostID, delCmd); err != nil {
+				return fmt.Errorf("failed to delete firewalld rule: %w", err)
+			}
 		}
 	}
 	_, err = f.runCommand(ctx, isRemote, hostID, "PATH=$PATH:/usr/sbin:/sbin firewall-cmd --reload")

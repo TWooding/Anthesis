@@ -25,7 +25,7 @@ func (h *posixCopyHandler) resolveGlobs(ctx context.Context, conn connector.Conn
 }
 
 func (h *posixCopyHandler) fileExists(ctx context.Context, conn connector.Connection, path string) (bool, error) {
-	cmd := fmt.Sprintf("test -e '%s'", path)
+	cmd := fmt.Sprintf("test -e %s", shellQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return false, err
@@ -89,7 +89,7 @@ func (h *posixCopyHandler) setOwnership(ctx context.Context, conn connector.Conn
 }
 
 func (h *posixCopyHandler) getCurrentMode(ctx context.Context, conn connector.Connection, path string) (string, error) {
-	cmd := fmt.Sprintf("stat -c '%%a' '%s' 2>/dev/null || stat -f '%%Lp' '%s' 2>/dev/null", path, path)
+	cmd := fmt.Sprintf("stat -c '%%a' %s 2>/dev/null || stat -f '%%Lp' %s 2>/dev/null", shellQuote(path), shellQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return "", err
@@ -98,7 +98,7 @@ func (h *posixCopyHandler) getCurrentMode(ctx context.Context, conn connector.Co
 }
 
 func (h *posixCopyHandler) getCurrentOwner(ctx context.Context, conn connector.Connection, path string) (string, string, error) {
-	cmd := fmt.Sprintf("stat -c '%%U %%G' '%s' 2>/dev/null || stat -f '%%Su %%Sg' '%s' 2>/dev/null", path, path)
+	cmd := fmt.Sprintf("stat -c '%%U %%G' %s 2>/dev/null || stat -f '%%Su %%Sg' %s 2>/dev/null", shellQuote(path), shellQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return "", "", err
@@ -131,7 +131,7 @@ func (h *windowsCopyHandler) resolveGlobs(ctx context.Context, conn connector.Co
 }
 
 func (h *windowsCopyHandler) fileExists(ctx context.Context, conn connector.Connection, path string) (bool, error) {
-	cmd := fmt.Sprintf("Test-Path -Path '%s'", path)
+	cmd := fmt.Sprintf("Test-Path -Path %s", psQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return false, err
@@ -186,7 +186,7 @@ func (h *windowsCopyHandler) getCurrentMode(ctx context.Context, conn connector.
 }
 
 func (h *windowsCopyHandler) getCurrentOwner(ctx context.Context, conn connector.Connection, path string) (string, string, error) {
-	cmd := fmt.Sprintf("(Get-Acl '%s').Owner", path)
+	cmd := fmt.Sprintf("(Get-Acl %s).Owner", psQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return "", "", err

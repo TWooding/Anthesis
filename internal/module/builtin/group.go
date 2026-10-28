@@ -128,7 +128,7 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 		}
 	}
 
-	return &module.PlanResult{WillChange: willChange, Changes: changes, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State, "current": map[string]interface{}{"gid": currentGID, "members": currentMembers}}}, nil
+	return &module.PlanResult{WillChange: willChange, Changes: changes, Details: map[string]any{"group": cfg.Name, "state": cfg.State, "current": map[string]any{"gid": currentGID, "members": currentMembers}}}, nil
 }
 
 func (g *GroupModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
@@ -254,6 +254,7 @@ func (g *GroupModule) checkLocalGroupState(ctx context.Context, name string) (bo
 }
 
 func (g *GroupModule) checkWindowsGroupState(ctx context.Context, name string) (bool, int, []string, error) {
+	// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 	cmd := exec.CommandContext(ctx, "cmd", "/C", fmt.Sprintf("net localgroup \"%s\"", name))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -330,6 +331,7 @@ func (g *GroupModule) checkRemoteGroupState(ctx context.Context, conn connector.
 }
 
 func (g *GroupModule) checkRemoteWindowsGroupState(ctx context.Context, conn connector.Connection, name string) (bool, int, []string, error) {
+	// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 	cmdStr := fmt.Sprintf("cmd /C net localgroup \"%s\"", name)
 	result, err := conn.ExecuteCommand(ctx, cmdStr)
 	if err != nil {
@@ -380,7 +382,7 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 			messages = append(messages, fmt.Sprintf("Created group %s", cfg.Name))
 		} else {
 			if cfg.GID != nil && *cfg.GID != currentGID {
-				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, escapeShellArg(cfg.Name))
+				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, shellQuote(cfg.Name))
 				if err := executeLocalCommand(ctx, cmd); err != nil {
 					return nil, err
 				}
@@ -401,7 +403,7 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 		}
 	case "absent":
 		if exists {
-			cmd := fmt.Sprintf("groupdel %s", escapeShellArg(cfg.Name))
+			cmd := fmt.Sprintf("groupdel %s", shellQuote(cfg.Name))
 			if err := executeLocalCommand(ctx, cmd); err != nil {
 				return nil, err
 			}
@@ -415,7 +417,7 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 		message = strings.Join(messages, "; ")
 	}
 
-	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
+	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]any{"group": cfg.Name, "state": cfg.State}}, nil
 }
 
 func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Connection, cfg *GroupConfig, targetOS string, exists bool, currentGID int, currentMembers []string, escConfig connector.EscalationConfig) (*module.ApplyResult, error) {
@@ -441,7 +443,7 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 			messages = append(messages, fmt.Sprintf("Created group %s", cfg.Name))
 		} else {
 			if cfg.GID != nil && !isWindows && *cfg.GID != currentGID {
-				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, escapeShellArg(cfg.Name))
+				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, shellQuote(cfg.Name))
 				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 					return nil, err
 				}
@@ -463,12 +465,13 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 	case "absent":
 		if exists {
 			if isWindows {
+				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" /delete", cfg.Name)
 				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 					return nil, err
 				}
 			} else {
-				cmd := fmt.Sprintf("groupdel %s", escapeShellArg(cfg.Name))
+				cmd := fmt.Sprintf("groupdel %s", shellQuote(cfg.Name))
 				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 					return nil, err
 				}
@@ -483,7 +486,7 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 		message = strings.Join(messages, "; ")
 	}
 
-	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]interface{}{"group": cfg.Name, "state": cfg.State}}, nil
+	return &module.ApplyResult{Changed: changed, Message: message, Changes: messages, Details: map[string]any{"group": cfg.Name, "state": cfg.State}}, nil
 }
 
 func (g *GroupModule) checkMacOSGroupState(ctx context.Context, name string) (bool, int, []string, error) {
@@ -499,7 +502,7 @@ func (g *GroupModule) checkMacOSGroupState(ctx context.Context, name string) (bo
 }
 
 func (g *GroupModule) checkRemoteMacOSGroupState(ctx context.Context, conn connector.Connection, name string) (bool, int, []string, error) {
-	cmd := "dscl . -read /Groups/" + escapeShellArg(name)
+	cmd := "dscl . -read " + shellQuote("/Groups/"+name)
 	res, err := conn.ExecuteCommand(ctx, cmd)
 	if err != nil {
 		if strings.Contains(res.Stderr, "eDSObjectNotFound") {
@@ -533,6 +536,7 @@ func (g *GroupModule) buildGroupAddCommand(cfg *GroupConfig) (string, error) {
 	}
 
 	if strings.EqualFold(runtime.GOOS, "windows") {
+		// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 		return fmt.Sprintf("cmd /C net localgroup \"%s\" /add", cfg.Name), nil
 	}
 
@@ -543,7 +547,7 @@ func (g *GroupModule) buildGroupAddCommand(cfg *GroupConfig) (string, error) {
 	if cfg.GID != nil {
 		args = append(args, "-g", strconv.Itoa(*cfg.GID))
 	}
-	args = append(args, escapeShellArg(cfg.Name))
+	args = append(args, shellQuote(cfg.Name))
 
 	return strings.Join(args, " "), nil
 }
@@ -551,12 +555,13 @@ func (g *GroupModule) buildGroupAddCommand(cfg *GroupConfig) (string, error) {
 func (g *GroupModule) buildRemoteGroupAddCommand(cfg *GroupConfig, targetOS string) string {
 	lowerOS := strings.ToLower(targetOS)
 	if strings.Contains(lowerOS, "windows") {
+		// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 		return fmt.Sprintf("cmd /C net localgroup \"%s\" /add", cfg.Name)
 	}
 
 	if strings.Contains(lowerOS, "darwin") {
 		// macOS: basic group creation
-		return fmt.Sprintf("dseditgroup -o create %s", escapeShellArg(cfg.Name))
+		return fmt.Sprintf("dseditgroup -o create %s", shellQuote(cfg.Name))
 	}
 
 	args := []string{"groupadd"}
@@ -566,7 +571,7 @@ func (g *GroupModule) buildRemoteGroupAddCommand(cfg *GroupConfig, targetOS stri
 	if cfg.GID != nil {
 		args = append(args, "-g", strconv.Itoa(*cfg.GID))
 	}
-	args = append(args, escapeShellArg(cfg.Name))
+	args = append(args, shellQuote(cfg.Name))
 	return strings.Join(args, " ")
 }
 
@@ -579,7 +584,7 @@ func (g *GroupModule) syncGroupMembersLocal(ctx context.Context, cfg *GroupConfi
 		changes := []string{}
 		for _, member := range cfg.Members {
 			if !slices.Contains(currentMembers, member) {
-				cmd := fmt.Sprintf("usermod -a -G %s %s", escapeShellArg(cfg.Name), escapeShellArg(member))
+				cmd := fmt.Sprintf("usermod -a -G %s %s", shellQuote(cfg.Name), shellQuote(member))
 				if err := executeLocalCommand(ctx, cmd); err != nil {
 					return nil, err
 				}
@@ -595,7 +600,7 @@ func (g *GroupModule) syncGroupMembersLocal(ctx context.Context, cfg *GroupConfi
 	}
 
 	memberList := strings.Join(cfg.Members, ",")
-	cmd := fmt.Sprintf("gpasswd -M %s %s", escapeShellArg(memberList), escapeShellArg(cfg.Name))
+	cmd := fmt.Sprintf("gpasswd -M %s %s", shellQuote(memberList), shellQuote(cfg.Name))
 	if err := executeLocalCommand(ctx, cmd); err != nil {
 		return nil, err
 	}
@@ -609,6 +614,7 @@ func (g *GroupModule) syncGroupMembersWindowsLocal(ctx context.Context, cfg *Gro
 	if cfg.Append {
 		for _, member := range cfg.Members {
 			if !slices.Contains(currentMembers, member) {
+				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /add", cfg.Name, member)
 				if err := executeLocalCommand(ctx, cmd); err != nil {
 					return nil, err
@@ -622,6 +628,7 @@ func (g *GroupModule) syncGroupMembersWindowsLocal(ctx context.Context, cfg *Gro
 	// non-append: remove users not in desired list and add missing ones
 	for _, member := range currentMembers {
 		if !slices.Contains(cfg.Members, member) {
+			// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 			cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /delete", cfg.Name, member)
 			if err := executeLocalCommand(ctx, cmd); err != nil {
 				return nil, err
@@ -632,6 +639,7 @@ func (g *GroupModule) syncGroupMembersWindowsLocal(ctx context.Context, cfg *Gro
 
 	for _, member := range cfg.Members {
 		if !slices.Contains(currentMembers, member) {
+			// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 			cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /add", cfg.Name, member)
 			if err := executeLocalCommand(ctx, cmd); err != nil {
 				return nil, err
@@ -651,6 +659,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 		if cfg.Append {
 			for _, member := range cfg.Members {
 				if !slices.Contains(currentMembers, member) {
+					// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 					cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /add", cfg.Name, member)
 					if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 						return nil, err
@@ -663,6 +672,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 
 		for _, member := range currentMembers {
 			if !slices.Contains(cfg.Members, member) {
+				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /delete", cfg.Name, member)
 				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 					return nil, err
@@ -673,6 +683,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 
 		for _, member := range cfg.Members {
 			if !slices.Contains(currentMembers, member) {
+				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
 				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /add", cfg.Name, member)
 				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
 					return nil, err
@@ -688,7 +699,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 	if cfg.Append {
 		for _, member := range cfg.Members {
 			if !slices.Contains(currentMembers, member) {
-				cmd := fmt.Sprintf("usermod -a -G %s %s", escapeShellArg(cfg.Name), escapeShellArg(member))
+				cmd := fmt.Sprintf("usermod -a -G %s %s", shellQuote(cfg.Name), shellQuote(member))
 				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 					return nil, err
 				}
@@ -700,7 +711,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 
 	if len(cfg.Members) > 0 {
 		memberList := strings.Join(cfg.Members, ",")
-		cmd := fmt.Sprintf("gpasswd -M %s %s", escapeShellArg(memberList), escapeShellArg(cfg.Name))
+		cmd := fmt.Sprintf("gpasswd -M %s %s", shellQuote(memberList), shellQuote(cfg.Name))
 		if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
 			return nil, err
 		}
@@ -739,16 +750,4 @@ func executeLocalCommand(ctx context.Context, command string) error {
 		return fmt.Errorf("command failed: %w, output: %s", err, string(output))
 	}
 	return nil
-}
-
-func escapeShellArg(arg string) string {
-	if arg == "" {
-		return ""
-	}
-	// Basic escapes for shell argument safety
-	specialChars := " \"'`$&|*?~<>^()[]{};"
-	if strings.ContainsAny(arg, specialChars) {
-		return fmt.Sprintf("'%s'", strings.ReplaceAll(arg, "'", "'\\''"))
-	}
-	return arg
 }
