@@ -2,6 +2,7 @@ package winrm
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,17 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 )
 
+// requireLiveWinRM skips tests that need a real WinRM endpoint unless
+// ANTHESIS_WINRM_TEST is set.
+func requireLiveWinRM(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ANTHESIS_WINRM_TEST") == "" {
+		t.Skip("skipping live WinRM test; set ANTHESIS_WINRM_TEST=1 to run against a real WinRM endpoint")
+	}
+}
+
 func TestWinRMConnectionManager_ConnectAndReuse(t *testing.T) {
+	requireLiveWinRM(t)
 	cm := NewConnectionManagerWithConfig(logger.NewWithLevel("error"), 5*time.Second, 5*time.Second)
 	ctx := context.Background()
 	cfg := connector.ConnectionConfig{Host: "127.0.0.1", Port: 5985, User: "Administrator", Password: "P@ssw0rd", ConnectorType: connector.ConnectionTypeWinRM}
@@ -31,6 +42,7 @@ func TestWinRMConnectionManager_ConnectAndReuse(t *testing.T) {
 }
 
 func TestWinRMConnectionManager_GetConnection_ExactAndHostMatch(t *testing.T) {
+	requireLiveWinRM(t)
 	cm := NewConnectionManagerWithConfig(logger.NewWithLevel("error"), 5*time.Second, 5*time.Second)
 	ctx := context.Background()
 	cfg := connector.ConnectionConfig{Host: "winrm-host", Port: 5985, User: "Administrator", Password: "P@ss", ConnectorType: connector.ConnectionTypeWinRM}
@@ -59,6 +71,7 @@ func TestWinRMConnectionManager_GetConnection_ExactAndHostMatch(t *testing.T) {
 }
 
 func TestWinRMConnectionManager_CloseConnectionAndCloseAll(t *testing.T) {
+	requireLiveWinRM(t)
 	cm := NewConnectionManagerWithConfig(logger.NewWithLevel("error"), 5*time.Second, 5*time.Second)
 	ctx := context.Background()
 	cfg := connector.ConnectionConfig{Host: "127.0.0.1", Port: 5985, User: "user", Password: "pass", ConnectorType: connector.ConnectionTypeWinRM}

@@ -24,8 +24,7 @@ type Connection struct {
 	password string
 	useHTTPS bool
 	insecure bool
-	client   *winrm.Client // TODO: Enable when WinRM library is available
-	lastUsed time.Time
+	client   *winrm.Client
 	mutex    sync.RWMutex
 	logger   logger.Logger
 }
@@ -36,7 +35,6 @@ type ConnectionManager struct {
 	mutex       sync.RWMutex
 	logger      logger.Logger
 	timeout     time.Duration
-	keepAlive   time.Duration
 }
 
 // Ensure Connection implements connector.Connection interface
@@ -45,13 +43,14 @@ var _ connector.Connection = (*Connection)(nil)
 // Ensure ConnectionManager implements connector.Manager interface
 var _ connector.Manager = (*ConnectionManager)(nil)
 
-// NewConnectionManagerWithConfig creates a new WinRM connection manager with custom config
+// NewConnectionManagerWithConfig creates a new WinRM connection manager with custom config.
+// WinRM has no persistent session to keep alive (it issues per-command HTTP
+// requests), so the keepAlive parameter is accepted but unused.
 func NewConnectionManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) *ConnectionManager {
 	return &ConnectionManager{
 		connections: make(map[string]*Connection),
 		logger:      logger,
 		timeout:     timeout,
-		keepAlive:   keepAlive,
 	}
 }
 
@@ -67,9 +66,6 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 	// Check if we already have a connection
 	if conn, exists := cm.connections[key]; exists && conn != nil {
 		cm.mutex.RUnlock()
-		conn.mutex.Lock()
-		conn.lastUsed = time.Now()
-		conn.mutex.Unlock()
 		cm.logger.Debug("Reusing existing WinRM connection", "key", key)
 		return conn, nil
 	}
@@ -89,10 +85,6 @@ func (cm *ConnectionManager) Connect(ctx context.Context, config connector.Conne
 		cm.logger.Debug("Reusing existing WinRM connection (created concurrently)", "key", key)
 		// Clean up the connection we just created
 		go conn.Close()
-
-		existingConn.mutex.Lock()
-		existingConn.lastUsed = time.Now()
-		existingConn.mutex.Unlock()
 		return existingConn, nil
 	}
 
@@ -134,7 +126,6 @@ func (cm *ConnectionManager) createConnection(ctx context.Context, config connec
 		useHTTPS: config.UseHTTPS,
 		insecure: config.Insecure,
 		client:   setupClient,
-		lastUsed: time.Now(),
 		logger:   cm.logger,
 	}
 
@@ -166,7 +157,7 @@ func (cm *ConnectionManager) GetConnection(hostID string) (connector.Connection,
 
 	// Check if we have any connections at all
 	if len(cm.connections) == 0 {
-		return nil, fmt.Errorf("no WinRM connections available in connection manager")
+		return nil, fmt.Errorf("no WinRM connections available in connection manager: %w", connector.ErrConnectionNotFound)
 	}
 
 	// Try looking up by host instead of full key. Never fall back to an
@@ -190,7 +181,7 @@ func (cm *ConnectionManager) GetConnection(hostID string) (connector.Connection,
 	for key := range cm.connections {
 		keys = append(keys, key)
 	}
-	return nil, fmt.Errorf("no WinRM connection found for host: %s (available connections: %v)", hostID, keys)
+	return nil, fmt.Errorf("%w for host: %s (available connections: %v)", connector.ErrConnectionNotFound, hostID, keys)
 }
 
 // CloseConnection closes a specific connection
@@ -213,7 +204,7 @@ func (cm *ConnectionManager) CloseConnection(hostID string) error {
 		}
 	}
 
-	return fmt.Errorf("WinRM connection not found: %s", hostID)
+	return fmt.Errorf("WinRM %w: %s", connector.ErrConnectionNotFound, hostID)
 }
 
 // CloseAll closes all connections
@@ -355,9 +346,4 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	}
 
 	return nil
-}
-
-// NewWinRMManagerWithConfig creates a new WinRM connection manager with custom config
-func NewWinRMManagerWithConfig(logger logger.Logger, timeout, keepAlive time.Duration) connector.Manager {
-	return NewConnectionManagerWithConfig(logger, timeout, keepAlive)
 }

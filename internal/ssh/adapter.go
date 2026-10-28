@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/twooding/anthesis/internal/connector"
 )
@@ -63,7 +63,7 @@ func (cm *ConnectionManager) getConnection(hostID string) (*Connection, error) {
 
 	// Check if we have any connections at all
 	if len(cm.connections) == 0 {
-		return nil, fmt.Errorf("no connections available in connection manager")
+		return nil, fmt.Errorf("no connections available in connection manager: %w", connector.ErrConnectionNotFound)
 	}
 
 	// Try looking up by host instead of full key. Never fall back to an
@@ -87,7 +87,7 @@ func (cm *ConnectionManager) getConnection(hostID string) (*Connection, error) {
 	for key := range cm.connections {
 		keys = append(keys, key)
 	}
-	return nil, fmt.Errorf("no connection found for host: %s (available connections: %v)", hostID, keys)
+	return nil, fmt.Errorf("%w for host: %s (available connections: %v)", connector.ErrConnectionNotFound, hostID, keys)
 }
 
 // connectSSH is the internal SSH-specific connection method
@@ -104,26 +104,33 @@ func (cm *ConnectionManager) connectSSH(ctx context.Context, config ConnectionCo
 		}
 	}
 
-	cm.mutex.Lock()
-	defer cm.mutex.Unlock()
-
-	// Check if we already have a connection
-	if conn, exists := cm.connections[key]; exists {
-		conn.mutex.RLock()
-		if conn.client != nil {
-			conn.lastUsed = time.Now()
-			conn.mutex.RUnlock()
-			cm.logger.Debug("Reusing existing SSH connection", "key", key)
-			return conn, nil
-		}
-		conn.mutex.RUnlock()
+	// Check for an existing live connection under the shared lock only.
+	cm.mutex.RLock()
+	if conn, exists := cm.connections[key]; exists && conn != nil && conn.IsAlive() {
+		cm.mutex.RUnlock()
+		cm.logger.Debug("Reusing existing SSH connection", "key", key)
+		return conn, nil
 	}
+	cm.mutex.RUnlock()
 
-	// Create new connection
+	// Dial outside the manager lock: createConnection performs network I/O
+	// (ssh.Dial) and must not block other pool operations.
 	cm.logger.Debug("Connecting to SSH", "key", key, "host", config.Host, "user", config.User)
 	conn, err := cm.createConnection(config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create SSH connection: %w", err)
+	}
+
+	cm.mutex.Lock()
+	defer cm.mutex.Unlock()
+
+	// Re-check under the exclusive lock: another goroutine may have
+	// established the same connection while we were dialing. The loser is
+	// closed in the background.
+	if existingConn, exists := cm.connections[key]; exists && existingConn != nil && existingConn.IsAlive() {
+		cm.logger.Debug("Reusing existing SSH connection (created concurrently)", "key", key)
+		go conn.Close()
+		return existingConn, nil
 	}
 
 	cm.connections[key] = conn
@@ -142,11 +149,14 @@ func (cm *ConnectionManager) CloseConnection(hostID string) error {
 		return err
 	}
 
-	return fmt.Errorf("connection not found: %s", hostID)
+	return fmt.Errorf("%w: %s", connector.ErrConnectionNotFound, hostID)
 }
 
-// CloseAll closes all connections (connector.Manager interface)
+// CloseAll closes all connections (connector.Manager interface) and removes
+// the manager from the live-manager registry.
 func (cm *ConnectionManager) CloseAll() error {
+	defer cm.deregister()
+
 	cm.mutex.Lock()
 	defer cm.mutex.Unlock()
 
@@ -159,5 +169,49 @@ func (cm *ConnectionManager) CloseAll() error {
 		delete(cm.connections, key)
 	}
 
+	return lastErr
+}
+
+// liveManagers tracks every ConnectionManager created in this process.
+// The registry exists so interrupt cleanup can reach all live SSH managers
+// without the library installing its own signal handlers or calling os.Exit:
+// cmd/anthesis drives shutdown through CloseAllRegistered instead.
+var (
+	liveManagersMu sync.Mutex
+	liveManagers   = make(map[*ConnectionManager]struct{})
+)
+
+// register adds the manager to the live-manager registry.
+func (cm *ConnectionManager) register() {
+	liveManagersMu.Lock()
+	defer liveManagersMu.Unlock()
+	liveManagers[cm] = struct{}{}
+}
+
+// deregister removes the manager from the live-manager registry.
+func (cm *ConnectionManager) deregister() {
+	liveManagersMu.Lock()
+	defer liveManagersMu.Unlock()
+	delete(liveManagers, cm)
+}
+
+// CloseAllRegistered closes all connections held by every live
+// ConnectionManager in this process. It is intended for interrupt-driven
+// shutdown in cmd/anthesis; the ssh package itself never installs signal
+// handlers or exits the process.
+func CloseAllRegistered() error {
+	liveManagersMu.Lock()
+	managers := make([]*ConnectionManager, 0, len(liveManagers))
+	for cm := range liveManagers {
+		managers = append(managers, cm)
+	}
+	liveManagersMu.Unlock()
+
+	var lastErr error
+	for _, cm := range managers {
+		if err := cm.CloseAll(); err != nil {
+			lastErr = err
+		}
+	}
 	return lastErr
 }

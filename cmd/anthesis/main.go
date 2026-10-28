@@ -9,6 +9,7 @@ import (
 
 	"github.com/twooding/anthesis/internal/cli"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/ssh"
 )
 
 func main() {
@@ -54,6 +55,22 @@ func main() {
 			log.Info("Graceful shutdown completed")
 		case <-time.After(10 * time.Second):
 			log.Info("Graceful shutdown timed out")
+		}
+
+		// Close all SSH connections pooled by every live manager before
+		// exiting. Best effort: bounded by a short deadline so a hung
+		// connection cannot block process shutdown.
+		closeDone := make(chan struct{})
+		go func() {
+			defer close(closeDone)
+			if closeErr := ssh.CloseAllRegistered(); closeErr != nil {
+				log.Error("Failed to close SSH connections during shutdown", "error", closeErr)
+			}
+		}()
+		select {
+		case <-closeDone:
+		case <-time.After(5 * time.Second):
+			log.Info("Timed out closing SSH connections during shutdown")
 		}
 
 		// Exit with special code for interrupt

@@ -28,7 +28,9 @@ type Connection struct {
 	password     string
 	client       *ssh.Client
 	config       *ssh.ClientConfig
-	lastUsed     time.Time
+	agentConn    net.Conn
+	done         chan struct{}
+	closed       bool
 	mutex        sync.RWMutex
 	logger       logger.Logger
 	sudoChecked  bool
@@ -48,9 +50,6 @@ type ConnectionManager struct {
 // Ensure Connection implements connector.Connection interface
 var _ connector.Connection = (*Connection)(nil)
 
-// Ensure ConnectionManager implements connector.Manager interface
-var _ connector.Manager = (*ConnectionManager)(nil)
-
 // ConnectionConfig holds SSH connection configuration
 type ConnectionConfig struct {
 	HostID          string
@@ -68,16 +67,9 @@ type ConnectionConfig struct {
 	SSHJump         []connector.SSHHopConfig
 }
 
-// CommandResult holds the result of a command execution
-// type CommandResult struct {
-// 	ExitCode int
-// 	Stdout   string
-// 	Stderr   string
-// 	Duration time.Duration
-// }
-// Use connector.CommandResult instead
-
-// NewConnectionManagerWithConfigAndInteractive creates a new SSH connection manager with custom config and interactive flag
+// NewConnectionManagerWithConfigAndInteractive creates a new SSH connection manager with custom config and interactive flag.
+// The manager registers itself so interrupt cleanup can reach every live
+// manager via CloseAllRegistered; the library installs no signal handlers.
 func NewConnectionManagerWithConfigAndInteractive(logger logger.Logger, timeout, keepAlive time.Duration, interactive bool) *ConnectionManager {
 	manager := &ConnectionManager{
 		connections: make(map[string]*Connection),
@@ -86,9 +78,7 @@ func NewConnectionManagerWithConfigAndInteractive(logger logger.Logger, timeout,
 		keepAlive:   keepAlive,
 		interactive: interactive,
 	}
-
-	// Initialize and start the signal handler
-	NewSignalHandler(manager).Start()
+	manager.register()
 
 	return manager
 }
@@ -124,11 +114,21 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	// Set up authentication methods
 	var authMethods []ssh.AuthMethod
 
-	// SSH Agent authentication
+	// SSH Agent authentication. The agent socket is kept open for the
+	// lifetime of the connection (the auth callback is also reused by
+	// reconnects) and closed in Connection.Close; on error paths below it is
+	// closed before returning.
+	var agentConn net.Conn
 	if config.UseAgent {
-		if agentConn, err := net.Dial("unix", os.Getenv("SSH_AUTH_SOCK")); err == nil {
+		if ac, dialErr := net.Dial("unix", os.Getenv("SSH_AUTH_SOCK")); dialErr == nil {
+			agentConn = ac
 			agentClient := agent.NewClient(agentConn)
 			authMethods = append(authMethods, ssh.PublicKeysCallback(agentClient.Signers))
+		}
+	}
+	closeAgentConn := func() {
+		if agentConn != nil {
+			_ = agentConn.Close()
 		}
 	}
 
@@ -136,6 +136,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	if config.AuthMethod != "password" && config.PrivateKeyPath != "" {
 		key, err := os.ReadFile(config.PrivateKeyPath)
 		if err != nil {
+			closeAgentConn()
 			return nil, fmt.Errorf("failed to read private key: %w", err)
 		}
 		config.PrivateKeyData = key
@@ -144,6 +145,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	if config.AuthMethod != "password" && len(config.PrivateKeyData) > 0 {
 		signer, err := ssh.ParsePrivateKey(config.PrivateKeyData)
 		if err != nil {
+			closeAgentConn()
 			return nil, fmt.Errorf("failed to parse private key: %w", err)
 		}
 		authMethods = append(authMethods, ssh.PublicKeys(signer))
@@ -234,19 +236,22 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	}
 
 	if err != nil {
+		closeAgentConn()
 		return nil, fmt.Errorf("failed to dial SSH: %w", err)
 	}
 
 	conn := &Connection{
-		host:     config.Host,
-		port:     config.Port,
-		user:     config.User,
-		password: config.Password,
-		client:   client,
-		config:   sshConfig,
-		lastUsed: time.Now(),
-		logger:   cm.logger,
+		host:      config.Host,
+		port:      config.Port,
+		user:      config.User,
+		password:  config.Password,
+		client:    client,
+		config:    sshConfig,
+		agentConn: agentConn,
+		done:      make(chan struct{}),
+		logger:    cm.logger,
 	}
+	conn.startKeepAlive(cm.keepAlive)
 
 	cm.logger.Debug("SSH connection established", "host", config.Host, "user", config.User)
 	return conn, nil
@@ -271,18 +276,24 @@ func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *
 		}
 
 		var jumpAuths []ssh.AuthMethod
-		// If private key is configured
+		// If private key is configured, it must load: silently degrading to
+		// password auth would connect with weaker credentials than configured.
 		if jump.PrivateKeyPath != "" {
 			keyData, err := os.ReadFile(jump.PrivateKeyPath)
-			if err == nil {
-				if signer, parseErr := ssh.ParsePrivateKey(keyData); parseErr == nil {
-					jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
-				}
+			if err != nil {
+				return nil, fmt.Errorf("failed to read jump host private key for %s: %w", jump.Host, err)
 			}
+			signer, err := ssh.ParsePrivateKey(keyData)
+			if err != nil {
+				return nil, fmt.Errorf("failed to parse jump host private key for %s: %w", jump.Host, err)
+			}
+			jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
 		} else if len(jump.PrivateKeyData) > 0 {
-			if signer, err := ssh.ParsePrivateKey(jump.PrivateKeyData); err == nil {
-				jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
+			signer, err := ssh.ParsePrivateKey(jump.PrivateKeyData)
+			if err != nil {
+				return nil, fmt.Errorf("failed to parse jump host private key data for %s: %w", jump.Host, err)
 			}
+			jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
 		}
 
 		if jump.Password != "" {
@@ -327,7 +338,6 @@ func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
-// ExecuteCommand executes a command on the remote host
 // ExecuteCommand executes a command on the remote host
 func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
 	return c.executeCommandWithStdin(ctx, command, nil)
@@ -379,7 +389,6 @@ func (c *Connection) executeCommandWithStdin(ctx context.Context, command string
 	}
 	defer cleanup()
 
-	c.lastUsed = time.Now()
 	startTime := time.Now()
 
 	c.logger.Debug("Executing command", "host", c.host, "command", command)
@@ -491,6 +500,11 @@ func shouldRetrySessionCreation(err error) bool {
 		return true
 	}
 
+	// String fallback: golang.org/x/crypto/ssh surfaces some broken-connection
+	// failures from the channel/mux layer as freshly created errors that do
+	// not wrap io.EOF or net.ErrClosed, so they cannot be matched with
+	// errors.Is. Keep the substring check for those until the library wraps
+	// its errors.
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "eof") || strings.Contains(lower, "closed network connection")
 }
@@ -513,8 +527,8 @@ func (c *Connection) reconnectLocked() error {
 	}
 
 	c.client = client
-	c.lastUsed = time.Now()
 	c.sudoChecked = false
+
 	c.sudoNoPasswd = false
 
 	return nil
@@ -579,14 +593,18 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 		res, err := c.ExecuteCommand(checkCtx, fmt.Sprintf("%s -n true 2>/dev/null && echo 'capable' || echo 'incapable'", sudoCmd))
 		cancel()
 
-		c.mutex.Lock()
-		c.sudoChecked = true
-		if err == nil && strings.TrimSpace(res.Stdout) == "capable" {
-			c.sudoNoPasswd = true
+		// Cache the outcome only when the probe succeeded: a failed probe
+		// (timeout, broken connection) must not poison the cache.
+		if err == nil {
+			c.mutex.Lock()
+			c.sudoChecked = true
+			if strings.TrimSpace(res.Stdout) == "capable" {
+				c.sudoNoPasswd = true
+				c.mutex.Unlock()
+				return c.ExecuteCommand(ctx, fmt.Sprintf("%s -n %s", sudoCmd, command))
+			}
 			c.mutex.Unlock()
-			return c.ExecuteCommand(ctx, fmt.Sprintf("%s -n %s", sudoCmd, command))
 		}
-		c.mutex.Unlock()
 	}
 
 	// Password required
@@ -659,6 +677,7 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 		if err != nil {
 			return fmt.Errorf("failed to create session for mkdir: %w", err)
 		}
+		defer session.Close()
 		if output, err := session.CombinedOutput(fmt.Sprintf("mkdir -p %s", quotedRemoteDir)); err != nil {
 			return fmt.Errorf("failed to create remote directory: %w, output: %s", err, string(output))
 		}
@@ -678,7 +697,8 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 	err = c.copyFileSCPStream(ctx, quotedRemotePath, remotePath, info.Size(), mode, f)
 	if err != nil {
 		// Check if it's a "command not found" error (exit status 127)
-		if strings.Contains(err.Error(), "status 127") {
+		var exitErr *ssh.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitStatus() == 127 {
 			c.logger.Debug("SCP not available on remote host, falling back to cat", "host", c.host, "path", remotePath)
 			// Reset file pointer for fallback
 			if _, seekErr := f.Seek(0, 0); seekErr != nil {
@@ -692,7 +712,6 @@ func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string,
 		}
 	}
 
-	c.lastUsed = time.Now()
 	c.logger.Debug("File copied", "local", localPath, "remote", remotePath, "host", c.host)
 
 	return nil
@@ -706,6 +725,7 @@ func (c *Connection) copyDir(ctx context.Context, localPath, remotePath string, 
 	if err != nil {
 		return fmt.Errorf("failed to create session for mkdir: %w", err)
 	}
+	defer session.Close()
 	if output, err := session.CombinedOutput(fmt.Sprintf("mkdir -p %s", quotedRemotePath)); err != nil {
 		return fmt.Errorf("failed to create remote directory: %w, output: %s", err, string(output))
 	}
@@ -805,10 +825,21 @@ func (c *Connection) copyFileCatStream(ctx context.Context, quotedPath string, m
 	return session.Wait()
 }
 
-// Close closes the SSH connection
+// Close closes the SSH connection, stops its keepalive loop, and releases
+// the ssh-agent socket if one was opened for this connection.
 func (c *Connection) Close() error {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
+
+	if !c.closed {
+		c.closed = true
+		close(c.done)
+	}
+
+	if c.agentConn != nil {
+		_ = c.agentConn.Close()
+		c.agentConn = nil
+	}
 
 	if c.client != nil {
 		err := c.client.Close()
@@ -817,6 +848,37 @@ func (c *Connection) Close() error {
 	}
 
 	return nil
+}
+
+// startKeepAlive periodically sends the keepalive@openssh.com global request
+// so NAT/firewall state does not time out an idle connection. The loop stops
+// when the connection is closed and picks up reconnected clients on each tick.
+func (c *Connection) startKeepAlive(interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-c.done:
+				return
+			case <-ticker.C:
+				c.mutex.RLock()
+				client := c.client
+				c.mutex.RUnlock()
+				if client == nil {
+					continue
+				}
+				if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+					c.logger.Debug("SSH keepalive request failed", "host", c.host, "error", err)
+				}
+			}
+		}
+	}()
 }
 
 // readPasswordFromTerminal reads a password from the terminal without echoing
