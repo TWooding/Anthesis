@@ -47,7 +47,9 @@ steps:
 
   - name: command-as-another-user
     module: shell
+    as:
+      user: "root"
+      escalate: true
     config:
       command: "whoami"
-      run_as: "root"
 
