@@ -49,6 +49,8 @@ type Executor struct {
 	resolvedAddresses   map[string]string
 	resolvedAddrMutex   sync.RWMutex
 	disallowLocal       bool
+	defaultAsUser       string
+	defaultEscalate     bool
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -286,6 +288,12 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			return nil, diag
 		}
 
+		// Resolve the step's privilege declaration (step > playbook > CLI).
+		resolvedAs, resolveErr := playbook.ResolveStepAs(pb, &moduleConfig, e.defaultAsUser, e.defaultEscalate)
+		if resolveErr != nil {
+			return nil, diagnostic.PlaybookValidationError(pb.Filename, resolveErr.Error(), "")
+		}
+
 		// Calculate plan for each host
 		hostPlans := make(map[string]HostPlan)
 
@@ -328,6 +336,10 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 				}
 			}
 
+			// Attach the resolved privilege declaration. Plan never decrypts host
+			// credentials, so the escalation password stays empty here.
+			stepCtx := connector.WithEscalation(ctx, escalationContextConfig(resolvedAs, ""))
+
 			// Validate module configuration
 			if err := mod.Validate(config); err != nil {
 				e.logger.Error("Failed to validate module configuration during planning", "module", moduleConfig.Module, "host", host.ID, "error", err)
@@ -338,7 +350,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			}
 
 			// Generate plan for this module on this host
-			modulePlan, err := mod.Plan(ctx, config)
+			modulePlan, err := mod.Plan(stepCtx, config)
 			if err != nil {
 				e.logger.Error("Failed to plan module", "module", moduleConfig.Module, "host", host.ID, "error", err)
 				hostPlans[host.ID] = HostPlan{
@@ -1216,6 +1228,26 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 		}
 	}
 
+	// Resolve the step's privilege declaration (step > playbook > CLI).
+	resolvedAs, err := playbook.ResolveStepAs(pb, &moduleConfig, e.defaultAsUser, e.defaultEscalate)
+	if err != nil {
+		filename := "playbook.yaml"
+		if pb != nil && pb.Filename != "" {
+			filename = pb.Filename
+		}
+		diag := diagnostic.PlaybookValidationError(filename, err.Error(), "")
+		e.logger.ErrorDiagnostic(diag)
+		return ModuleResult{
+			StepName:     stepName,
+			ModuleName:   moduleConfig.Module,
+			Success:      false,
+			Error:        diag,
+			ErrorMessage: diag.Error(),
+			Diagnostic:   diag.ToStructuredData(),
+			Duration:     time.Since(startTime),
+		}
+	}
+
 	// Substitute variables in config - GLOBAL level
 	// This only works for non-host-specific variables.
 	// Host-specific variables like "facts" must be substituted per host.
@@ -1242,7 +1274,7 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 					WithNote(fmt.Sprintf("Step: %s", stepName)).
 					WithNote(fmt.Sprintf("Error: %v", err)).
 					WithRelatedError(diagnostic.ErrCodeVariableNotFound).
-					WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/variables.md#using-variables")
+					WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/variables.md#using-variables")
 			}
 			return ModuleResult{
 				StepName:     stepName,
@@ -1263,7 +1295,8 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 		configMapCopy["_host"] = "localhost"
 
 		e.logger.Debug("Running module locally", "host", hosts[0].ID)
-		execResult, err := mod.Apply(ctx, configMapCopy)
+		stepCtx := connector.WithEscalation(ctx, escalationContextConfig(resolvedAs, e.hostEscalationPassword(hosts[0])))
+		execResult, err := mod.Apply(stepCtx, configMapCopy)
 		if err != nil {
 			e.logger.Error("Step execution failed", "step", stepName, "module", moduleConfig.Module, "error", err)
 			diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hosts[0].ID, err)
@@ -1393,23 +1426,11 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 				}
 			}
 
-			// For sudo operations, prefer SudoPassword if set, otherwise fall back to Password for backward compatibility
-			sudoPass := h.SudoPassword
-			if sudoPass == "" {
-				sudoPass = h.Password
-			}
-
-			// JIT Decrypt the password for modules
-			if sudoPass != "" {
-				decPass, err := crypto.DecryptCredential(h.CredentialKey, sudoPass)
-				if err != nil {
-					e.logger.Warn("Failed to decrypt host sudo/password in module", "host", h.ID, "error", err)
-				} else {
-					sudoPass = decPass
-				}
-			}
-
-			configMapCopy["_host_password"] = sudoPass
+			// Resolve the step's privilege declaration and attach it to the
+			// context. The sudo password travels via ctx only — it is never
+			// injected into the module config map.
+			sudoPass := e.hostEscalationPassword(h)
+			stepCtx := connector.WithEscalation(ctx, escalationContextConfig(resolvedAs, sudoPass))
 
 			// Validate module configuration (optional but good practice)
 			if err := mod.Validate(configMapCopy); err != nil {
@@ -1422,7 +1443,7 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 
 			// Apply the module with the updated config
 			e.logger.Debug("Applying module", "module", moduleConfig.Module, "host", h.ID)
-			res, err := mod.Apply(ctx, configMapCopy)
+			res, err := mod.Apply(stepCtx, configMapCopy)
 
 			mutex.Lock()
 			defer mutex.Unlock()
@@ -1631,4 +1652,50 @@ func findDefaultSSHKey() string {
 	}
 
 	return ""
+}
+
+// SetDefaultEscalation sets CLI-level escalation defaults, the lowest
+// precedence layer beneath playbook-level and step-level `as` declarations.
+func (e *Executor) SetDefaultEscalation(user string, escalate bool) {
+	e.defaultAsUser = user
+	e.defaultEscalate = escalate
+}
+
+// hostEscalationPassword returns the decrypted sudo password for a host,
+// preferring SudoPassword and falling back to the login Password for
+// backward compatibility. On decryption failure the stored value is kept
+// (and will fail sudo) to match the historical behavior.
+func (e *Executor) hostEscalationPassword(h *inventory.Host) string {
+	sudoPass := h.SudoPassword
+	if sudoPass == "" {
+		sudoPass = h.Password
+	}
+	if sudoPass != "" {
+		decPass, err := crypto.DecryptCredential(h.CredentialKey, sudoPass)
+		if err != nil {
+			e.logger.Warn("Failed to decrypt host sudo/password in module", "host", h.ID, "error", err)
+		} else {
+			sudoPass = decPass
+		}
+	}
+	return sudoPass
+}
+
+// escalationContextConfig converts a resolved privilege declaration into the
+// connector escalation config attached to the execution context. A forbidden
+// step maps to nil, which every ExecuteEscalatedCommand implementation
+// rejects with connector.ErrEscalationForbidden.
+func escalationContextConfig(resolved playbook.ResolvedAs, password string) *connector.EscalationConfig {
+	if resolved.Forbidden {
+		return nil
+	}
+	method := resolved.Method
+	if method == "" {
+		method = "sudo"
+	}
+	user := resolved.User
+	if user == "" && resolved.Escalate {
+		user = "root"
+	}
+	return &connector.EscalationConfig{Method: method, User: user, Password: password}
 }

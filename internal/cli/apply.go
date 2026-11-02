@@ -6,6 +6,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var (
+	becomeFlag bool
+	becomeUser string
+)
+
 var applyCmd = &cobra.Command{
 	Use:   "apply [playbook]",
 	Short: "Apply a playbook to target infrastructure",
@@ -19,11 +24,14 @@ It will show a plan of what changes will be made before applying them.`,
 
 func init() {
 	rootCmd.AddCommand(applyCmd)
+	applyCmd.Flags().BoolVar(&becomeFlag, "become", false, "escalate privilege by default for steps without an explicit 'as' declaration")
+	applyCmd.Flags().StringVar(&becomeUser, "become-user", "", "default target user for steps without an explicit 'as' declaration (requires sudo rights)")
 }
 
 func runApply(ctx context.Context, playbookPath string) error {
 	log := appContainer.Logger()
 	executor := appContainer.Executor()
+	executor.SetDefaultEscalation(becomeUser, becomeFlag)
 
 	log.Info("Loading playbook", "path", playbookPath)
 

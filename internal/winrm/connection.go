@@ -252,6 +252,10 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 
 // ExecuteEscalatedCommand executes a command with privilege escalation
 func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
+	if connector.EscalationForbidden(ctx) {
+		return nil, connector.ErrEscalationForbidden
+	}
+
 	// WinRM sessions usually run with the privileges of the connected user.
 	// If the user has Administrative privileges, they are applied.
 	// "sudo" concept doesn't map 1:1. "RunAs" is possible but complex remotely without CredSSP/Kerberos delegation sometimes.

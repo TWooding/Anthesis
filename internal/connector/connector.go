@@ -35,6 +35,51 @@ type EscalationConfig struct {
 	Password string // Password for escalation
 }
 
+// ErrEscalationForbidden is returned by ExecuteEscalatedCommand when the
+// current step forbids privilege escalation (as: none). Producers return it
+// unchanged; callers can match it with errors.Is.
+var ErrEscalationForbidden = errors.New("privilege escalation is forbidden for this step (as: none)")
+
+type escalationContextKey struct{}
+
+// WithEscalation attaches the resolved step escalation config to ctx.
+//
+// A nil cfg marks the step as escalation-forbidden (as: none): every
+// ExecuteEscalatedCommand implementation must refuse to run and return
+// ErrEscalationForbidden.
+func WithEscalation(ctx context.Context, cfg *EscalationConfig) context.Context {
+	if ctx == nil {
+		// Tolerate nil contexts: some callers (e.g. plan previews) invoke the
+		// executor without one.
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, escalationContextKey{}, cfg)
+}
+
+// EscalationFromContext returns the escalation config attached to the context
+// by WithEscalation. present is false when no escalation context was declared.
+func EscalationFromContext(ctx context.Context) (cfg *EscalationConfig, present bool) {
+	cfg, ok := ctx.Value(escalationContextKey{}).(*EscalationConfig)
+	return cfg, ok
+}
+
+// EscalationForbidden reports whether the context forbids privilege escalation
+// for the current step (as: none).
+func EscalationForbidden(ctx context.Context) bool {
+	cfg, ok := EscalationFromContext(ctx)
+	return ok && cfg == nil
+}
+
+// checkEscalationForbidden returns ErrEscalationForbidden when the current
+// step forbids escalation. Used by in-package ExecuteEscalatedCommand
+// implementations as the first guard.
+func checkEscalationForbidden(ctx context.Context) error {
+	if EscalationForbidden(ctx) {
+		return ErrEscalationForbidden
+	}
+	return nil
+}
+
 // Connection represents a connection to a remote host
 // This interface abstracts away the underlying protocol (SSH, WinRM, etc.)
 type Connection interface {

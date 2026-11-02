@@ -22,11 +22,14 @@ the changes required to reach the desired state defined in the playbook.`,
 
 func init() {
 	rootCmd.AddCommand(planCmd)
+	planCmd.Flags().BoolVar(&becomeFlag, "become", false, "escalate privilege by default for steps without an explicit 'as' declaration")
+	planCmd.Flags().StringVar(&becomeUser, "become-user", "", "default target user for steps without an explicit 'as' declaration (requires sudo rights)")
 }
 
 func runPlan(ctx context.Context, playbookPath string) error {
 	log := appContainer.Logger()
 	executor := appContainer.Executor()
+	executor.SetDefaultEscalation(becomeUser, becomeFlag)
 
 	log.Info("Loading playbook for planning", "path", playbookPath)
 

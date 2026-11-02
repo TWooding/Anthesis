@@ -213,6 +213,10 @@ func (c *LocalConnection) executeWithStdin(ctx context.Context, command string, 
 
 // ExecuteEscalatedCommand executes a command locally with privilege escalation
 func (c *LocalConnection) ExecuteEscalatedCommand(ctx context.Context, command string, config EscalationConfig) (*CommandResult, error) {
+	if err := checkEscalationForbidden(ctx); err != nil {
+		return nil, err
+	}
+
 	if runtime.GOOS == "windows" {
 		// On Windows, escalation inside a process is complex.
 		// For now, assume the user is running the agent/CLI as Admin if they need privileges.

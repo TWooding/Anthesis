@@ -1,10 +1,13 @@
 package builtin
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/twooding/anthesis/internal/connector"
 )
 
 func TestCopyModule_Validate(t *testing.T) {
@@ -71,28 +74,50 @@ func TestCopyModule_ParseConfigDefaults(t *testing.T) {
 
 func TestCopyModule_GetHandlerPosix(t *testing.T) {
 	cm := &CopyModule{}
+	ctx := connector.WithEscalation(context.Background(), &connector.EscalationConfig{
+		Method:   "sudo",
+		User:     "deploy",
+		Password: "secret",
+	})
 
 	// No _host_os_family → defaults to posix
-	h := cm.getHandler(map[string]interface{}{
-		"src":            "/tmp/test",
-		"dest":           "/opt/test",
-		"_host_password": "secret",
+	h := cm.getHandler(ctx, map[string]interface{}{
+		"src":  "/tmp/test",
+		"dest": "/opt/test",
 	})
-	_, isPosix := h.(*posixCopyHandler)
+	posix, isPosix := h.(*posixCopyHandler)
 	assert.True(t, isPosix)
+	require.NotNil(t, posix.escConfig)
+	assert.Equal(t, "deploy", posix.escConfig.User)
+	assert.Equal(t, "secret", posix.escConfig.Password)
 }
 
 func TestCopyModule_GetHandlerWindows(t *testing.T) {
 	cm := &CopyModule{}
+	ctx := connector.WithEscalation(context.Background(), &connector.EscalationConfig{Method: "sudo"})
 
-	h := cm.getHandler(map[string]interface{}{
+	h := cm.getHandler(ctx, map[string]interface{}{
 		"src":             "C:\\tmp\\test",
 		"dest":            "C:\\opt\\test",
 		"_host_os_family": "windows",
-		"_host_password":  "secret",
 	})
-	_, isWindows := h.(*windowsCopyHandler)
+	windows, isWindows := h.(*windowsCopyHandler)
 	assert.True(t, isWindows)
+	require.NotNil(t, windows.escConfig)
+}
+
+func TestCopyModule_GetHandlerEscalationForbidden(t *testing.T) {
+	cm := &CopyModule{}
+	// as: none → nil escConfig, handlers fall back to plain execution
+	ctx := connector.WithEscalation(context.Background(), nil)
+
+	h := cm.getHandler(ctx, map[string]interface{}{
+		"src":  "/tmp/test",
+		"dest": "/opt/test",
+	})
+	posix, isPosix := h.(*posixCopyHandler)
+	assert.True(t, isPosix)
+	assert.Nil(t, posix.escConfig)
 }
 
 func TestPosixCopyHandler_FileExists(t *testing.T) {

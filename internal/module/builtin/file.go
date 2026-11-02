@@ -63,17 +63,13 @@ type fileHandler interface {
 	setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 }
 
-func (f *FileModule) getHandler(config any) fileHandler {
+func (f *FileModule) getHandler(ctx context.Context, config any) fileHandler {
 	configMap, ok := config.(map[string]any)
 	if !ok {
 		return &posixFileHandler{logger: f.logger}
 	}
 
-	hostPassword, _ := configMap["_host_password"].(string)
-	escConfig := &connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
+	escConfig := module.HandlerEscalation(ctx)
 
 	osFamily, _ := configMap["_host_os_family"].(string)
 	if strings.ToLower(osFamily) == "windows" {
@@ -141,7 +137,7 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		return nil, err
 	}
 
-	handler := f.getHandler(config)
+	handler := f.getHandler(ctx, config)
 
 	paths, err := handler.resolveGlobs(ctx, hostCtx.Connection, cfg.Path)
 	if err != nil {
@@ -278,7 +274,7 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		return nil, err
 	}
 
-	handler := f.getHandler(config)
+	handler := f.getHandler(ctx, config)
 
 	paths, err := handler.resolveGlobs(ctx, hostCtx.Connection, cfg.Path)
 	if err != nil {

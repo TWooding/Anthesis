@@ -32,6 +32,7 @@ type Playbook struct {
 	Macros              map[string]Macro `yaml:"macros,omitempty"`
 	Targets             []string         `yaml:"targets" validate:"required,dive,required"`
 	Parallel            int              `yaml:"parallel,omitempty"`
+	As                  any              `yaml:"as,omitempty"` // playbook-level privilege declaration for all steps
 	Steps               []Step           `yaml:"steps" validate:"required,dive"`
 	Filename            string           // internal: source filename for error reporting
 	source              []byte           // internal: source content for error reporting
@@ -60,6 +61,7 @@ type Step struct {
 	When      string         `yaml:"when,omitempty"`
 	Register  string         `yaml:"register,omitempty"`
 	Config    map[string]any `yaml:"config,omitempty"`
+	As        any            `yaml:"as,omitempty"` // step-level privilege declaration (see as.go)
 }
 
 // LoopConfig configures step-level iteration. Each item is substituted into
@@ -299,6 +301,10 @@ func (p *Playbook) Validate() error {
 		return diagnostic.PlaybookNoStepsError(filename, source)
 	}
 
+	if err := validateAs(p.As); err != nil {
+		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'as': %v", err), source)
+	}
+
 	// Validate steps
 	seenSteps := make(map[string]bool)
 	for _, step := range p.Steps {
@@ -343,6 +349,10 @@ func (s *Step) Validate() error {
 		if _, err := s.ParsePlaybookRef(); err != nil {
 			return err
 		}
+	}
+
+	if err := validateAs(s.As); err != nil {
+		return fmt.Errorf("invalid 'as': %w", err)
 	}
 
 	return nil

@@ -28,7 +28,7 @@ func TestConnectionHostKeyError(t *testing.T) {
 
 	diag := ConnectionHostKeyError("School-Server-02", cause)
 
-	assert.Equal(t, "E303", diag.Code, "must match the E303 entry in docs/usage/error-guide.md")
+	assert.Equal(t, "E303", diag.Code, "must match the E303 entry in docs/v1/usage/error-guide.md")
 	assert.Contains(t, diag.Message, "School-Server-02")
 	assert.Contains(t, diag.Message, "knownhosts: key mismatch", "the underlying cause must stay visible")
 

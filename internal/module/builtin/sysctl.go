@@ -60,7 +60,6 @@ func (s *SysctlModule) Validate(config any) error {
 		"_host_address":   {},
 		"_host_key":       {},
 		"_host_os_family": {},
-		"_host_password":  {},
 	}
 
 	unsupportedFields := make([]string, 0)

@@ -69,17 +69,13 @@ type copyHandler interface {
 	getCurrentOwner(ctx context.Context, conn connector.Connection, path string) (string, string, error)
 }
 
-func (c *CopyModule) getHandler(config any) copyHandler {
+func (c *CopyModule) getHandler(ctx context.Context, config any) copyHandler {
 	configMap, ok := config.(map[string]any)
 	if !ok {
 		return &posixCopyHandler{logger: c.logger}
 	}
 
-	hostPassword, _ := configMap["_host_password"].(string)
-	escConfig := &connector.EscalationConfig{
-		Method:   "sudo",
-		Password: hostPassword,
-	}
+	escConfig := module.HandlerEscalation(ctx)
 
 	osFamily, _ := configMap["_host_os_family"].(string)
 	if strings.ToLower(osFamily) == "windows" {
@@ -100,7 +96,7 @@ func (c *CopyModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		return nil, err
 	}
 
-	h := c.getHandler(config)
+	h := c.getHandler(ctx, config)
 	sources, err := h.resolveGlobs(ctx, hostCtx.Connection, cfg.Src)
 	if err != nil {
 		sources = []string{cfg.Src}
@@ -154,7 +150,7 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 		return nil, err
 	}
 
-	h := c.getHandler(config)
+	h := c.getHandler(ctx, config)
 
 	sources, err := h.resolveGlobs(ctx, hostCtx.Connection, cfg.Src)
 	if err != nil {

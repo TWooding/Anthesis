@@ -536,8 +536,17 @@ func (c *Connection) reconnectLocked() error {
 
 // ExecuteEscalatedCommand executes a command on the remote host with privilege escalation
 func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
+	if connector.EscalationForbidden(ctx) {
+		return nil, connector.ErrEscalationForbidden
+	}
+
 	if config.Method == "" {
 		config.Method = "sudo"
+	}
+
+	// The step already runs as the requested user: no escalation needed.
+	if config.User != "" && config.User == c.user {
+		return c.ExecuteCommand(ctx, command)
 	}
 
 	// If no explicit sudo password

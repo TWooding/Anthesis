@@ -22,13 +22,11 @@ type ShellModule struct {
 
 // ShellConfig represents configuration for shell command execution
 type ShellConfig struct {
-	Command      string            `yaml:"command" json:"command"`
-	Shell        string            `yaml:"shell,omitempty" json:"shell,omitempty"`
-	Chdir        string            `yaml:"chdir,omitempty" json:"chdir,omitempty"`
-	ChangedWhen  string            `yaml:"changed_when,omitempty" json:"changed_when,omitempty"`
-	Environment  map[string]string `yaml:"environment,omitempty" json:"environment,omitempty"`
-	RunAs        string            `yaml:"run_as,omitempty" json:"run_as,omitempty"`
-	SudoPassword string            `yaml:"-" json:"-"`
+	Command     string            `yaml:"command" json:"command"`
+	Shell       string            `yaml:"shell,omitempty" json:"shell,omitempty"`
+	Chdir       string            `yaml:"chdir,omitempty" json:"chdir,omitempty"`
+	ChangedWhen string            `yaml:"changed_when,omitempty" json:"changed_when,omitempty"`
+	Environment map[string]string `yaml:"environment,omitempty" json:"environment,omitempty"`
 }
 
 // NewShellModule creates a new shell module
@@ -55,12 +53,10 @@ func (s *ShellModule) Validate(config any) error {
 		"chdir":           {},
 		"changed_when":    {},
 		"environment":     {},
-		"run_as":          {},
 		"_host":           {},
 		"_host_address":   {},
 		"_host_key":       {},
 		"_host_os_family": {},
-		"_host_password":  {},
 	}
 
 	unsupportedFields := make([]string, 0)
@@ -75,7 +71,7 @@ func (s *ShellModule) Validate(config any) error {
 		return diagnostic.ModuleUnsupportedFieldsError(
 			"shell",
 			unsupportedFields,
-			[]string{"command", "shell", "chdir", "changed_when", "environment", "run_as"},
+			[]string{"command", "shell", "chdir", "changed_when", "environment"},
 		)
 	}
 
@@ -109,8 +105,8 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 	if cfg.Chdir != "" {
 		changes = append(changes, fmt.Sprintf("Working directory: %s", cfg.Chdir))
 	}
-	if cfg.RunAs != "" {
-		changes = append(changes, fmt.Sprintf("Run as user: %s", cfg.RunAs))
+	if esc, ok := connector.EscalationFromContext(ctx); ok && esc != nil && esc.User != "" {
+		changes = append(changes, fmt.Sprintf("Run as user: %s", esc.User))
 	}
 	if cfg.ChangedWhen != "" {
 		changes = append(changes, fmt.Sprintf("Report changed when: %s", cfg.ChangedWhen))
@@ -130,7 +126,6 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 			"shell":        cfg.Shell,
 			"command":      cfg.Command,
 			"chdir":        cfg.Chdir,
-			"run_as":       cfg.RunAs,
 			"changed_when": cfg.ChangedWhen,
 		},
 	}, nil
@@ -146,6 +141,9 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 	if err != nil {
 		return nil, err
 	}
+
+	// Identity for this step comes from the step-level `as` declaration.
+	targetUser := hostCtx.Escalation.User
 
 	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostCtx.HostID)
 
@@ -163,28 +161,28 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 	// Then, handle directory changes
 	if cfg.Chdir != "" {
 		cmd = fmt.Sprintf("cd %s && %s", shellQuote(cfg.Chdir), cmd)
-	} else if cfg.RunAs != "" {
-		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", cfg.RunAs, cmd)
+	} else if targetUser != "" {
+		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", targetUser, cmd)
 	}
 
 	// Execute the command using the connection
 	logCommand := cmd
 	var result *connector.CommandResult
 
-	// Handle run_as for user switching and optional shell wrapping
-	if cfg.RunAs != "" {
+	// Handle user switching (as.user) and optional shell wrapping
+	if targetUser != "" {
 		// Detect OS to handle cross-platform user switching
 		osCheckCmd := "uname -s"
 		osResult, err := hostCtx.Connection.ExecuteCommand(ctx, osCheckCmd)
 		if err != nil {
 			s.logger.Error("Failed to detect OS for user switching", "error", err)
-			return nil, fmt.Errorf("failed to detect OS for run_as: %w", err)
+			return nil, fmt.Errorf("failed to detect OS for user switching: %w", err)
 		}
 		osName := strings.TrimSpace(osResult.Stdout)
 
 		if strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS") || strings.Contains(strings.ToLower(osName), "windows") {
 			// Windows - user switching is not supported via this module yet
-			return nil, fmt.Errorf("run_as is not supported on Windows hosts")
+			return nil, fmt.Errorf("user switching via 'as' is not supported on Windows hosts")
 		}
 
 		targetShell := cfg.Shell
@@ -195,13 +193,10 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		cmd = fmt.Sprintf("%s -c '%s'", targetShell, escapedCmd)
 		logCommand = cmd
 
-		escalationCfg := connector.EscalationConfig{
-			Method:   "sudo",
-			User:     cfg.RunAs,
-			Password: cfg.SudoPassword,
-		}
+		escalationCfg := hostCtx.Escalation
+		escalationCfg.User = targetUser
 
-		s.logger.Debug("Executing command with escalation", "command", logCommand, "user", cfg.RunAs)
+		s.logger.Debug("Executing command with escalation", "command", logCommand, "user", targetUser)
 		result, err = hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, escalationCfg)
 	} else {
 		if cfg.Shell != "" {
@@ -246,7 +241,6 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 			"stdout":          result.Stdout,
 			"stderr":          result.Stderr,
 			"duration":        result.Duration.String(),
-			"run_as":          cfg.RunAs,
 			"changed_when":    cfg.ChangedWhen,
 			"reported_change": changed,
 		},
@@ -306,13 +300,6 @@ func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
 		return nil, err
 	}
 
-	if cfg.RunAs, err = module.ParseOptionalStringField("shell", cfgMap, "run_as"); err != nil {
-		return nil, err
-	}
-
-	if cfg.SudoPassword, err = module.ParseOptionalStringField("shell", cfgMap, "_host_password"); err != nil {
-		return nil, err
-	}
 
 	if cfg.Environment, err = module.ParseOptionalStringMapField("shell", cfgMap, "environment"); err != nil {
 		return nil, err

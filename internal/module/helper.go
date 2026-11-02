@@ -27,7 +27,6 @@ func GetTargetHostCtx(ctx context.Context, config any, connManager connector.Man
 
 	hostID, hostExists := configMap["_host"].(string)
 	targetOS, _ := configMap["_host_os_family"].(string)
-	hostPassword, _ := configMap["_host_password"].(string)
 
 	isRemote := hostExists && hostID != "localhost"
 
@@ -35,11 +34,8 @@ func GetTargetHostCtx(ctx context.Context, config any, connManager connector.Man
 		HostID:   hostID,
 		OSFamily: targetOS,
 		IsRemote: isRemote,
-		Escalation: connector.EscalationConfig{
-			Method:   "sudo",
-			Password: hostPassword,
-		},
 	}
+	targetCtx.Escalation = escalationFromContext(ctx)
 
 	var conn connector.Connection
 	var err error
@@ -61,4 +57,35 @@ func GetTargetHostCtx(ctx context.Context, config any, connManager connector.Man
 
 	targetCtx.Connection = conn
 	return targetCtx, nil
+}
+
+// escalationFromContext resolves the step's escalation config from the
+// context. When no escalation context is declared (module invoked outside the
+// executor, e.g. unit tests) it falls back to a default sudo config, matching
+// the pre-context behavior. A forbidden step gets the zero config; combined
+// with the connector-level guard, any ExecuteEscalatedCommand call then fails
+// with connector.ErrEscalationForbidden.
+func escalationFromContext(ctx context.Context) connector.EscalationConfig {
+	if connector.EscalationForbidden(ctx) {
+		return connector.EscalationConfig{}
+	}
+	if esc, ok := connector.EscalationFromContext(ctx); ok && esc != nil {
+		resolved := *esc
+		if resolved.Method == "" {
+			resolved.Method = "sudo"
+		}
+		return resolved
+	}
+	return connector.EscalationConfig{Method: "sudo"}
+}
+
+// HandlerEscalation returns the escalation config for modules that attach
+// escalation to per-command handlers (file, copy). It returns nil when the
+// step forbids escalation so handlers fall back to plain execution.
+func HandlerEscalation(ctx context.Context) *connector.EscalationConfig {
+	if connector.EscalationForbidden(ctx) {
+		return nil
+	}
+	esc := escalationFromContext(ctx)
+	return &esc
 }
