@@ -1,5 +1,10 @@
-# Build stage
-FROM golang:1.25-alpine AS builder
+# Build stage: pinned to the runner's native platform (--platform=$BUILDPLATFORM)
+# so the Go compiler never runs under emulation; TARGETOS/TARGETARCH select
+# the target platform for each image in a multi-arch build.
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /app
 
@@ -12,8 +17,9 @@ RUN go mod download
 # Copy source code
 COPY . .
 
-# Build the binary
-RUN go build -ldflags="-s -w" -trimpath -o anthesis ./cmd/anthesis
+# Build the binary.
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags="-s -w" -trimpath -o anthesis ./cmd/anthesis
 
 # Runtime stage
 FROM alpine:latest

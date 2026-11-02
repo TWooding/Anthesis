@@ -1,0 +1,28 @@
+# Keep the build context minimal: `go build ./cmd/anthesis` only needs
+# go.mod, go.sum, cmd/ and internal/ (including internal/web/templates,
+# which is go:embed'ed). Everything else just bloats the context and cache.
+
+# Version control and CI
+.git
+.gitattributes
+.gitignore
+.github
+
+# IDE
+.vscode
+
+# Build artifacts
+dist/
+*.exe
+
+# Docs and repo metadata
+docs/
+examples/
+deploy/
+scripts/
+*.md
+LICENSE
+roadmap.md
+Dockerfile
+docker-compose.yml
+.dockerignore
