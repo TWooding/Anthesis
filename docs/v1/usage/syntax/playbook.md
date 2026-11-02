@@ -64,6 +64,9 @@ macros:                              # Optional: Define reusable step templates 
 
 parallel: 10                         # Optional: Max concurrent hosts (default: 0 = unlimited)
 
+as:                                  # Optional: Playbook-wide privilege declaration
+  user: deploy                       #   Inherited by steps without their own 'as'
+
 targets:                             # Which inventories, hosts, or groups to target
   - production                       # Can list multiple
   - staging
@@ -103,6 +106,9 @@ Each step in a playbook follows this structure:
   loop:                              # Optional: Iterate over a list of items
     items: [...]                     #   List of scalars or objects
     index: idx                       #   Optional: 0-based index variable name
+  as:                                # Optional: Privilege/identity declaration
+    user: deploy                     #   Run as this user (needs sudo rights)
+    escalate: true                   #   Needs elevation (targets root without user)
   config:                            # Required: Module configuration
     # Module-specific options here
 ```
@@ -117,7 +123,66 @@ Each step in a playbook follows this structure:
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
 - `loop`: Optional iteration config (see [Loop Syntax](#loop-syntax) below)
+- `as`: Optional privilege/identity declaration (see [Privilege and Escalation](#privilege-and-escalation-as))
 - `config`: Configuration specific to the chosen module
+
+## Privilege and Escalation (`as`)
+
+Steps declare identity and privilege with the `as` block. It applies to every
+module — privileged operations in `file`, `package`, `service`, etc. run under
+the declared identity — and supersedes per-module user switching.
+
+```yaml
+steps:
+  - name: rotate-logs
+    module: shell
+    as:
+      user: www-data        # run as this user (needs sudo rights)
+      escalate: true        # marks the step as needing elevation
+      method: sudo          # sudo (default), su, doas, or runas
+    config:
+      command: logrotate /etc/logrotate.conf
+
+  - name: read-config
+    module: shell
+    as: none                # forbid escalation for this step
+    config:
+      command: cat /etc/app.conf
+```
+
+**Fields:**
+
+- `user`: Target identity. Anthesis picks the mechanism — `sudo -u <user>` on
+  Unix-like systems; a no-op when the connection already runs as that user.
+- `escalate`: Boolean; the step needs elevation. Without `user` it targets `root`.
+- `method`: Escalation method. Only `sudo` is fully implemented today;
+  unsupported methods fail fast with a clear error.
+- `mode`: `none` forbids privilege escalation — any module attempt to escalate
+  fails with a clear error — or `inherit` defers to the next layer.
+
+**Shorthands:** `as: <user>` runs the step as that user (e.g. `as: root`);
+`as: none` and `as: inherit` replace the map form for their modes.
+
+**Layering:** step `as` > playbook-level `as` > CLI flags (`--become`,
+`--become-user` on `anthesis apply` and `anthesis plan`). An explicit `as: none`
+in YAML is never overridden by CLI flags.
+
+```yaml
+as:
+  user: deploy
+
+steps:
+  - name: uses-deploy
+    module: shell
+    config:
+      command: whoami
+```
+
+Notes:
+
+- The sudo password comes from the host's `sudo_password` (falling back to its
+  `password`); it travels over stdin via `sudo -S` and is never placed in module
+  config.
 
 ## Loop Syntax
 

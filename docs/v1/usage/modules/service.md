@@ -21,7 +21,13 @@ The Service module manages system services across different init systems and ope
     enabled: true                       # Optional: Enable/disable service at boot
     handler: "systemd"                  # Optional: systemd, sysv, openrc, launchctl, windows (auto-detect if not specified)
     run_as: "username"                  # Optional: Run the service management command under a specific user context (systemd only)
+
 ```
+
+Note: `run_as` here is specific to the service module — it targets
+[systemd user units](https://wiki.archlinux.org/title/Systemd/User) for a
+given user. For general identity/privilege on a step, use the
+[`as` block](../syntax/playbook.md#privilege-and-escalation-as) instead.
 
 ## Handler Field
 

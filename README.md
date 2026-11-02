@@ -56,9 +56,9 @@ chmod +x scripts/install-systemd.sh
 sudo ./scripts/install-systemd.sh
 ```
 
-For full details and manual installation steps, see the [Usage Guide](docs/usage/usage.md#run-as-a-systemd-service-linux).
+For full details and manual installation steps, see the [Usage Guide](docs/v1/usage/usage.md#run-as-a-systemd-service-linux).
 
-**Next steps**: Read the [Syntax Guide](docs/usage/syntax/index.md) to learn all features.
+**Next steps**: Read the [Syntax Guide](docs/v1/usage/syntax/index.md) to learn all features.
 
 ## Features
 
@@ -107,15 +107,15 @@ Anthesis follows a modular architecture with clear separation of concerns. See [
 
 ### Playbooks
 
-Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/usage/syntax/index.md) for complete syntax reference and examples.
+Playbooks define the desired state of your infrastructure using a declarative YAML syntax. See [Syntax Guide](docs/v1/usage/syntax/index.md) for complete syntax reference and examples.
 
 ### Modules
 
-Modules are reusable components that encapsulate specific functionality. See [Modules Documentation](docs/usage/modules.md) for built-in modules and how to create custom ones.
+Modules are reusable components that encapsulate specific functionality. See [Modules Documentation](docs/v1/usage/modules.md) for built-in modules and how to create custom ones.
 
 ### Inventory
 
-Inventory management supports static hosts with multiple connector types (SSH, WinRM, local). See [Multi-Inventory Guide](docs/usage/multi-inventory.md) for advanced inventory management.
+Inventory management supports static hosts with multiple connector types (SSH, WinRM, local). See [Multi-Inventory Guide](docs/v1/usage/multi-inventory.md) for advanced inventory management.
 
 ### Scheduled Jobs
 
@@ -123,11 +123,11 @@ Automate playbook execution with cron-based scheduling using the gocron library.
 
 ### Web Interface
 
-A comprehensive web UI for managing playbooks, inventory, executions, and scheduled jobs. Includes a dashboard with real-time statistics and RESTful API access. See [Web API Documentation](docs/usage/api.md) for API details.
+A comprehensive web UI for managing playbooks, inventory, executions, and scheduled jobs. Includes a dashboard with real-time statistics and RESTful API access. See [Web API Documentation](docs/v1/usage/api.md) for API details.
 
 ## Configuration
 
-Anthesis stores all persistent state — configuration (`~/.anthesis/anthesis.yaml`), the SQLite database (`~/.anthesis/anthesis.db`) — under `~/.anthesis/` and can be further configured through environment variables or command-line flags. See [Usage Guide](docs/usage/usage.md) for configuration options.
+Anthesis stores all persistent state — configuration (`~/.anthesis/anthesis.yaml`), the SQLite database (`~/.anthesis/anthesis.db`) — under `~/.anthesis/` and can be further configured through environment variables or command-line flags. See [Usage Guide](docs/v1/usage/usage.md) for configuration options.
 
 ## Development
 

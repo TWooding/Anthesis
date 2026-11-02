@@ -14,6 +14,7 @@
 
 **Planned Features:**
 - Secrets management integration (HashiCorp Vault, AWS Secrets Manager)
+- `as.password_ref`: named secret references for escalation passwords, backed by the secrets-management integration (today the `as` block uses the host's `sudo_password`, falling back to its `password`)
 - Audit logging for all operations
 - Encrypted configuration storage
 

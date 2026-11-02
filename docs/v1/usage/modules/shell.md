@@ -8,21 +8,27 @@ The Shell module executes shell commands on remote hosts.
 - name: run-command
   module: shell
   targets: "webservers"
+  as:                                   # Optional: Identity/privilege for this step
+    user: "www-data"                    #   Run as this user (needs sudo rights)
+    escalate: true                      #   Mark the step as needing elevation
   config:
     command: "echo 'Hello World'"        # Required: Command to execute
     shell: "/bin/bash"                   # Optional: Shell to use for execution
     chdir: "/tmp"                        # Optional: Working directory
     environment:                         # Optional: Environment variables
       PATH: "/usr/local/bin:$PATH"
-    run_as: "www-data"                   # Optional: Run as different user (Unix only)
     changed_when: "stdout contains 'updated'" # Optional: Change reporting rule (always/never/expression)
 ```
+
+User switching and privilege escalation are declared on the step with the
+[`as` block](../syntax/playbook.md#privilege-and-escalation-as), not in the
+shell config.
 
 ## Advanced behavior
 
 - `changed_when`: optional string. Supports `always`, `never`, or condition expressions evaluated against `exit_code`, `stdout`, `stderr`, and `duration_ms`.
-- `run_as`: optional string. Uses `sudo -u` on Unix-like systems. Not supported on Windows hosts.
-- `chdir`: optional string. When using `run_as` without specifying `chdir`, the command will default to executing in the target user's home directory.
+- `as.user`: target identity for the step. Anthesis picks the mechanism — `sudo -u <user>` on Unix-like systems, a no-op when already connected as that user; not supported on Windows hosts.
+- `chdir`: optional string. When switching users via `as.user` without specifying `chdir`, the command will default to executing in the target user's home directory.
 
 ## Examples
 
@@ -48,12 +54,12 @@ The Shell module executes shell commands on remote hosts.
     environment:
       MY_VAR: "Hello from environment"
 
-# Run as different user
+# Run as different user (shorthand)
 - name: run-as-user
   module: shell
+  as: "www-data"
   config:
     command: "whoami"
-    run_as: "www-data"
 
 # Run command but report no change
 - name: read-only-command

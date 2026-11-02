@@ -83,7 +83,7 @@ error[E001]: failed to parse playbook YAML
    |
   = note: YAML parsing failed: invalid character ' ' in identifier
   = help: Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#yaml-basics
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/index.md#yaml-basics
 ```
 
 ### Module Not Found (E100)
@@ -94,7 +94,7 @@ error[E100]: module 'packag' not found
   = note: Referenced in step: install-nginx
   = help: Available modules: debug, file, package, service, shell, user
          Check the module name for typos.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md
 ```
 
 ### Missing Required Field (E102)
@@ -104,7 +104,7 @@ error[E102]: required field 'path' missing in module 'file'
    |
   = note: Step: create-directory
   = help: Add the 'path' field to the module config.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#file
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#file
 ```
 
 ### Invalid State (E103)
@@ -113,7 +113,7 @@ error[E102]: required field 'path' missing in module 'file'
 error[E103]: invalid state 'install' for module 'package'
    |
   = help: Valid states: [present absent latest]
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/modules.md#package
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#package
 ```
 
 ### Connection Failed (E300)
@@ -155,7 +155,7 @@ error[E303]: host key verification failed for host 'School-Server-02': failed to
   = suggested fixes: Remove the stale entry: ssh-keygen -R School-Server-02
                   If the host connects by address, remove that entry too: ssh-keygen -R <address>
                   To skip host key verification for this host (not recommended): set metadata `insecure: "true"` in the inventory
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/inventory.md#host-key-verification
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#host-key-verification
 ```
 
 If the `known_hosts` file itself cannot be created or parsed, the error is reported as E300 and names the file to fix.
@@ -167,7 +167,7 @@ error[E500]: variable 'result' not found
    |
   = note: Context: conditional execution in step 'check-status'
   = help: Variables must be defined before use. Use the 'register' field to save output from a previous step, or check for typos in the variable name.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/usage/syntax/index.md#variables
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/index.md#variables
 ```
 
 ## Common Fixes

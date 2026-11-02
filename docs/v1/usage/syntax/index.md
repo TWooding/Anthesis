@@ -15,6 +15,7 @@ This section covers the syntax requirements and capabilities for playbooks, inve
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
+- `as`: Optional privilege declaration — `user`, `escalate`, `method`, a user shorthand like `as: deploy`, or the mode shorthands `none`/`inherit` (see [Playbook Syntax](playbook.md#privilege-and-escalation-as))
 - `config`: Configuration specific to the chosen module
 
 ## Inventory Syntax
@@ -97,7 +98,7 @@ groups:
 
 ## Module Configuration
 
-See `docs/usage/modules.md` for module-level details. Core playbook structure is:
+See `docs/v1/usage/modules.md` for module-level details. Core playbook structure is:
 
 - `module`: debug, file, package, service, shell, transfer, etc.
 - `config`: module-specific option map.
