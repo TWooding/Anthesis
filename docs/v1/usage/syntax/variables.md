@@ -95,7 +95,7 @@ steps:
 - `facts.os_version`: OS version string
 - `facts.architecture`: System architecture (x86_64, arm64, etc.)
 - `facts.kernel`: Kernel version
-- `facts.distribution`: Linux distribution name (Ubuntu, CentOS, etc.)
+- `facts.distribution`: Linux distribution ID from `/etc/os-release` (lowercase: `ubuntu`, `debian`, `centos`, etc.)
 - `facts.distribution_version`: Distribution version
 - `facts.cpu_count`: Number of CPU cores
 - `facts.memory_total`: Total system memory
@@ -169,7 +169,7 @@ steps:
   # Run only on Ubuntu
   - name: ubuntu-specific
     module: shell
-    when: "facts.distribution == 'Ubuntu'"
+    when: "facts.distribution == 'ubuntu'"
     config:
       command: "apt update"
 
