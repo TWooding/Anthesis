@@ -58,22 +58,23 @@ func NewPackageModule(connManager connector.Manager, logger logger.Logger) *Pack
 // pkgCmds holds command templates for various package operations.
 // Each template should include a single "%s" placeholder for the package name.
 type pkgCmds struct {
-	check   string
-	install string
-	remove  string
-	upgrade string
+	check        string
+	install      string
+	remove       string
+	upgrade      string
+	cacheRefresh string
 }
 
 // command templates indexed by package manager name.
 var packageCommandTemplates = map[string]pkgCmds{
-	"apt":        {check: "dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", install: "DEBIAN_FRONTEND=noninteractive apt-get install -y %s", remove: "DEBIAN_FRONTEND=noninteractive apt-get remove -y %s", upgrade: "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y %s"},
-	"yum":        {check: "rpm -q %s", install: "yum install -y %s", remove: "yum remove -y %s", upgrade: "yum update -y %s"},
-	"dnf":        {check: "rpm -q %s", install: "dnf install -y %s", remove: "dnf remove -y %s", upgrade: "dnf update -y %s"},
-	"pacman":     {check: "pacman -Q %s", install: "pacman -S --noconfirm %s", remove: "pacman -R --noconfirm %s", upgrade: "pacman -S --noconfirm %s"},
-	"zypper":     {check: "zypper search --installed-only %s", install: "zypper install -y %s", remove: "zypper remove -y %s", upgrade: "zypper update -y %s"},
-	"brew":       {check: "brew list %s", install: "brew install %s", remove: "brew uninstall %s", upgrade: "brew upgrade %s"},
+	"apt":        {check: "dpkg -s %s 2>/dev/null | grep -q '^Status: install ok installed$'", install: "DEBIAN_FRONTEND=noninteractive apt-get install -y %s", remove: "DEBIAN_FRONTEND=noninteractive apt-get remove -y %s", upgrade: "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y %s", cacheRefresh: "DEBIAN_FRONTEND=noninteractive apt-get update"},
+	"yum":        {check: "rpm -q %s", install: "yum install -y %s", remove: "yum remove -y %s", upgrade: "yum update -y %s", cacheRefresh: "yum makecache"},
+	"dnf":        {check: "rpm -q %s", install: "dnf install -y %s", remove: "dnf remove -y %s", upgrade: "dnf update -y %s", cacheRefresh: "dnf makecache"},
+	"pacman":     {check: "pacman -Q %s", install: "pacman -S --noconfirm %s", remove: "pacman -R --noconfirm %s", upgrade: "pacman -S --noconfirm %s", cacheRefresh: "pacman -Sy --noconfirm"},
+	"zypper":     {check: "zypper search --installed-only %s", install: "zypper install -y %s", remove: "zypper remove -y %s", upgrade: "zypper update -y %s", cacheRefresh: "zypper --non-interactive refresh"},
+	"brew":       {check: "brew list %s", install: "brew install %s", remove: "brew uninstall %s", upgrade: "brew upgrade %s", cacheRefresh: "brew update"},
 	"chocolatey": {check: "choco list --local-only %s", install: "choco install %s -y --no-progress", remove: "choco uninstall %s -y --no-progress", upgrade: "choco upgrade %s -y"},
-	"winget":     {check: "winget list %s", install: "winget install %s --silent --accept-package-agreements --accept-source-agreements", remove: "winget uninstall %s --silent", upgrade: "winget upgrade %s"},
+	"winget":     {check: "winget list %s", install: "winget install %s --silent --accept-package-agreements --accept-source-agreements", remove: "winget uninstall %s --silent", upgrade: "winget upgrade %s", cacheRefresh: "winget source update"},
 }
 
 // getPackageCommand returns a formatted command for the given package manager and action.
@@ -399,6 +400,14 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		return nil, err
 	}
 
+
+	// Refresh the package manager cache before any check or install
+	// (update_cache: true). Only Apply does this — Plan must stay read-only.
+	if updateCache, _ := configMap["update_cache"].(bool); updateCache {
+		if _, err := p.refreshPackageCache(ctx, hostCtx.Connection, packageManager, hostCtx.Escalation); err != nil {
+			return nil, err
+		}
+	}
 	// Handle packages
 	packagesList, ok := configMap["packages"].([]any)
 	if !ok {
@@ -748,6 +757,34 @@ func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Conne
 		return false, fmt.Errorf("upgrade failed: %s (stderr: %s)", res.Stdout, res.Stderr)
 	}
 
+	return true, nil
+}
+
+// refreshPackageCache updates the package manager's local package cache
+// (update_cache: true). Managers without a local cache to refresh
+// (chocolatey queries its sources live) have no template and are a logged
+// no-op. Returns an error when the refresh command itself fails, so a
+// broken mirror blocks the install instead of causing "unable to locate
+// package" confusion later.
+func (p *PackageModule) refreshPackageCache(ctx context.Context, conn connector.Connection, packageManager string, escConfig connector.EscalationConfig) (bool, error) {
+	tmpl, ok := packageCommandTemplates[packageManager]
+	if !ok {
+		return false, fmt.Errorf("unsupported package manager: %s", packageManager)
+	}
+	if tmpl.cacheRefresh == "" {
+		p.logger.Debug("No cache refresh command for package manager, skipping", "package_manager", packageManager)
+		return false, nil
+	}
+
+	res, err := escalatedExecute(ctx, conn, tmpl.cacheRefresh, &escConfig)
+	if err != nil {
+		return false, fmt.Errorf("failed to update package cache: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return false, fmt.Errorf("cache update failed: %s (stderr: %s)", res.Stdout, res.Stderr)
+	}
+
+	p.logger.Info("Package cache updated", "package_manager", packageManager)
 	return true, nil
 }
 

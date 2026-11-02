@@ -1,9 +1,14 @@
 package builtin
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/logger"
 )
 
 func TestPackageModule_ValidateAcceptsQueryState(t *testing.T) {
@@ -134,4 +139,79 @@ func TestGroupPackagesByState(t *testing.T) {
 	assert.Contains(t, groups["present"], "htop")
 	assert.Len(t, groups["absent"], 1)
 	assert.Contains(t, groups["absent"], "telnet")
+}
+
+// pkgRecordingConn records escalated executions; everything else answers
+// like fakeConn.
+type pkgRecordingConn struct {
+	fakeConn
+	escalatedCommands []string
+}
+
+func (c *pkgRecordingConn) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
+	c.escalatedCommands = append(c.escalatedCommands, command)
+	return c.responseFor(command)
+}
+
+func TestRefreshPackageCache_PerManagerCommand(t *testing.T) {
+	tests := []struct {
+		pm   string
+		want string
+	}{
+		{"apt", "bash -c 'DEBIAN_FRONTEND=noninteractive apt-get update'"},
+		{"yum", "bash -c 'yum makecache'"},
+		{"dnf", "bash -c 'dnf makecache'"},
+		{"pacman", "bash -c 'pacman -Sy --noconfirm'"},
+		{"zypper", "bash -c 'zypper --non-interactive refresh'"},
+		{"brew", "bash -c 'brew update'"},
+		{"winget", "bash -c 'winget source update'"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.pm, func(t *testing.T) {
+			conn := &pkgRecordingConn{}
+			m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+
+			changed, err := m.refreshPackageCache(context.Background(), conn, tt.pm, connector.EscalationConfig{})
+
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, []string{tt.want}, conn.escalatedCommands)
+		})
+	}
+}
+
+func TestRefreshPackageCache_ChocolateyIsNoop(t *testing.T) {
+	conn := &pkgRecordingConn{}
+	m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+
+	changed, err := m.refreshPackageCache(context.Background(), conn, "chocolatey", connector.EscalationConfig{})
+
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Empty(t, conn.escalatedCommands, "choco has no local cache; nothing should execute")
+}
+
+func TestRefreshPackageCache_FailureIsError(t *testing.T) {
+	conn := &pkgRecordingConn{fakeConn: fakeConn{responses: []fakeResponse{
+		{contains: "apt-get update", result: &connector.CommandResult{ExitCode: 100, Stderr: "temporary failure resolving 'deb.debian.org'"}},
+	}}}
+	m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+
+	_, err := m.refreshPackageCache(context.Background(), conn, "apt", connector.EscalationConfig{})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cache update failed")
+	assert.Contains(t, err.Error(), "temporary failure resolving")
+}
+
+func TestRefreshPackageCache_UnsupportedManagerIsError(t *testing.T) {
+	conn := &pkgRecordingConn{}
+	m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+
+	_, err := m.refreshPackageCache(context.Background(), conn, "unknown", connector.EscalationConfig{})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported package manager")
+	assert.Empty(t, conn.escalatedCommands)
 }
