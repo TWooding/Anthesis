@@ -1,0 +1,59 @@
+site_name: Anthesis Documentation
+site_description: Anthesis playbook automation - syntax, modules, CLI, and API reference
+repo_url: https://github.com/TWooding/Anthesis
+edit_uri: edit/dev/docs/
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Contributing:
+      - Infrastructure: contributing/infrastructure.md
+      - Connector Architecture: contributing/connector-architecture.md
+  - v1:
+      - Overview: v1/index.md
+      - Usage Guide: v1/usage/usage.md
+      - Syntax:
+          - Overview: v1/usage/syntax/index.md
+          - Playbook Syntax: v1/usage/syntax/playbook.md
+          - Inventory Syntax: v1/usage/syntax/inventory.md
+          - Variables and Facts: v1/usage/syntax/variables.md
+          - Selectors: v1/usage/syntax/selectors.md
+          - Ranges: v1/usage/syntax/ranges.md
+          - Macros: v1/usage/syntax/macros.md
+          - Complete Examples: v1/usage/syntax/examples.md
+      - Modules:
+          - Overview: v1/usage/modules.md
+          - copy: v1/usage/modules/copy.md
+          - cron: v1/usage/modules/cron.md
+          - debug: v1/usage/modules/debug.md
+          - file: v1/usage/modules/file.md
+          - firewall: v1/usage/modules/firewall.md
+          - group: v1/usage/modules/group.md
+          - hostname: v1/usage/modules/hostname.md
+          - package: v1/usage/modules/package.md
+          - reboot: v1/usage/modules/reboot.md
+          - service: v1/usage/modules/service.md
+          - shell: v1/usage/modules/shell.md
+          - sysctl: v1/usage/modules/sysctl.md
+          - transfer: v1/usage/modules/transfer.md
+          - user: v1/usage/modules/user.md
+      - Multi-Inventory Support: v1/usage/multi-inventory.md
+      - Agent Mode (Pull Mode): v1/usage/agent-mode.md
+      - Web API: v1/usage/api.md
+      - Web Dashboard: v1/usage/web-dashboard.md
+      - Security Considerations: v1/usage/security.md
+      - Environment Variables: v1/usage/environment-variables.md
+      - Inventory Best Practices: v1/usage/best_practices.md
+      - Error Guide: v1/usage/error-guide.md

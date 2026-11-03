@@ -30,3 +30,6 @@ dist/
 # Generated config file
 .anthesis.yaml
 /anthesis
+
+# MkDocs build output
+site/
