@@ -6,7 +6,7 @@ Anthesis uses a decoupled connector architecture that abstracts remote connectio
 
 ## Core Interfaces
 
-Defined in [`internal/connector/connector.go`](../../internal/connector/connector.go):
+Defined in [`internal/connector/connector.go`](https://github.com/TWooding/Anthesis/blob/dev/internal/connector/connector.go):
 
 ```go
 type Connection interface {
@@ -78,7 +78,7 @@ Located in [`internal/ssh/`](../../internal/ssh/):
 - `connection.go` -- core SSH connection implementation
 - `adapter.go` -- adapter implementing the generic connector interfaces
 
-Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../usage/syntax/index.md#host-connection-types) for configuration examples.
+Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../v1/usage/syntax/index.md#host-connection-types) for configuration examples.
 
 ### WinRM Connector
 
