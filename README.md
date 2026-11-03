@@ -1,6 +1,6 @@
 # Anthesis
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/anthesis/anthesis)](https://goreportcard.com/report/github.com/anthesis/anthesis)
+[![Go Report Card](https://goreportcard.com/badge/github.com/twooding/anthesis)](https://goreportcard.com/report/github.com/twooding/anthesis)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![WIP](https://img.shields.io/badge/status-WIP-orange.svg)
 ![Go](https://img.shields.io/badge/go-%2300ADD8.svg?&style=flat&logo=go&logoColor=white)
@@ -70,7 +70,6 @@ For full details and manual installation steps, see the [Usage Guide](docs/v1/us
 - **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
 - **Connection Pooling**: Efficient session reuse across multiple operations
-- **Developer Experience**: First-class IDE support with LSP
 - **Modular Design**: Composable modules for better reusability
 - **Declarative State**: Move from imperative tasks to declarative resource definitions
 - **Advanced Inventory**: Support for static inventory with dynamic discovery planned

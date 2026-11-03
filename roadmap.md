@@ -1,5 +1,8 @@
 # Anthesis Roadmap
 
+## Developer Experience
+- IDE support with LSP
+
 ## Architecture & Core
 
 ## State Management Enhancements
