@@ -54,9 +54,6 @@ type Config struct {
 	SSOUserInfoURL  string
 	SSORedirectURL  string
 	SSOScopes       string // comma-separated
-
-	// Version
-	Version string
 }
 
 // DefaultConfig returns default configuration
@@ -82,7 +79,6 @@ func DefaultConfig() *Config {
 		SSOUserInfoURL:      "",
 		SSORedirectURL:      "",
 		SSOScopes:           "",
-		Version:             "1.0.0",
 	}
 }
 

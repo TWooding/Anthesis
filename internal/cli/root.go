@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/twooding/anthesis/internal/container"
 	"github.com/twooding/anthesis/internal/diagnostic"
+	"github.com/twooding/anthesis/internal/version"
 )
 
 // CLI flags
@@ -29,7 +30,7 @@ designed to improve upon traditional configuration management approaches
 with better performance, developer experience, and cloud-native architecture.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if versionFlag {
-			fmt.Println("Anthesis v1.0.0 -- next-generation infrastructure automation")
+			fmt.Printf("Anthesis v%s -- next-generation infrastructure automation\n", version.Version)
 			return
 		}
 		_ = cmd.Usage()

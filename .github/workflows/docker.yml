@@ -72,6 +72,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
+          # metadata-action outputs the semver version (v1.2.3 -> 1.2.3); empty
+          # on branch/PR builds, where the Dockerfile default "dev" applies.
+          build-args: |
+            version=${{ steps.meta.outputs.version || 'dev' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true

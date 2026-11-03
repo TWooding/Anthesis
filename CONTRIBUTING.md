@@ -257,10 +257,17 @@ For questions or help with cross-platform development, open an issue or ask in G
 
 ## Release Process
 
-Maintainers handle releases, but contributors should:
-- Update version numbers where appropriate
-- Update CHANGELOG.md for significant changes
-- Ensure all tests pass on supported platforms
+Anthesis follows [Semantic Versioning](https://semver.org/). A release is a git tag `vX.Y.Z` pushed from the default branch; CI builds and publishes the Docker image automatically. There are no version numbers to edit by hand: `anthesis --version` is injected from the tag at build time (`internal/version`), and release notes live in the GitHub Release, not a CHANGELOG.md.
+
+Pick the number from the commits since the last tag (Conventional Commit prefixes map directly):
+
+| Commits since last tag | Bump  | Typical prefixes |
+| ---------------------- | ----- | ---------------- |
+| Breaking change        | major | `feat!:`, `fix!:`, `BREAKING CHANGE:` |
+| New feature            | minor | `feat:` |
+| Fixes only             | patch | `fix:` |
+
+Maintainers tag the release; contributors should ensure all tests pass on supported platforms.
 
 ## Getting Help
 

@@ -7,7 +7,7 @@
 ### Build from Source
 
 ```bash
-# Build the binary
+# Build the binary (untagged local builds report their version as "dev")
 go build -ldflags="-s -w" -o anthesis ./cmd/anthesis
 ```
 
@@ -15,7 +15,7 @@ go build -ldflags="-s -w" -o anthesis ./cmd/anthesis
 
 ```bash
 anthesis --version
-# Output: Anthesis v1.0.0 -- next-generation infrastructure automation
+# Output: Anthesis v1.2.3 -- next-generation infrastructure automation
 ```
 
 ### Run as a Systemd Service (Linux)

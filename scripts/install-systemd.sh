@@ -84,7 +84,8 @@ if [[ -z "${BINARY_PATH}" ]]; then
     echo "Building Anthesis from source..."
     (
       cd "${REPO_ROOT}"
-      go build -ldflags="-s -w" -trimpath -o "${TMP_BIN}" ./cmd/anthesis
+      VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+      go build -ldflags="-s -w -X github.com/twooding/anthesis/internal/version.Version=${VERSION}" -trimpath -o "${TMP_BIN}" ./cmd/anthesis
     )
     BINARY_PATH="${TMP_BIN}"
   fi

@@ -5,6 +5,8 @@ FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
+# Injected by CI from the git tag (see .github/workflows/docker.yml); "dev" for local builds.
+ARG VERSION=dev
 
 WORKDIR /app
 
@@ -19,7 +21,7 @@ COPY . .
 
 # Build the binary.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -ldflags="-s -w" -trimpath -o anthesis ./cmd/anthesis
+    go build -ldflags="-s -w -X github.com/twooding/anthesis/internal/version.Version=${VERSION}" -trimpath -o anthesis ./cmd/anthesis
 
 # Runtime stage
 FROM alpine:latest
