@@ -62,7 +62,7 @@ For full details and manual installation steps, see the [Usage Guide](docs/v1/us
 ## Features
 
 - **High Performance**: Built with Go for fast, concurrent execution
-- **Strong Typing**: Built-in type system for variables and return values
+- **Typed Variables**: Runtime validation of variable references and conditions — invalid paths and type mismatches fail with explicit errors instead of silent defaults
 - **Modern Architecture**: Designed for cloud-native environments
 - **Rust-like Error Messages**: Rich, helpful error messages with suggestions and documentation links
 - **True Plan / Dry Run**: Dedicated `plan` command showing exact changes per host before execution (Terraform-style)
@@ -95,7 +95,7 @@ Modern infrastructure isn't just SSH access. Anthesis supports:
 ### Developer Experience
 We believe tooling should help you, not fight you.
 - **Rust-style Error Messages**: Clear, actionable errors with suggestions and documentation links.
-- **Strong Typing**: Built-in type safety prevents silent failures.
+- **Typed Variables**: Invalid variable paths, missing tags, and non-boolean conditions produce explicit errors rather than silently passing
 
 ## Architecture
 
