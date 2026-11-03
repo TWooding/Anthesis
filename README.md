@@ -1,6 +1,5 @@
 # Anthesis
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/twooding/anthesis)](https://goreportcard.com/report/github.com/twooding/anthesis)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![WIP](https://img.shields.io/badge/status-WIP-orange.svg)
 ![Go](https://img.shields.io/badge/go-%2300ADD8.svg?&style=flat&logo=go&logoColor=white)
