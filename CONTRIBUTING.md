@@ -10,7 +10,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ### Prerequisites
 
-- Go 1.24 or later
+- Go 1.25 or later
 - Git
 
 ### Setting up the Development Environment
@@ -18,8 +18,8 @@ By participating in this project, you agree to maintain a respectful and inclusi
 1. Fork the repository on GitHub
 2. Clone your fork locally:
    ```bash
-   git clone https://github.com/username/anthesis.git
-   cd anthesis
+   git clone https://github.com/<your-username>/Anthesis.git
+   cd Anthesis
    ```
 3. Download dependencies:
    ```bash
@@ -92,7 +92,6 @@ Examples:
 
 - Follow standard Go conventions and idioms
 - Use `gofmt` to format your code
-- Run `golint` and address any warnings
 - Write meaningful variable and function names
 - Add comments for exported functions and types
 
@@ -148,19 +147,27 @@ func TestFunctionName(t *testing.T) {
 anthesis/
 ├── cmd/anthesis/           # Main application entry point
 ├── internal/
+│   ├── agent/             # Pull-mode agent
 │   ├── cli/               # CLI commands and interface
+│   ├── condition/         # `when` condition evaluation
+│   ├── config/            # Configuration loading
+│   ├── connector/         # Connection interfaces and local connector
+│   ├── container/         # Dependency wiring
+│   ├── diagnostic/        # Structured error messages
 │   ├── executor/          # Playbook execution engine
 │   ├── inventory/         # Inventory management
 │   ├── logger/            # Logging utilities
-│   ├── module/            # Module system
+│   ├── module/            # Module system and built-in modules
 │   ├── playbook/          # Playbook parsing and validation
-│   ├── ssh/               # SSH connection handling
+│   ├── ssh/               # SSH connector
+│   ├── winrm/             # WinRM connector
 │   └── web/               # Web interface and scheduler
-│       ├── templates/     # HTML templates
+│       ├── templates/     # HTML templates (embedded in the binary)
 │       └── scheduler.go   # Scheduled job management
+├── deploy/ scripts/       # systemd unit and install script
 ├── examples/              # Example configurations
-├── docs/                  # Documentation
-└── tests/                 # Integration tests
+└── docs/                  # Documentation
+                           # (tests live next to the code as *_test.go)
 ```
 
 ## Types of Contributions
@@ -200,15 +207,14 @@ All modules must implement the following interface:
 ```go
 type Module interface {
     Name() string
-    Version() string
-    Apply(ctx context.Context, config interface{}) (*ApplyResult, error)
-    Plan(ctx context.Context, config interface{}) (*PlanResult, error)
-    Validate(config interface{}) error
+    Apply(ctx context.Context, config any) (*ApplyResult, error)
+    Plan(ctx context.Context, config any) (*PlanResult, error)
+    Validate(config any) error
 }
 ```
 
 ### 2. Cross-Platform Requirements
-- **Platform Independence:** Modules must work on all supported operating systems (Linux, Windows, macOS) unless explicitly documented otherwise.
+- **Platform Independence:** Modules should work on every target OS they can reasonably support (Linux, Windows, macOS). Document any platform limitation clearly; several built-in modules are Linux-only (e.g. `sysctl`).
 - **No Hardcoded Paths:** Avoid hardcoded file paths or OS-specific commands. Use Go's `os` and `filepath` packages for path manipulation and environment detection.
 - **Shell Commands:** If you must invoke shell commands, ensure they are available on all platforms or provide platform-specific implementations using Go's build tags or runtime checks.
 - **File Permissions:** Be mindful of file permission differences between platforms. Use Go's abstractions where possible.
@@ -249,8 +255,7 @@ type Module interface {
 
 ### 5. Code Review Checklist
 - [ ] Implements the `Module` interface
-- [ ] Works on all supported platforms
-- [ ] No hardcoded OS-specific logic
+- [ ] Platform support tested and limitations documented
 - [ ] Comprehensive tests and documentation
 
 For questions or help with cross-platform development, open an issue or ask in GitHub Discussions.
@@ -278,7 +283,6 @@ Maintainers tag the release; contributors should ensure all tests pass on suppor
 ## Recognition
 
 Contributors will be recognized in:
-- CONTRIBUTORS.md file
 - Release notes for significant contributions
 - GitHub contributor statistics
 
