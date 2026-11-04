@@ -124,7 +124,7 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult
 		}, nil
 	}
 
-	keys := sortedSysctlKeys(cfg.Params)
+	keys := sortedKeys(cfg.Params)
 	changes := make([]string, 0, len(keys)*2)
 	willChange := false
 	persistentNeedsChange := false
@@ -213,7 +213,7 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 		}, nil
 	}
 
-	keys := sortedSysctlKeys(cfg.Params)
+	keys := sortedKeys(cfg.Params)
 	changed := false
 	changes := make([]string, 0, len(keys)*2)
 
@@ -496,15 +496,6 @@ func (s *SysctlModule) writeRemoteFile(
 	}
 
 	return nil
-}
-
-func sortedSysctlKeys(params map[string]string) []string {
-	keys := make([]string, 0, len(params))
-	for key := range params {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func normalizeSysctlValue(value string) string {

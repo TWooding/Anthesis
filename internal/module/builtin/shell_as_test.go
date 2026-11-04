@@ -39,24 +39,10 @@ func (c *recordingConn) ExecuteEscalatedCommand(ctx context.Context, command str
 	return &connector.CommandResult{ExitCode: 0, Stdout: "root\n"}, nil
 }
 
-type fakeShellManager struct {
-	conn connector.Connection
-}
-
-func (m *fakeShellManager) Connect(ctx context.Context, config connector.ConnectionConfig) (connector.Connection, error) {
-	return m.conn, nil
-}
-func (m *fakeShellManager) GetConnection(hostID string) (connector.Connection, error) {
-	return m.conn, nil
-}
-func (m *fakeShellManager) CloseConnection(hostID string) error { return nil }
-func (m *fakeShellManager) CloseAll() error                     { return nil }
-func (m *fakeShellManager) Type() connector.ConnectionType      { return connector.ConnectionTypeSSH }
-
 func newShellTestModule(t *testing.T) (*ShellModule, *recordingConn) {
 	t.Helper()
 	conn := &recordingConn{}
-	return NewShellModule(&fakeShellManager{conn: conn}, logger.New()), conn
+	return NewShellModule(&fakeManager{conn: conn}, logger.New()), conn
 }
 
 func TestShellApply_StepAsUser(t *testing.T) {

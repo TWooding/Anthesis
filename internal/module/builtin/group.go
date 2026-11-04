@@ -103,7 +103,7 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 			}
 
 			if len(cfg.Members) > 0 {
-				if !membersEqual(cfg.Members, currentMembers) {
+				if !sameStringSet(cfg.Members, currentMembers) {
 					if cfg.Append {
 						changes = append(changes, fmt.Sprintf("Append members [%s] to group %s", strings.Join(cfg.Members, ", "), cfg.Name))
 					} else {
@@ -719,35 +719,4 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 	}
 
 	return changes, nil
-}
-
-func membersEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	as := append([]string(nil), a...)
-	bs := append([]string(nil), b...)
-	slices.Sort(as)
-	slices.Sort(bs)
-
-	for i := range as {
-		if as[i] != bs[i] {
-			return false
-		}
-	}
-
-	return true
-}
-
-func executeLocalCommand(ctx context.Context, command string) error {
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	if strings.EqualFold(runtime.GOOS, "windows") {
-		cmd = exec.CommandContext(ctx, "cmd", "/C", command)
-	}
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("command failed: %w, output: %s", err, string(output))
-	}
-	return nil
 }

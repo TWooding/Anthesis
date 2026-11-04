@@ -3,9 +3,16 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/winrm"
 )
 
 // sharedHelpers provides canonical implementations of cross-cutting
@@ -202,4 +209,151 @@ func lookupHomeDir(ctx context.Context, conn connector.Connection, windows bool)
 		return "", fmt.Errorf("the host reported an empty home directory")
 	}
 	return home, nil
+}
+
+// runCommandResult runs cmd on the target host — through connManager when
+// isRemote, otherwise as a local process (PowerShell on Windows, sh
+// elsewhere). A non-nil escConfig runs the remote command escalated. Local
+// execution merges stdout and stderr into both result fields.
+func runCommandResult(ctx context.Context, isRemote bool, hostID, cmd string, connManager connector.Manager, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
+	if isRemote {
+		if connManager == nil {
+			return nil, fmt.Errorf("connection manager is not initialized")
+		}
+		conn, err := connManager.GetConnection(hostID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get connection: %w", err)
+		}
+		if escConfig != nil {
+			return conn.ExecuteEscalatedCommand(ctx, cmd, *escConfig)
+		}
+		return conn.ExecuteCommand(ctx, cmd)
+	}
+
+	var execCmd *exec.Cmd
+	if strings.EqualFold(runtime.GOOS, "windows") {
+		execCmd = exec.CommandContext(ctx, "powershell", "-Command", cmd)
+	} else {
+		execCmd = exec.CommandContext(ctx, "sh", "-c", cmd)
+	}
+
+	out, err := execCmd.CombinedOutput()
+	exitCode := 0
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return nil, fmt.Errorf("failed to execute local command: %w", err)
+		}
+	}
+
+	// Best-effort split: local CombinedOutput doesn't separate stdout/stderr.
+	combined := string(out)
+	return &connector.CommandResult{ExitCode: exitCode, Stdout: combined, Stderr: combined, Duration: 0}, nil
+}
+
+// sameStringSet reports whether a and b contain the same elements,
+// ignoring order.
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	as := append([]string(nil), a...)
+	bs := append([]string(nil), b...)
+	slices.Sort(as)
+	slices.Sort(bs)
+
+	for i := range as {
+		if as[i] != bs[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// executeLocalCommand runs command as a local process (cmd /C on Windows,
+// sh -c elsewhere), returning an error that includes the combined output
+// when it fails.
+func executeLocalCommand(ctx context.Context, command string) error {
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	if strings.EqualFold(runtime.GOOS, "windows") {
+		cmd = exec.CommandContext(ctx, "cmd", "/C", command)
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("command failed: %w, output: %s", err, string(output))
+	}
+	return nil
+}
+
+// isWinRMConn reports whether conn is a WinRM connection. Windows targets
+// reached over WinRM don't support the Unix mode/owner/group operations.
+func isWinRMConn(conn connector.Connection) bool {
+	_, ok := conn.(*winrm.Connection)
+	return ok
+}
+
+// getErrorMsg returns the most useful description of a failed command:
+// its stderr when present, otherwise the execution error.
+func getErrorMsg(res *connector.CommandResult, err error) string {
+	if res != nil && res.Stderr != "" {
+		return strings.TrimSpace(res.Stderr)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "unknown error"
+}
+
+// normalizeModeForCompare canonicalizes an octal mode string ("0644",
+// "644") so two modes can be compared; empty input stays empty.
+func normalizeModeForCompare(mode string) (string, error) {
+	trimmed := strings.TrimSpace(mode)
+	if trimmed == "" {
+		return "", nil
+	}
+
+	parsed, err := strconv.ParseUint(trimmed, 8, 32)
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("%o", parsed), nil
+}
+
+// parseMode parses a file mode string (octal or symbolic)
+func parseMode(modeStr string) (os.FileMode, error) {
+	// Try parsing as octal
+	if parsed, err := strconv.ParseUint(modeStr, 8, 32); err == nil {
+		return os.FileMode(parsed), nil
+	}
+
+	// Try parsing as symbolic (e.g. "rwxr-xr-x")
+	if len(modeStr) == 9 {
+		var mode uint32
+		perms := []byte{'r', 'w', 'x'}
+		for i := 0; i < 9; i++ {
+			expected := perms[i%3]
+			if modeStr[i] == expected {
+				mode |= (1 << (8 - i))
+			} else if modeStr[i] != '-' {
+				return 0, fmt.Errorf("invalid character '%c' at position %d", modeStr[i], i)
+			}
+		}
+		return os.FileMode(mode), nil
+	}
+
+	return 0, fmt.Errorf("must be octal (e.g., '0644') or symbolic (e.g., 'rwxr-xr-x')")
+}
+
+// sortedKeys returns the keys of m in ascending order.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }

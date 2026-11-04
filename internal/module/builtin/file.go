@@ -438,29 +438,7 @@ func (h *posixFileHandler) execute(ctx context.Context, conn connector.Connectio
 func (h *posixFileHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
 	return resolvePosixGlobs(ctx, conn, pattern, h.escConfig)
 }
-func getErrorMsg(res *connector.CommandResult, err error) string {
-	if res != nil && res.Stderr != "" {
-		return strings.TrimSpace(res.Stderr)
-	}
-	if err != nil {
-		return err.Error()
-	}
-	return "unknown error"
-}
 
-func normalizeModeForCompare(mode string) (string, error) {
-	trimmed := strings.TrimSpace(mode)
-	if trimmed == "" {
-		return "", nil
-	}
-
-	parsed, err := strconv.ParseUint(trimmed, 8, 32)
-	if err != nil {
-		return "", err
-	}
-
-	return fmt.Sprintf("%o", parsed), nil
-}
 func (h *posixFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	// Check if file exists
 	cmd := fmt.Sprintf("test -e %s", shellQuote(cfg.Path))

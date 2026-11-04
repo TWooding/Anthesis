@@ -2,48 +2,11 @@ package builtin
 
 import (
 	"context"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
 )
-
-type fakeConn struct {
-	responses []fakeResponse
-}
-
-type fakeResponse struct {
-	contains string
-	result   *connector.CommandResult
-	err      error
-}
-
-func (c *fakeConn) responseFor(command string) (*connector.CommandResult, error) {
-	for _, resp := range c.responses {
-		if strings.Contains(command, resp.contains) {
-			return resp.result, resp.err
-		}
-	}
-	return &connector.CommandResult{ExitCode: 0, Stdout: ""}, nil
-}
-
-func (c *fakeConn) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
-	return c.responseFor(command)
-}
-
-func (c *fakeConn) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
-	return c.responseFor(command)
-}
-
-func (c *fakeConn) Close() error  { return nil }
-func (c *fakeConn) Host() string  { return "fake" }
-func (c *fakeConn) User() string  { return "fakeuser" }
-func (c *fakeConn) IsAlive() bool { return true }
-func (c *fakeConn) CopyFile(ctx context.Context, localPath string, remotePath string, mode os.FileMode) error {
-	return nil
-}
 
 func TestPosixFileHandlerSetPermissionsNoopWithoutRecursive(t *testing.T) {
 	h := &posixFileHandler{logger: logger.New()}

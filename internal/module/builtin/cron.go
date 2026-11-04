@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"os/exec"
-	"runtime"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -482,43 +480,6 @@ func (c *CronModule) removeWindowsTask(ctx context.Context, isRemote bool, hostI
 		return fmt.Errorf("schtasks delete failed: %s", output)
 	}
 	return nil
-}
-
-func runCommandResult(ctx context.Context, isRemote bool, hostID, cmd string, connManager connector.Manager, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
-	if isRemote {
-		if connManager == nil {
-			return nil, fmt.Errorf("connection manager is not initialized")
-		}
-		conn, err := connManager.GetConnection(hostID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get connection: %w", err)
-		}
-		if escConfig != nil {
-			return conn.ExecuteEscalatedCommand(ctx, cmd, *escConfig)
-		}
-		return conn.ExecuteCommand(ctx, cmd)
-	}
-
-	var execCmd *exec.Cmd
-	if strings.EqualFold(runtime.GOOS, "windows") {
-		execCmd = exec.CommandContext(ctx, "powershell", "-Command", cmd)
-	} else {
-		execCmd = exec.CommandContext(ctx, "sh", "-c", cmd)
-	}
-
-	out, err := execCmd.CombinedOutput()
-	exitCode := 0
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			return nil, fmt.Errorf("failed to execute local command: %w", err)
-		}
-	}
-
-	// Best-effort split: local CombinedOutput doesn't separate stdout/stderr.
-	combined := string(out)
-	return &connector.CommandResult{ExitCode: exitCode, Stdout: combined, Stderr: combined, Duration: 0}, nil
 }
 
 func userFlag(user string) string {

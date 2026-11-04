@@ -141,18 +141,6 @@ func TestGroupPackagesByState(t *testing.T) {
 	assert.Contains(t, groups["absent"], "telnet")
 }
 
-// pkgRecordingConn records escalated executions; everything else answers
-// like fakeConn.
-type pkgRecordingConn struct {
-	fakeConn
-	escalatedCommands []string
-}
-
-func (c *pkgRecordingConn) ExecuteEscalatedCommand(ctx context.Context, command string, config connector.EscalationConfig) (*connector.CommandResult, error) {
-	c.escalatedCommands = append(c.escalatedCommands, command)
-	return c.responseFor(command)
-}
-
 func TestRefreshPackageCache_PerManagerCommand(t *testing.T) {
 	tests := []struct {
 		pm   string
@@ -169,8 +157,8 @@ func TestRefreshPackageCache_PerManagerCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.pm, func(t *testing.T) {
-			conn := &pkgRecordingConn{}
-			m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+			conn := &escalationRecordingConn{}
+			m := NewPackageModule(&fakeManager{conn: conn}, logger.New())
 
 			changed, err := m.refreshPackageCache(context.Background(), conn, tt.pm, connector.EscalationConfig{})
 
@@ -182,8 +170,8 @@ func TestRefreshPackageCache_PerManagerCommand(t *testing.T) {
 }
 
 func TestRefreshPackageCache_ChocolateyIsNoop(t *testing.T) {
-	conn := &pkgRecordingConn{}
-	m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+	conn := &escalationRecordingConn{}
+	m := NewPackageModule(&fakeManager{conn: conn}, logger.New())
 
 	changed, err := m.refreshPackageCache(context.Background(), conn, "chocolatey", connector.EscalationConfig{})
 
@@ -193,10 +181,10 @@ func TestRefreshPackageCache_ChocolateyIsNoop(t *testing.T) {
 }
 
 func TestRefreshPackageCache_FailureIsError(t *testing.T) {
-	conn := &pkgRecordingConn{fakeConn: fakeConn{responses: []fakeResponse{
+	conn := &escalationRecordingConn{fakeConn: fakeConn{responses: []fakeResponse{
 		{contains: "apt-get update", result: &connector.CommandResult{ExitCode: 100, Stderr: "temporary failure resolving 'deb.debian.org'"}},
 	}}}
-	m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+	m := NewPackageModule(&fakeManager{conn: conn}, logger.New())
 
 	_, err := m.refreshPackageCache(context.Background(), conn, "apt", connector.EscalationConfig{})
 
@@ -206,8 +194,8 @@ func TestRefreshPackageCache_FailureIsError(t *testing.T) {
 }
 
 func TestRefreshPackageCache_UnsupportedManagerIsError(t *testing.T) {
-	conn := &pkgRecordingConn{}
-	m := NewPackageModule(&fakeShellManager{conn: conn}, logger.New())
+	conn := &escalationRecordingConn{}
+	m := NewPackageModule(&fakeManager{conn: conn}, logger.New())
 
 	_, err := m.refreshPackageCache(context.Background(), conn, "unknown", connector.EscalationConfig{})
 

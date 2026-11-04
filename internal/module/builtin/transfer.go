@@ -20,7 +20,6 @@ import (
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/winrm"
 )
 
 // TransferModule handles file transfer from host to remote machine
@@ -365,7 +364,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 		}
 
 		// Set permissions and ownership if specified (Unix only)
-		if _, isWinRM := hostCtx.Connection.(*winrm.Connection); !isWinRM {
+		if !isWinRMConn(hostCtx.Connection) {
 			if cfg.Mode != "" || cfg.Owner != "" || cfg.Group != "" || cfg.Recursive {
 				changed, err := t.setPermissionsAndOwnership(ctx, hostCtx.Connection, &TransferConfig{
 					Dest:      effectiveDest,
@@ -441,34 +440,9 @@ func (t *TransferModule) parseConfig(config any) (*TransferConfig, error) {
 	return cfg, nil
 }
 
-// parseMode parses a file mode string (octal or symbolic)
-func parseMode(modeStr string) (os.FileMode, error) {
-	// Try parsing as octal
-	if parsed, err := strconv.ParseUint(modeStr, 8, 32); err == nil {
-		return os.FileMode(parsed), nil
-	}
-
-	// Try parsing as symbolic (e.g. "rwxr-xr-x")
-	if len(modeStr) == 9 {
-		var mode uint32
-		perms := []byte{'r', 'w', 'x'}
-		for i := 0; i < 9; i++ {
-			expected := perms[i%3]
-			if modeStr[i] == expected {
-				mode |= (1 << (8 - i))
-			} else if modeStr[i] != '-' {
-				return 0, fmt.Errorf("invalid character '%c' at position %d", modeStr[i], i)
-			}
-		}
-		return os.FileMode(mode), nil
-	}
-
-	return 0, fmt.Errorf("must be octal (e.g., '0644') or symbolic (e.g., 'rwxr-xr-x')")
-}
-
 func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn connector.Connection, cfg *TransferConfig, escConfig *connector.EscalationConfig) (bool, error) {
 	// For WinRM, we don't support this yet
-	if _, isWinRM := conn.(*winrm.Connection); isWinRM {
+	if isWinRMConn(conn) {
 		return false, nil
 	}
 
@@ -550,7 +524,7 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 }
 
 func (t *TransferModule) getRemoteMetadata(ctx context.Context, conn connector.Connection, path string) (*remoteFileMetadata, error) {
-	if _, ok := conn.(*winrm.Connection); ok {
+	if isWinRMConn(conn) {
 		return nil, nil // Not natively supported for WinRM metadata check yet
 	}
 
@@ -593,7 +567,7 @@ func (t *TransferModule) getLocalDirEntries(path string) (map[string]int64, erro
 func (t *TransferModule) getRemoteDirEntries(ctx context.Context, conn connector.Connection, path string) (map[string]int64, error) {
 	result := make(map[string]int64)
 
-	if _, ok := conn.(*winrm.Connection); ok {
+	if isWinRMConn(conn) {
 		quotedPath := psQuote(path)
 		cmd := fmt.Sprintf("Get-ChildItem -Path %s | ForEach-Object { \"$($_.Name):$($_.Length)\" }", quotedPath)
 		res, err := conn.ExecuteCommand(ctx, cmd)
@@ -717,7 +691,7 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 
 	// First check if it's a directory
 	isDir := false
-	if _, ok := conn.(*winrm.Connection); ok {
+	if isWinRMConn(conn) {
 		quotedPath := psQuote(path)
 		cmd := fmt.Sprintf("Test-Path %s -PathType Container", quotedPath)
 		res, err := conn.ExecuteCommand(ctx, cmd)
@@ -754,7 +728,7 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 		return hex.EncodeToString(h.Sum(nil)), nil
 	}
 
-	if _, ok := conn.(*winrm.Connection); ok {
+	if isWinRMConn(conn) {
 		// PowerShell - use backtick escaping for PowerShell paths or double single quotes
 		quotedPath := psQuote(path)
 		cmd := fmt.Sprintf("Get-FileHash -Path %s -Algorithm SHA256 | Select-Object -ExpandProperty Hash", quotedPath)

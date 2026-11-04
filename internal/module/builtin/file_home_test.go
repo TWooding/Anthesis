@@ -12,24 +12,8 @@ import (
 	"github.com/twooding/anthesis/internal/logger"
 )
 
-type singleConnManager struct {
-	conn connector.Connection
-}
-
-func (m *singleConnManager) Connect(ctx context.Context, config connector.ConnectionConfig) (connector.Connection, error) {
-	return m.conn, nil
-}
-
-func (m *singleConnManager) GetConnection(hostID string) (connector.Connection, error) {
-	return m.conn, nil
-}
-
-func (m *singleConnManager) CloseConnection(hostID string) error { return nil }
-func (m *singleConnManager) CloseAll() error                     { return nil }
-func (m *singleConnManager) Type() connector.ConnectionType      { return connector.ConnectionTypeSSH }
-
 func newFileModuleFor(conn connector.Connection) *FileModule {
-	return NewFileModule(&singleConnManager{conn: conn}, logger.New())
+	return NewFileModule(&fakeManager{conn: conn}, logger.New())
 }
 
 var pathMissing = fakeResponse{contains: "test -e", result: &connector.CommandResult{ExitCode: 1}}
