@@ -71,7 +71,7 @@ var packageCommandTemplates = map[string]pkgCmds{
 	"yum":        {check: "rpm -q %s", install: "yum install -y %s", remove: "yum remove -y %s", upgrade: "yum update -y %s", cacheRefresh: "yum makecache"},
 	"dnf":        {check: "rpm -q %s", install: "dnf install -y %s", remove: "dnf remove -y %s", upgrade: "dnf update -y %s", cacheRefresh: "dnf makecache"},
 	"pacman":     {check: "pacman -Q %s", install: "pacman -S --noconfirm %s", remove: "pacman -R --noconfirm %s", upgrade: "pacman -S --noconfirm %s", cacheRefresh: "pacman -Sy --noconfirm"},
-	"zypper":     {check: "zypper search --installed-only %s", install: "zypper install -y %s", remove: "zypper remove -y %s", upgrade: "zypper update -y %s", cacheRefresh: "zypper --non-interactive refresh"},
+	"zypper":     {check: "rpm -q %s", install: "zypper install -y %s", remove: "zypper remove -y %s", upgrade: "zypper update -y %s", cacheRefresh: "zypper --non-interactive refresh"},
 	"brew":       {check: "brew list %s", install: "brew install %s", remove: "brew uninstall %s", upgrade: "brew upgrade %s", cacheRefresh: "brew update"},
 	"chocolatey": {check: "choco list --local-only %s", install: "choco install %s -y --no-progress", remove: "choco uninstall %s -y --no-progress", upgrade: "choco upgrade %s -y"},
 	"winget":     {check: "winget list %s", install: "winget install %s --silent --accept-package-agreements --accept-source-agreements", remove: "winget uninstall %s --silent", upgrade: "winget upgrade %s", cacheRefresh: "winget source update"},
@@ -249,50 +249,6 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	// Read top-level state default
 	defaultState, _ := configMap["state"].(string)
 
-	// query is read-only — report installation status without changing anything
-	allQuery := true
-	for _, pkg := range packagesList {
-		pkgMap, ok := pkg.(map[string]any)
-		if !ok {
-			continue
-		}
-		state := resolvePackageState(pkgMap, defaultState)
-		if state != "query" {
-			allQuery = false
-			break
-		}
-	}
-
-	if allQuery && len(packagesList) > 0 {
-		for _, pkg := range packagesList {
-			pkgMap, ok := pkg.(map[string]any)
-			if !ok {
-				continue
-			}
-			name, ok := pkgMap["name"].(string)
-			if !ok {
-				continue
-			}
-			installed := false
-			if packageManager != "unknown" {
-				installed, _ = p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
-			}
-			status := "not installed"
-			if installed {
-				status = "installed"
-			}
-			changes = append(changes, fmt.Sprintf("Package %s is %s (query only, no changes)", name, status))
-		}
-		return &module.PlanResult{
-			WillChange: false,
-			Changes:    changes,
-			Details: map[string]any{
-				"package_manager": packageManager,
-				"host":            hostCtx.HostID,
-			},
-		}, nil
-	}
-
 	for _, pkg := range packagesList {
 		pkgMap, ok := pkg.(map[string]any)
 		if !ok {
@@ -308,45 +264,70 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 
 		// Check current installation status
 		installed := false
-		if packageManager != "unknown" {
-			installed, err = p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
-			if err != nil {
-				p.logger.Debug("Failed to check package status", "package", name, "error", err)
-				// If we can't check, assume we need to change
-				willChange = true
+		statusKnown := packageManager != "unknown"
+		if statusKnown {
+			var checkErr error
+			installed, checkErr = p.isPackageInstalled(ctx, hostCtx.Connection, packageManager, name)
+			if checkErr != nil {
+				p.logger.Debug("Failed to check package status", "package", name, "error", checkErr)
+				statusKnown = false
 			}
-		} else {
-			willChange = true // Can't check, assume change needed
 		}
 
-		if !willChange {
+		// query is read-only — report installation status without changing anything
+		if state == "query" {
+			switch {
+			case !statusKnown:
+				changes = append(changes, fmt.Sprintf("Package %s status unknown (query failed)", name))
+			case installed:
+				changes = append(changes, fmt.Sprintf("Package %s is installed (query only, no changes)", name))
+			default:
+				changes = append(changes, fmt.Sprintf("Package %s is not installed (query only, no changes)", name))
+			}
+			continue
+		}
+
+		// pkgWillChange is scoped to this package: an earlier package needing
+		// a change must not suppress the plan entries of the packages after it.
+		pkgWillChange := !statusKnown // can't check → assume change needed
+		if pkgWillChange {
+			changes = append(changes, fmt.Sprintf("Assume change needed for package %s (status check failed)", name))
+		} else {
 			switch state {
 			case "present":
 				if !installed {
 					changes = append(changes, fmt.Sprintf("Install package %s", name))
-					willChange = true
+					pkgWillChange = true
 				}
 			case "absent":
 				if installed {
 					changes = append(changes, fmt.Sprintf("Remove package %s", name))
-					willChange = true
+					pkgWillChange = true
 				}
 			case "latest":
-				// For "latest", we always assume we might need to upgrade
-				changes = append(changes, fmt.Sprintf("Ensure package %s is at latest version", name))
-				willChange = true
+				// Version comparison is package-manager-specific; plan the
+				// conservative action — Apply reports the actual outcome.
+				if !installed {
+					changes = append(changes, fmt.Sprintf("Install package %s", name))
+				} else {
+					changes = append(changes, fmt.Sprintf("Upgrade package %s to latest version", name))
+				}
+				pkgWillChange = true
 			}
 		}
 
-		if !willChange {
-			switch state {
-			case "present":
-				changes = append(changes, fmt.Sprintf("Ensure package %s is installed", name))
-			case "absent":
-				changes = append(changes, fmt.Sprintf("Ensure package %s is removed", name))
-			case "latest":
-				changes = append(changes, fmt.Sprintf("Ensure package %s is at latest version", name))
-			}
+		if pkgWillChange {
+			willChange = true
+			continue
+		}
+
+		switch state {
+		case "present":
+			changes = append(changes, fmt.Sprintf("Ensure package %s is installed", name))
+		case "absent":
+			changes = append(changes, fmt.Sprintf("Ensure package %s is removed", name))
+		case "latest":
+			changes = append(changes, fmt.Sprintf("Ensure package %s is at latest version", name))
 		}
 	}
 
@@ -399,7 +380,6 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 	if err != nil {
 		return nil, err
 	}
-
 
 	// Refresh the package manager cache before any check or install
 	// (update_cache: true). Only Apply does this — Plan must stay read-only.
@@ -498,7 +478,14 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 					results = append(results, fmt.Sprintf("Installed packages: %s", strings.Join(toInstall, ", ")))
 				}
 				for _, name := range toUpgrade {
-					_, _ = p.upgradePackage(ctx, hostCtx.Connection, packageManager, name, globalOptions, hostCtx.Escalation)
+					upgraded, err := p.upgradePackage(ctx, hostCtx.Connection, packageManager, name, globalOptions, hostCtx.Escalation)
+					if err != nil {
+						return nil, fmt.Errorf("failed to upgrade package %s: %w", name, err)
+					}
+					if upgraded {
+						changed = true
+						results = append(results, fmt.Sprintf("Upgraded package %s", name))
+					}
 				}
 			}
 		}
@@ -561,7 +548,7 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 
 		if pkgChanged {
 			changed = true
-			results = append(results, fmt.Sprintf("Package %s %s", name, state))
+			results = append(results, fmt.Sprintf("Package %s now %s", name, state))
 		}
 	}
 
@@ -742,11 +729,7 @@ func (p *PackageModule) upgradePackage(ctx context.Context, conn connector.Conne
 
 	res, err := escalatedExecute(ctx, conn, cmd, &escConfig)
 	if err != nil {
-		// Checks if failure is just "already latest"
-		// Since we check installed before calling upgrade, this might be redundant or fail if not installed
-		// Upgrade logic for some PMs installs if missing.
-		// We could be stricter here.
-		return false, nil // Assume success or no-op
+		return false, fmt.Errorf("failed to upgrade package: %w", err)
 	}
 
 	// Check stderr for "already latest"
@@ -821,6 +804,9 @@ func groupPackagesByState(packagesList []any, defaultState string) map[string][]
 
 // batchCheckInstalled checks installation status for all packages in one
 // command per package manager. Returns a map of package name → installed.
+// Package names are matched exactly (never by substring) so sibling packages
+// sharing a name prefix cannot flip each other's status, and every requested
+// name gets an entry — absent from the listing means not installed.
 func (p *PackageModule) batchCheckInstalled(ctx context.Context, conn connector.Connection, packageManager string, names []string) (map[string]bool, error) {
 	statuses := make(map[string]bool)
 	if len(names) == 0 {
@@ -834,15 +820,16 @@ func (p *PackageModule) batchCheckInstalled(ctx context.Context, conn connector.
 	switch packageManager {
 	case "apt":
 		cmd = fmt.Sprintf("dpkg-query -W -f='${Package} ${Status}\\n' %s 2>/dev/null || true", joined)
-	case "yum", "dnf":
-		cmd = fmt.Sprintf("rpm -q %s 2>/dev/null || true", joined)
+	case "yum", "dnf", "zypper":
+		// rpm -q prints exactly one line per installed package; missing
+		// packages only report on stderr, so stdout is an exact name listing.
+		cmd = fmt.Sprintf("rpm -q --qf '%%{NAME}\\n' %s 2>/dev/null || true", joined)
 	case "pacman":
 		cmd = fmt.Sprintf("pacman -Q %s 2>/dev/null || true", joined)
-	case "zypper":
-		cmd = fmt.Sprintf("zypper search --installed-only %s 2>/dev/null || true", joined)
-	case "brew":
-		cmd = fmt.Sprintf("brew list %s 2>/dev/null || true", joined)
 	default:
+		// No exact batched listing for other managers (e.g. `brew list <names>`
+		// prints owned files, not names): fall back to the same per-package
+		// check Plan uses so batched and unbatched runs agree.
 		for _, name := range names {
 			installed, err := p.isPackageInstalled(ctx, conn, packageManager, name)
 			if err == nil {
@@ -863,27 +850,33 @@ func (p *PackageModule) batchCheckInstalled(ctx context.Context, conn connector.
 		return statuses, nil
 	}
 
-	output := res.Stdout
+	lines := strings.Split(res.Stdout, "\n")
 	for _, name := range names {
-		found := false
-		for _, line := range strings.Split(output, "\n") {
-			if strings.Contains(line, name) {
-				found = true
-				lower := strings.ToLower(line)
-				if strings.Contains(lower, "install ok installed") ||
-					(strings.Contains(lower, "installed") && !strings.Contains(lower, "not installed") &&
-						!strings.Contains(lower, "no packages found") && !strings.Contains(lower, "not found")) {
-					statuses[name] = true
+		installed := false
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			switch packageManager {
+			case "apt":
+				// Line format: "<name> <dpkg status>"
+				if fields := strings.SplitN(line, " ", 2); len(fields) == 2 && fields[0] == name && strings.TrimSpace(fields[1]) == "install ok installed" {
+					installed = true
 				}
-				break
+			case "yum", "dnf", "zypper":
+				// Line format: "<name>" (rpm --qf '%{NAME}')
+				if line == name {
+					installed = true
+				}
+			case "pacman":
+				// Line format: "<name> <version>"
+				if fields := strings.Fields(line); len(fields) > 0 && fields[0] == name {
+					installed = true
+				}
 			}
 		}
-		if !found {
-			statuses[name] = false
-		}
-		if _, exists := statuses[name]; !exists {
-			statuses[name] = false
-		}
+		statuses[name] = installed
 	}
 
 	return statuses, nil

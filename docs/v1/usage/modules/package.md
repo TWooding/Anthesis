@@ -48,7 +48,7 @@ All states return the following fields in the step's registered variable (via `r
 | Field | Type | Description |
 |-------|------|-------------|
 | `package_manager` | string | The detected or specified package manager |
-| `results` | []string | List of action messages (e.g. "Package nginx present") |
+| `results` | []string | List of action messages (e.g. "Package nginx now present") |
 | `packages_status` | map[string]bool | Per-package installation status (`true` = installed, `false` = not installed) |
 
 Use `query` with `register` + `when` for conditional logic:
@@ -115,7 +115,7 @@ Set `batch: true` to group packages by state and run one command per group inste
     update_cache: true
 ```
 
-With `batch: true`, all 6 packages are checked in a single `dpkg-query` command and installed in a single `apt-get install -y pkg1 pkg2 pkg3...` command — 2 round trips instead of 12.
+With `batch: true`, all 6 packages are checked in a single `dpkg-query` command and installed in a single `apt-get install -y pkg1 pkg2 pkg3...` command — 2 round trips instead of 12. Batched checks match package names exactly (a plan for `nginx` is not satisfied by an installed `nginx-light`), and `plan` lists an entry for every package in the list, matching what `apply` reports.
 
 ## Advanced Package Management
 
