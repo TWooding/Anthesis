@@ -129,8 +129,6 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*module.PlanResu
 		}
 		// Normalize path separators for remote systems
 		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
-		// Normalize path separators for remote systems
-		effectiveDest = strings.ReplaceAll(effectiveDest, "\\", "/")
 
 		// Get remote metadata for idempotency check
 		remoteMetadata, _ := t.getRemoteMetadata(ctx, hostCtx.Connection, effectiveDest)
@@ -191,57 +189,19 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*module.PlanResu
 			willChange = true
 		}
 
-		// Check permissions and ownership
-		if cfg.Mode != "" {
-			currentMode := ""
-			if remoteMetadata != nil {
-				currentMode = remoteMetadata.mode
+		// Mode/ownership promises mirror what Apply performs: Unix-like
+		// connections only (see setPermissionsAndOwnership) and only the
+		// fields the user specified.
+		if !isWinRMConn(hostCtx.Connection) {
+			modeMsg, ownerMsg, metadataChange := planMetadataEntries(cfg, effectiveDest, remoteMetadata, info.IsDir())
+			if modeMsg != "" {
+				changes = append(changes, modeMsg)
 			}
-
-			// Normalize desired mode for comparison (octal, no leading zero or matching length)
-			desired := strings.TrimPrefix(cfg.Mode, "0")
-			actual := strings.TrimPrefix(currentMode, "0")
-
-			if actual != desired {
-				msg := fmt.Sprintf("Set permissions for %s to %s", effectiveDest, cfg.Mode)
-				if cfg.Recursive && info.IsDir() {
-					msg = fmt.Sprintf("Set permissions for %s to %s recursively", effectiveDest, cfg.Mode)
-				}
-				changes = append(changes, msg)
-				if !willChange {
-					willChange = true
-				}
+			if ownerMsg != "" {
+				changes = append(changes, ownerMsg)
 			}
-		}
-
-		if cfg.Owner != "" || cfg.Group != "" {
-			currentOwner := ""
-			currentGroup := ""
-			if remoteMetadata != nil {
-				currentOwner = remoteMetadata.owner
-				currentGroup = remoteMetadata.group
-			}
-
-			ownerChanged := cfg.Owner != "" && currentOwner != cfg.Owner
-			groupChanged := cfg.Group != "" && currentGroup != cfg.Group
-
-			if ownerChanged || groupChanged {
-				ownerDetail := cfg.Owner
-				if cfg.Group != "" {
-					if cfg.Owner != "" {
-						ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
-					} else {
-						ownerDetail = fmt.Sprintf(":%s", cfg.Group)
-					}
-				}
-				msg := fmt.Sprintf("Set ownership for %s to %s", effectiveDest, ownerDetail)
-				if cfg.Recursive && info.IsDir() {
-					msg = fmt.Sprintf("Set ownership for %s to %s recursively", effectiveDest, ownerDetail)
-				}
-				changes = append(changes, msg)
-				if !willChange {
-					willChange = true
-				}
+			if metadataChange {
+				willChange = true
 			}
 		}
 	}
@@ -293,6 +253,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 
 	transferred := false
 	metadataChanged := false
+	var changes []string
 
 	for _, match := range matches {
 		info, err := os.Stat(match)
@@ -361,6 +322,11 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 				return nil, fmt.Errorf("failed to transfer file: %w", err)
 			}
 			transferred = true
+			if info.IsDir() {
+				changes = append(changes, fmt.Sprintf("Synced directory %s to %s", match, effectiveDest))
+			} else {
+				changes = append(changes, fmt.Sprintf("Transferred %s to %s", match, effectiveDest))
+			}
 		}
 
 		// Set permissions and ownership if specified (Unix only)
@@ -378,6 +344,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 				}
 				if changed {
 					metadataChanged = true
+					changes = append(changes, fmt.Sprintf("Updated permissions/ownership for %s", effectiveDest))
 				}
 			}
 		}
@@ -393,6 +360,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 	return &module.ApplyResult{
 		Changed: transferred || metadataChanged,
 		Message: message,
+		Changes: changes,
 		Details: map[string]any{
 			"src":   cfg.Src,
 			"dest":  cfg.Dest,
@@ -486,7 +454,10 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 	// Set ownership (Unix only)
 	if cfg.Owner != "" || cfg.Group != "" {
 		needsUpdate := true
-		if current != nil && !cfg.Recursive {
+		if current != nil {
+			// Compare the top-level entry even when recursive: a recursive
+			// chown that already ran leaves it matching, so re-running would
+			// report a change Plan does not predict.
 			ownerMatch := cfg.Owner == "" || current.owner == cfg.Owner
 			groupMatch := cfg.Group == "" || current.group == cfg.Group
 			if ownerMatch && groupMatch {
@@ -521,6 +492,63 @@ func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn co
 	}
 
 	return changed, nil
+}
+
+// planMetadataEntries describes the mode/ownership work Plan should promise
+// for dest, using the same comparisons as setPermissionsAndOwnership: only
+// fields the user specified are compared, and unknown current metadata
+// (nil) assumes a change is needed.
+func planMetadataEntries(cfg *TransferConfig, dest string, current *remoteFileMetadata, isDir bool) (modeMsg, ownerMsg string, willChange bool) {
+	if cfg.Mode != "" {
+		currentMode := ""
+		if current != nil {
+			currentMode = current.mode
+		}
+
+		// Normalize desired mode for comparison (octal, no leading zero or matching length)
+		desired := strings.TrimPrefix(cfg.Mode, "0")
+		actual := strings.TrimPrefix(currentMode, "0")
+
+		if actual != desired {
+			msg := fmt.Sprintf("Set permissions for %s to %s", dest, cfg.Mode)
+			if cfg.Recursive && isDir {
+				msg = fmt.Sprintf("Set permissions for %s to %s recursively", dest, cfg.Mode)
+			}
+			modeMsg = msg
+			willChange = true
+		}
+	}
+
+	if cfg.Owner != "" || cfg.Group != "" {
+		currentOwner := ""
+		currentGroup := ""
+		if current != nil {
+			currentOwner = current.owner
+			currentGroup = current.group
+		}
+
+		ownerChanged := cfg.Owner != "" && currentOwner != cfg.Owner
+		groupChanged := cfg.Group != "" && currentGroup != cfg.Group
+
+		if ownerChanged || groupChanged {
+			ownerDetail := cfg.Owner
+			if cfg.Group != "" {
+				if cfg.Owner != "" {
+					ownerDetail = fmt.Sprintf("%s:%s", cfg.Owner, cfg.Group)
+				} else {
+					ownerDetail = fmt.Sprintf(":%s", cfg.Group)
+				}
+			}
+			msg := fmt.Sprintf("Set ownership for %s to %s", dest, ownerDetail)
+			if cfg.Recursive && isDir {
+				msg = fmt.Sprintf("Set ownership for %s to %s recursively", dest, ownerDetail)
+			}
+			ownerMsg = msg
+			willChange = true
+		}
+	}
+
+	return modeMsg, ownerMsg, willChange
 }
 
 func (t *TransferModule) getRemoteMetadata(ctx context.Context, conn connector.Connection, path string) (*remoteFileMetadata, error) {
