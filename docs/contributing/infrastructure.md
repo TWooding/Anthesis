@@ -88,6 +88,12 @@ type Module interface {
 
 Modules are registered with a `Registry` (also in `internal/module/module.go`) and looked up by name at execution time.
 
+### Module code boundaries
+
+Each file in `internal/module/builtin/` that implements a module contains only that module's logic: its config types, `Validate`/`Plan`/`Apply`, and functions specific to it. Shared or general-purpose logic — command execution (`escalatedExecute`, `runCommandResult`), connection-type checks (`isWinRMConn`), quoting (`shellQuote`, `psQuote`, `cmdQuote`), mode parsing, error formatting, and generic collection helpers — lives in `helpers.go`. Modules never import concrete connectors such as `internal/winrm` or `internal/ssh`; when behavior depends on the connection type, the check belongs in a helper.
+
+Shared test doubles (`fakeConn`, `fakeManager`, and the recording connections) live in `fakes_test.go`, so module test files contain only tests.
+
 ## Configuration Precedence
 
 1. Command-line flags (highest)
