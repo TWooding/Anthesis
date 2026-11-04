@@ -2,12 +2,14 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/twooding/anthesis/internal/connector"
+	"github.com/twooding/anthesis/internal/logger"
 )
 
 func TestCopyModule_Validate(t *testing.T) {
@@ -126,4 +128,132 @@ func TestPosixCopyHandler_FileExists(t *testing.T) {
 	// Test the command format (not executing against a real host)
 	// Verify the handler can be instantiated and has the right type
 	assert.NotNil(t, h)
+}
+
+func newCopyModuleFor(conn connector.Connection) *CopyModule {
+	return NewCopyModule(&fakeManager{conn: conn}, logger.New())
+}
+
+func TestCopyModulePlan_ModeOwnerAlignment(t *testing.T) {
+	tests := []struct {
+		name       string
+		config     map[string]any
+		responses  []fakeResponse
+		wantWill   bool
+		wantChange []string
+	}{
+		{
+			name: "dest exists with matching mode and owner",
+			config: map[string]any{
+				"_host": "dev", "src": "/tmp/src.txt", "dest": "/opt/dst.txt",
+				"mode": "0644", "owner": "root",
+			},
+			responses: []fakeResponse{
+				{contains: "test -e", result: &connector.CommandResult{ExitCode: 0}},
+				{contains: "%a", result: &connector.CommandResult{ExitCode: 0, Stdout: "644"}},
+				{contains: "%U %G", result: &connector.CommandResult{ExitCode: 0, Stdout: "root root"}},
+			},
+			wantWill:   false,
+			wantChange: []string{"Copy /tmp/src.txt to /opt/dst.txt (already exists)"},
+		},
+		{
+			name: "dest exists with different mode only",
+			config: map[string]any{
+				"_host": "dev", "src": "/tmp/src.txt", "dest": "/opt/dst.txt",
+				"mode": "0644", "owner": "root",
+			},
+			responses: []fakeResponse{
+				{contains: "test -e", result: &connector.CommandResult{ExitCode: 0}},
+				{contains: "%a", result: &connector.CommandResult{ExitCode: 0, Stdout: "600"}},
+				{contains: "%U %G", result: &connector.CommandResult{ExitCode: 0, Stdout: "root root"}},
+			},
+			wantWill:   true,
+			wantChange: []string{"Set permissions to 0644 on /opt/dst.txt"},
+		},
+		{
+			name: "dest exists with different owner only",
+			config: map[string]any{
+				"_host": "dev", "src": "/tmp/src.txt", "dest": "/opt/dst.txt",
+				"owner": "app",
+			},
+			responses: []fakeResponse{
+				{contains: "test -e", result: &connector.CommandResult{ExitCode: 0}},
+				{contains: "%U %G", result: &connector.CommandResult{ExitCode: 0, Stdout: "root root"}},
+			},
+			wantWill:   true,
+			wantChange: []string{"Set owner to app: on /opt/dst.txt"},
+		},
+		{
+			name: "dest missing promises copy and permissions",
+			config: map[string]any{
+				"_host": "dev", "src": "/tmp/src.txt", "dest": "/opt/dst.txt",
+				"mode": "0644",
+			},
+			responses: []fakeResponse{
+				{contains: "test -e", result: &connector.CommandResult{ExitCode: 1}},
+			},
+			wantWill: true,
+			wantChange: []string{
+				"Copy /tmp/src.txt to /opt/dst.txt",
+				"Set permissions to 0644 on /opt/dst.txt",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := &fakeConn{responses: tt.responses}
+			plan, err := newCopyModuleFor(conn).Plan(context.Background(), tt.config)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantWill, plan.WillChange)
+			assert.Equal(t, tt.wantChange, plan.Changes)
+		})
+	}
+}
+
+func TestCopyModuleApply_ExistingDestAppliesOnlyPermissionChange(t *testing.T) {
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "test -e", result: &connector.CommandResult{ExitCode: 0}},
+		{contains: "%a", result: &connector.CommandResult{ExitCode: 0, Stdout: "600"}},
+		{contains: "%U %G", result: &connector.CommandResult{ExitCode: 0, Stdout: "root root"}},
+		{contains: "cp ", result: &connector.CommandResult{ExitCode: 0}},
+		{contains: "chmod", result: &connector.CommandResult{ExitCode: 0}},
+	}}
+
+	result, err := newCopyModuleFor(conn).Apply(context.Background(), map[string]any{
+		"_host": "dev", "src": "/tmp/src.txt", "dest": "/opt/dst.txt",
+		"mode": "0644", "owner": "root",
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.Changed)
+	assert.Equal(t, []string{"Set permissions to 0644 on /opt/dst.txt"}, result.Changes)
+	assert.NotContains(t, result.Message, "Copied")
+}
+
+func TestCopyModulePlan_WindowsDoesNotPromisePermissions(t *testing.T) {
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "Test-Path", result: &connector.CommandResult{ExitCode: 0, Stdout: "True"}},
+	}}
+
+	plan, err := newCopyModuleFor(conn).Plan(context.Background(), map[string]any{
+		"_host": "dev", "_host_os_family": "windows",
+		"src": `C:\src.txt`, "dest": `C:\dst.txt`, "mode": "0644",
+	})
+
+	require.NoError(t, err)
+	assert.False(t, plan.WillChange)
+	assert.Equal(t, []string{`Copy C:\src.txt to C:\dst.txt (already exists)`}, plan.Changes)
+}
+
+func TestCopyModuleApply_GlobResolutionErrorPropagates(t *testing.T) {
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "for f in", err: errors.New("connection lost")},
+	}}
+
+	_, err := newCopyModuleFor(conn).Apply(context.Background(), map[string]any{
+		"_host": "dev", "src": "/tmp/*.log", "dest": "/opt/",
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to resolve source glob")
 }

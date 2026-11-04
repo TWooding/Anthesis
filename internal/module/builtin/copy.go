@@ -99,8 +99,16 @@ func (c *CopyModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 	h := c.getHandler(ctx, config)
 	sources, err := h.resolveGlobs(ctx, hostCtx.Connection, cfg.Src)
 	if err != nil {
+		// Plan is best-effort and read-only: fall back to the literal pattern
+		// and assume a change rather than failing the plan.
+		c.logger.Warn("Failed to resolve source glob during plan; assuming change", "src", cfg.Src, "error", err)
 		sources = []string{cfg.Src}
 	}
+
+	// Windows copy handlers cannot apply octal modes (setPermissions is a
+	// no-op there), so only promise permission changes on non-Windows targets.
+	// When the OS family is unknown, keep promising them.
+	modeApplicable := !isWindows(hostCtx.OSFamily)
 
 	changes := []string{}
 	willChange := false
@@ -115,18 +123,48 @@ func (c *CopyModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 		if !exists || cfg.Force {
 			changes = append(changes, fmt.Sprintf("Copy %s to %s", src, destPath))
 			willChange = true
-		} else {
+			if cfg.Mode != "" && modeApplicable {
+				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfg.Mode, destPath))
+				willChange = true
+			}
+			if cfg.Owner != "" {
+				changes = append(changes, fmt.Sprintf("Set owner to %s:%s on %s", cfg.Owner, cfg.Group, destPath))
+				willChange = true
+			}
+			continue
+		}
+
+		// Dest exists and force is false: mirror Apply's idempotency check so
+		// plan and apply agree on whether mode/owner work is needed.
+		modeNeedsUpdate := false
+		if cfg.Mode != "" && modeApplicable {
+			currentMode, _ := h.getCurrentMode(ctx, hostCtx.Connection, destPath)
+			normalizedCurrent, _ := normalizeModeForCompare(currentMode)
+			normalizedDesired, _ := normalizeModeForCompare(cfg.Mode)
+			if normalizedCurrent != normalizedDesired {
+				modeNeedsUpdate = true
+			}
+		}
+
+		ownerNeedsUpdate := false
+		if cfg.Owner != "" {
+			currentOwner, currentGroup, _ := h.getCurrentOwner(ctx, hostCtx.Connection, destPath)
+			if cfg.Owner != currentOwner || (cfg.Group != "" && cfg.Group != currentGroup) {
+				ownerNeedsUpdate = true
+			}
+		}
+
+		if modeNeedsUpdate {
+			changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfg.Mode, destPath))
+			willChange = true
+		}
+		if ownerNeedsUpdate {
+			changes = append(changes, fmt.Sprintf("Set owner to %s:%s on %s", cfg.Owner, cfg.Group, destPath))
+			willChange = true
+		}
+		if !modeNeedsUpdate && !ownerNeedsUpdate {
 			changes = append(changes, fmt.Sprintf("Copy %s to %s (already exists)", src, destPath))
 		}
-	}
-
-	if cfg.Mode != "" {
-		changes = append(changes, fmt.Sprintf("Set permissions to %s", cfg.Mode))
-		willChange = true
-	}
-	if cfg.Owner != "" {
-		changes = append(changes, fmt.Sprintf("Set owner to %s", cfg.Owner))
-		willChange = true
 	}
 
 	return &module.PlanResult{
@@ -154,7 +192,9 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 
 	sources, err := h.resolveGlobs(ctx, hostCtx.Connection, cfg.Src)
 	if err != nil {
-		sources = []string{cfg.Src}
+		// A glob-resolution failure is a real error: proceeding with the
+		// literal pattern would report a clean no-change for broken sources.
+		return nil, fmt.Errorf("failed to resolve source glob: %w", err)
 	}
 
 	if len(sources) == 0 {
@@ -170,6 +210,9 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 
 	changed := false
 	var results []string
+	// Windows copy handlers cannot apply octal modes (setPermissions is a
+	// no-op there); mirror Plan and never treat mode as pending work there.
+	modeApplicable := !isWindows(hostCtx.OSFamily)
 
 	for _, src := range sources {
 		destPath := cfg.Dest
@@ -177,12 +220,15 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 			destPath = cfg.Dest + path.Base(src)
 		}
 
-		// Idempotency check: skip if dest exists and force is false
+		// Idempotency check: when dest exists and force is false, reconcile
+		// mode/owner only (mirroring Plan) and skip the copy itself.
+		applyPerms := false
+		applyOwner := false
 		exists, _ := h.fileExists(ctx, hostCtx.Connection, destPath)
 		if exists && !cfg.Force {
 			// Check if mode needs updating
 			modeNeedsUpdate := false
-			if cfg.Mode != "" {
+			if cfg.Mode != "" && modeApplicable {
 				currentMode, _ := h.getCurrentMode(ctx, hostCtx.Connection, destPath)
 				normalizedCurrent, _ := normalizeModeForCompare(currentMode)
 				normalizedDesired, _ := normalizeModeForCompare(cfg.Mode)
@@ -204,20 +250,24 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 				results = append(results, fmt.Sprintf("%s already exists at %s", src, destPath))
 				continue
 			}
+			applyPerms = modeNeedsUpdate
+			applyOwner = ownerNeedsUpdate
+		} else {
+			// Perform the copy
+			copyChanged, err := h.copyFile(ctx, hostCtx.Connection, src, destPath, cfg.Recursive, cfg.Force)
+			if err != nil {
+				return nil, fmt.Errorf("failed to copy %s to %s: %w", src, destPath, err)
+			}
+			if copyChanged {
+				changed = true
+				results = append(results, fmt.Sprintf("Copied %s to %s", src, destPath))
+			}
+			applyPerms = cfg.Mode != "" && modeApplicable
+			applyOwner = cfg.Owner != ""
 		}
 
-		// Perform the copy
-		copyChanged, err := h.copyFile(ctx, hostCtx.Connection, src, destPath, cfg.Recursive, cfg.Force)
-		if err != nil {
-			return nil, fmt.Errorf("failed to copy %s to %s: %w", src, destPath, err)
-		}
-		if copyChanged {
-			changed = true
-			results = append(results, fmt.Sprintf("Copied %s to %s", src, destPath))
-		}
-
-		// Apply permissions if specified
-		if cfg.Mode != "" {
+		// Apply permissions if needed
+		if applyPerms {
 			modeChanged, err := h.setPermissions(ctx, hostCtx.Connection, destPath, cfg.Mode, cfg.Recursive)
 			if err != nil {
 				return nil, fmt.Errorf("failed to set permissions on %s: %w", destPath, err)
@@ -228,8 +278,8 @@ func (c *CopyModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 			}
 		}
 
-		// Apply ownership if specified
-		if cfg.Owner != "" {
+		// Apply ownership if needed
+		if applyOwner {
 			ownerChanged, err := h.setOwnership(ctx, hostCtx.Connection, destPath, cfg.Owner, cfg.Group, cfg.Recursive)
 			if err != nil {
 				return nil, fmt.Errorf("failed to set ownership on %s: %w", destPath, err)
