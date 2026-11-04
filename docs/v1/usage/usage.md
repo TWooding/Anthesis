@@ -54,10 +54,10 @@ Configuration overrides:
 - Edit `/etc/default/anthesis` on Debian/Ubuntu-based systems
 - Or edit `/etc/sysconfig/anthesis` on RHEL/Fedora-based systems
 
-The default service runs web mode using:
+The default service runs web mode; the unit passes these values to `anthesis web` as `--config`, `--port`, and `--db`:
 
 - `ANTHESIS_CONFIG=/var/lib/anthesis/.anthesis.yaml`
-- `ANTHESIS_PORT=8080`
+- `ANTHESIS_WEB_PORT=8080`
 - `ANTHESIS_DB=/var/lib/anthesis/anthesis.db`
 
 See the [Environment Variables Reference](environment-variables.md) for a full list of available settings.
@@ -72,7 +72,7 @@ See the [Syntax Guide](syntax/index.md) for detailed instructions on creating pl
 
 ```bash
 
-# Apply the playbook
+# Apply the playbook (add -v to see debug-level output, such as debug module messages)
 anthesis apply playbook.yaml --inventories inventory.yaml
 ```
 
@@ -84,16 +84,20 @@ anthesis apply playbook.yaml --inventories inventory.yaml
 
 All commands support these global flags:
 
-- `-v, --verbose`: Enable verbose output
+- `-v, --verbose`: Enable verbose output (sets the log level to `debug`)
 - `--config string`: Config file path (default: `~/.anthesis/anthesis.yaml`)
-- `--inventories string`: Path to inventories file
+- `-i, --inventories string`: Path to an inventories file
+- `-V, --version`: Print version information (root command only)
 
 ### `anthesis apply [playbook]`
 
 Apply a playbook to target infrastructure. The playbook file can contain both inventory and playbook definitions in a single YAML file using document separators (`---`).
 
 **Flags:**
-- `--inventory string`: Specify inventory file to use (optional if inventories are defined in the playbook file)
+- `--become`: Escalate privileges by default for steps without an explicit `as` declaration
+- `--become-user string`: Default target user for steps without an explicit `as` declaration (requires sudo rights)
+
+Use the global `-i, --inventories` flag to supply an inventory file; it is optional if the playbook file contains its own inventory documents.
 
 **Examples:**
 ```bash
@@ -101,7 +105,10 @@ Apply a playbook to target infrastructure. The playbook file can contain both in
 anthesis apply webserver.yaml
 
 # Use specific inventory
-anthesis apply webserver.yaml --inventory production.yaml
+anthesis apply webserver.yaml --inventories production.yaml
+
+# Escalate privileges for steps without an explicit 'as'
+anthesis apply webserver.yaml -i production.yaml --become
 
 # Apply a mixed configuration file (inventory + playbook)
 anthesis apply deploy.yaml
@@ -110,6 +117,8 @@ anthesis apply deploy.yaml
 ### `anthesis plan [playbook]`
 
 Generate and display an execution plan without applying changes. This command connects to target hosts, checks current state, and calculates exactly what changes will be performed. Supports mixed configuration files containing both inventories and playbooks.
+
+Accepts the same `--become` and `--become-user` flags as `apply`.
 
 **Examples:**
 ```bash
@@ -125,7 +134,7 @@ anthesis plan deploy.yaml
 
 ### `anthesis agent`
 
-Run Anthesis in "Pull Mode" as a long-running agent. The agent periodically fetches a playbook from a source (URL or file) and applies it if changes are detected.
+Run Anthesis in "Pull Mode" as a long-running agent. The agent fetches the source (a local file or an HTTP(S) URL) immediately on start and then once per interval. Each run loads any inventory documents bundled in the source, plans the playbook, and applies it only if the plan reports changes for at least one host. A planning error on any host aborts that run without applying.
 
 **Flags:**
 - `--source string`: Source URL or file path for the playbook (required)
@@ -140,15 +149,13 @@ anthesis agent --source /etc/anthesis/site.yaml --interval 1m
 anthesis agent --source https://config-repo.corp/webserver.yaml --interval 10m
 ```
 
-#### Agent vs CLI Distinction
+#### Agent and CLI
 
-When the agent is active, it serves as the **authority for operations**, autonomously managing the execution of playbooks based on the configured source and polling interval. The agent ensures continuous compliance and automated updates without manual intervention.
-
-In contrast, the CLI is designed for **manual operations** and ad-hoc executions. When using the CLI to perform operations, it should treat the agent's state as the **source of truth** to maintain consistency, prevent conflicts, and ensure that manual changes align with the agent's automated processes.
+The agent and the CLI run independently: there is no locking or state shared between them. If a host is managed by an agent, any manual `anthesis apply` against it should use the same playbook source, or the agent will revert the change on its next run.
 
 ### `anthesis inventories`
 
-Manage multiple inventories and host discovery.
+Inspect and validate the inventories loaded via `--inventories` (or bundled in a playbook file).
 
 #### `anthesis inventories list [inventory-name]`
 
@@ -172,6 +179,16 @@ List groups in a specific inventory.
 anthesis inventories groups production
 ```
 
+#### `anthesis inventories validate [inventory-name]`
+
+Parse an inventory (or all loaded inventories) and report validation errors and warnings, such as unused `except` keys in host ranges.
+
+**Examples:**
+```bash
+anthesis inventories validate -i inventories.yaml
+anthesis inventories validate production -i inventories.yaml
+```
+
 #### `anthesis inventories list-all`
 
 List all loaded inventories with their metadata.
@@ -186,7 +203,8 @@ anthesis inventories list-all
 Start the web UI server for management and monitoring.
 
 **Flags:**
-- `-p, --port string`: Port to run the web server on (default: "8080")
+- `-p, --port string`: Port to run the web server on (default: `ANTHESIS_WEB_PORT`, else "8080")
+- `-d, --db string`: Path to the SQLite database file (default: `~/.anthesis/anthesis.db`; also settable via `ANTHESIS_DB`)
 
 **Examples:**
 ```bash
@@ -222,36 +240,59 @@ Anthesis can be configured through multiple sources (in order of precedence):
 ### Configuration File
 
 Anthesis stores its configuration, database, and other persistent state in
-`~/.anthesis/` — nothing is written to the working directory. Create or edit
-`~/.anthesis/anthesis.yaml`:
+`~/.anthesis/` — nothing is read from or written to the working directory. The
+config file is located by `--config`, then `ANTHESIS_CONFIG`, then
+`~/.anthesis/anthesis.yaml`. If it does not exist, it is created (mode `0600`)
+with defaults and freshly generated `web.session_secret` and
+`security.credential_secret` values.
+
+Supported keys and their defaults:
 
 ```yaml
-log_level: info
-max_parallel: 10
-timeout: 300
+log_level: info          # debug, info, warn, error
+verbose: false
+max_parallel: 10         # max hosts executing a step concurrently; a playbook's `parallel` overrides it
+inventories: ""          # default inventories file (same as --inventories)
 
-registry:
-  default_source: "registry.anthesis"
-  cache_dir: "~/.anthesis/cache"
+connection:
+  ssh:
+    timeout: 30              # seconds
+    keep_alive: false
+    keep_alive_duration: 300 # seconds
+
+web:
+  session_secret: "<generated>"
+  session_timeout: 480       # minutes (0 = browser-session cookie)
+  inactivity_timeout: 30     # minutes (0 = disabled)
+  health_check:
+    interval: 120            # seconds
+  sso:
+    enabled: false
+    client_id: ""
+    client_secret: ""
+    auth_url: ""
+    token_url: ""
+    userinfo_url: ""
+    redirect_url: ""
+    scopes: ""               # comma-separated
 
 security:
-  vault:
-    provider: "hashicorp"
-    address: "https://vault.example.com"
-
-ssh:
-  default_user: "admin"
-  default_key_file: "~/.ssh/id_rsa"
-  connection_timeout: 30
+  credential_secret: "<generated>"  # encrypts credentials stored in the web database
+  disallow_local: false             # deny connections to localhost/local interface addresses, any connector
+  secure_cookies: true              # Secure flag on session cookies (requires HTTPS); generated configs set true, false if the key is omitted
 ```
 
 ### Environment Variables
 
+Nested keys map to environment variables by uppercasing and replacing `.` with `_`:
+
 ```bash
 export ANTHESIS_LOG_LEVEL=debug
 export ANTHESIS_MAX_PARALLEL=5
-export ANTHESIS_SSH_DEFAULT_USER=ubuntu
+export ANTHESIS_CONNECTION_SSH_TIMEOUT=60
 ```
+
+See the [Environment Variables Reference](environment-variables.md) for the full list.
 
 ## Examples
 
@@ -270,9 +311,9 @@ anthesis --verbose apply playbook.yaml
 Common issues:
 
 - **SSH Connection Failed** -- verify key permissions (`chmod 600`), test with `ssh user@host`, check that the SSH agent is running.
-- **Module Not Found** -- check spelling; available modules: debug, file, package, service, shell, transfer, user.
+- **Module Not Found** -- check spelling; available modules: debug, file, copy, package, service, shell, transfer, user, group, cron, firewall, sysctl, hostname, reboot.
 - **Permission Denied** -- ensure the inventory user has the required access on the target host.
-- **Playbook Validation Errors** -- validate YAML syntax and required fields (`apiVersion`, `kind`, `metadata.name`, `metadata.version`).
+- **Playbook Validation Errors** -- validate YAML syntax and required fields (`metadata.name`, `metadata.version`, non-empty `targets` and `steps`). `apiVersion` and `kind` are optional but must be `anthesis/v1` and `Playbook` when set; unknown fields are rejected.
 
 For persistent logging:
 
