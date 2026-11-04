@@ -55,6 +55,8 @@ type fileHandler interface {
 	checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error)
 	resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error)
 	ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
+	inspectSoftLink(ctx context.Context, conn connector.Connection, path string) (kind string, target string, err error)
+	inspectHardLink(ctx context.Context, conn connector.Connection, cfg *FileConfig) (kind string, err error)
 	ensureSoftLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 	ensureHardLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error)
 	isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error)
@@ -222,29 +224,46 @@ func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 					willChange = true
 				}
 			case "link":
-				changes = append(changes, fmt.Sprintf("Ensure symlink %s -> %s", cfgCopy.Path, cfgCopy.Src))
-				willChange = true
+				kind, currentTarget, inspErr := handler.inspectSoftLink(ctx, hostCtx.Connection, cfgCopy.Path)
+				if inspErr == nil && kind == "link" && currentTarget == cfgCopy.Src {
+					changes = append(changes, fmt.Sprintf("Symlink %s -> %s already in desired state", cfgCopy.Path, cfgCopy.Src))
+				} else {
+					changes = append(changes, fmt.Sprintf("Ensure symlink %s -> %s", cfgCopy.Path, cfgCopy.Src))
+					willChange = true
+				}
 			case "hard":
-				changes = append(changes, fmt.Sprintf("Ensure hard link %s => %s", cfgCopy.Path, cfgCopy.Src))
-				willChange = true
+				kind, inspErr := handler.inspectHardLink(ctx, hostCtx.Connection, &cfgCopy)
+				if inspErr == nil && kind == "linked" {
+					changes = append(changes, fmt.Sprintf("Hard link %s => %s already in desired state", cfgCopy.Path, cfgCopy.Src))
+				} else {
+					changes = append(changes, fmt.Sprintf("Ensure hard link %s => %s", cfgCopy.Path, cfgCopy.Src))
+					willChange = true
+				}
 			}
 		}
 
-		// Check permissions
-		if cfgCopy.Mode != "" {
-			currentNormalized, currentErr := normalizeModeForCompare(currentMode)
+		// Permissions and ownership are only meaningful when the path should exist;
+		// Apply skips them for state=absent, so Plan must too.
+		if cfgCopy.State != "absent" {
+			// Check permissions
+			if cfgCopy.Mode != "" {
+				currentNormalized, currentErr := normalizeModeForCompare(currentMode)
 
-			if currentErr != nil || desiredModeNormalized == "" || currentNormalized == "" || desiredModeNormalized != currentNormalized {
-				changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
-				willChange = true
+				if currentErr != nil || desiredModeNormalized == "" || currentNormalized == "" || desiredModeNormalized != currentNormalized {
+					changes = append(changes, fmt.Sprintf("Set permissions to %s on %s", cfgCopy.Mode, cfgCopy.Path))
+					willChange = true
+				}
 			}
-		}
 
-		// Check ownership
-		if desiredOwner != "" || desiredGroup != "" {
-			if currentOwner != desiredOwner || currentGroup != desiredGroup {
-				changes = append(changes, fmt.Sprintf("Set ownership to %s:%s on %s", desiredOwner, desiredGroup, cfgCopy.Path))
-				willChange = true
+			// Check ownership — only compare fields the user specified, matching
+			// Apply's setPermissions semantics (an unspecified owner/group is a wildcard).
+			if desiredOwner != "" || desiredGroup != "" {
+				ownerMatch := desiredOwner == "" || currentOwner == desiredOwner
+				groupMatch := desiredGroup == "" || currentGroup == desiredGroup
+				if !ownerMatch || !groupMatch {
+					changes = append(changes, fmt.Sprintf("Set ownership to %s:%s on %s", desiredOwner, desiredGroup, cfgCopy.Path))
+					willChange = true
+				}
 			}
 		}
 	}
@@ -339,8 +358,9 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 			message.WriteString(fmt.Sprintf("Path %s ensured absent", cfgCopy.Path))
 		}
 
-		// Set permissions and ownership
-		if cfgCopy.Mode != "" || cfgCopy.Owner != "" || cfgCopy.Group != "" {
+		// Set permissions and ownership — skipped for state=absent: the path was
+		// just removed, so chmod/chown on it can only fail.
+		if cfgCopy.State != "absent" && (cfgCopy.Mode != "" || cfgCopy.Owner != "" || cfgCopy.Group != "") {
 			permChanged, err := handler.setPermissions(ctx, hostCtx.Connection, &cfgCopy)
 			if err != nil {
 				return nil, err
@@ -517,19 +537,42 @@ func (h *posixFileHandler) isContentDifferent(ctx context.Context, conn connecto
 	return actualB64 != desiredB64, nil
 }
 
+// inspectSoftLink reports the current symlink state without modifying it, so
+// Plan and Apply share the same view. kind is "missing", "link", or "exists";
+// target is the current link target, populated only for "link".
+func (h *posixFileHandler) inspectSoftLink(ctx context.Context, conn connector.Connection, path string) (string, string, error) {
+	inspectCmd := fmt.Sprintf("if [ -L %s ]; then echo '__LINK__'; readlink %s; elif [ -e %s ]; then echo '__EXISTS__'; else echo '__MISSING__'; fi", shellQuote(path), shellQuote(path), shellQuote(path))
+	res, err := h.execute(ctx, conn, inspectCmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return "", "", fmt.Errorf("failed to inspect symlink state for %s: %s", path, getErrorMsg(res, err))
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	switch {
+	case output == "__MISSING__":
+		return "missing", "", nil
+	case strings.HasPrefix(output, "__LINK__"):
+		parts := strings.SplitN(output, "\n", 2)
+		if len(parts) == 2 {
+			return "link", strings.TrimSpace(parts[1]), nil
+		}
+		return "link", "", nil
+	default:
+		return "exists", "", nil
+	}
+}
+
 func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	if strings.TrimSpace(cfg.Src) == "" {
 		return false, fmt.Errorf("src is required when state is 'link'")
 	}
 
-	inspectCmd := fmt.Sprintf("if [ -L %s ]; then echo '__LINK__'; readlink %s; elif [ -e %s ]; then echo '__EXISTS__'; else echo '__MISSING__'; fi", shellQuote(cfg.Path), shellQuote(cfg.Path), shellQuote(cfg.Path))
-	res, err := h.execute(ctx, conn, inspectCmd)
-	if err != nil || res == nil || res.ExitCode != 0 {
-		return false, fmt.Errorf("failed to inspect symlink state for %s: %s", cfg.Path, getErrorMsg(res, err))
+	kind, currentTarget, err := h.inspectSoftLink(ctx, conn, cfg.Path)
+	if err != nil {
+		return false, err
 	}
 
-	output := strings.TrimSpace(res.Stdout)
-	if output == "__MISSING__" {
+	if kind == "missing" {
 		dir := path.Dir(cfg.Path)
 		mkdirCmd := fmt.Sprintf("mkdir -p %s", shellQuote(dir))
 		if res, err := h.execute(ctx, conn, mkdirCmd); err != nil || (res != nil && res.ExitCode != 0) {
@@ -542,12 +585,7 @@ func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn conne
 		return true, nil
 	}
 
-	if strings.HasPrefix(output, "__LINK__") {
-		parts := strings.SplitN(output, "\n", 2)
-		currentTarget := ""
-		if len(parts) == 2 {
-			currentTarget = strings.TrimSpace(parts[1])
-		}
+	if kind == "link" {
 		if currentTarget == cfg.Src {
 			return false, nil
 		}
@@ -570,6 +608,31 @@ func (h *posixFileHandler) ensureSoftLinkPresent(ctx context.Context, conn conne
 	return true, nil
 }
 
+// inspectHardLink reports the current hard-link state without modifying it,
+// so Plan and Apply share the same view. kind is "missing", "dir", "linked"
+// (path already hard-linked to cfg.Src), or "file" (exists, not linked).
+func (h *posixFileHandler) inspectHardLink(ctx context.Context, conn connector.Connection, cfg *FileConfig) (string, error) {
+	inspectCmd := fmt.Sprintf("if [ ! -e %s ]; then echo '__MISSING__'; elif [ -d %s ]; then echo '__DIR__'; else stat -c '%%d:%%i' %s; stat -c '%%d:%%i' %s; fi", shellQuote(cfg.Path), shellQuote(cfg.Path), shellQuote(cfg.Src), shellQuote(cfg.Path))
+	res, err := h.execute(ctx, conn, inspectCmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return "", fmt.Errorf("failed to inspect hard link state for %s: %s", cfg.Path, getErrorMsg(res, err))
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	switch output {
+	case "__MISSING__":
+		return "missing", nil
+	case "__DIR__":
+		return "dir", nil
+	}
+
+	lines := strings.Split(output, "\n")
+	if len(lines) >= 2 && strings.TrimSpace(lines[0]) == strings.TrimSpace(lines[1]) {
+		return "linked", nil
+	}
+	return "file", nil
+}
+
 func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	if strings.TrimSpace(cfg.Src) == "" {
 		return false, fmt.Errorf("src is required when state is 'hard'")
@@ -580,14 +643,12 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 		return false, fmt.Errorf("source path %s does not exist", cfg.Src)
 	}
 
-	inspectCmd := fmt.Sprintf("if [ ! -e %s ]; then echo '__MISSING__'; elif [ -d %s ]; then echo '__DIR__'; else stat -c '%%d:%%i' %s; stat -c '%%d:%%i' %s; fi", shellQuote(cfg.Path), shellQuote(cfg.Path), shellQuote(cfg.Src), shellQuote(cfg.Path))
-	res, err := h.execute(ctx, conn, inspectCmd)
-	if err != nil || res == nil || res.ExitCode != 0 {
-		return false, fmt.Errorf("failed to inspect hard link state for %s: %s", cfg.Path, getErrorMsg(res, err))
+	kind, err := h.inspectHardLink(ctx, conn, cfg)
+	if err != nil {
+		return false, err
 	}
 
-	output := strings.TrimSpace(res.Stdout)
-	if output == "__MISSING__" {
+	if kind == "missing" {
 		dir := path.Dir(cfg.Path)
 		mkdirCmd := fmt.Sprintf("mkdir -p %s", shellQuote(dir))
 		if res, err := h.execute(ctx, conn, mkdirCmd); err != nil || (res != nil && res.ExitCode != 0) {
@@ -600,7 +661,7 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 		return true, nil
 	}
 
-	if output == "__DIR__" {
+	if kind == "dir" {
 		if !cfg.Force {
 			return false, fmt.Errorf("path %s is a directory; set force: true to replace", cfg.Path)
 		}
@@ -611,13 +672,8 @@ func (h *posixFileHandler) ensureHardLinkPresent(ctx context.Context, conn conne
 		return true, nil
 	}
 
-	lines := strings.Split(output, "\n")
-	if len(lines) >= 2 {
-		srcInode := strings.TrimSpace(lines[0])
-		dstInode := strings.TrimSpace(lines[1])
-		if srcInode == dstInode {
-			return false, nil
-		}
+	if kind == "linked" {
+		return false, nil
 	}
 
 	if !cfg.Force {
@@ -655,8 +711,11 @@ func (h *posixFileHandler) ensureAbsent(ctx context.Context, conn connector.Conn
 		h.logger.Debug("Failed to check current state for removal", "path", cfg.Path, "error", err)
 		// Fallback to simple check if state check fails
 		cmd := fmt.Sprintf("test -e %s", shellQuote(cfg.Path))
-		res, _ := h.execute(ctx, conn, cmd)
-		exists = res != nil && res.ExitCode == 0
+		res, err := h.execute(ctx, conn, cmd)
+		if err != nil || res == nil {
+			return false, fmt.Errorf("failed to check whether %s exists: %s", cfg.Path, getErrorMsg(res, err))
+		}
+		exists = res.ExitCode == 0
 	}
 
 	if !exists {
@@ -895,19 +954,38 @@ func (h *windowsFileHandler) isContentDifferent(ctx context.Context, conn connec
 	return actualB64 != desiredB64, nil
 }
 
+// inspectSoftLink reports the current symlink state without modifying it, so
+// Plan and Apply share the same view. kind is "missing", "link", or "exists";
+// target is the current link target, populated only for "link".
+func (h *windowsFileHandler) inspectSoftLink(ctx context.Context, conn connector.Connection, path string) (string, string, error) {
+	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.LinkType -eq 'SymbolicLink') { Write-Host 'LINK|' + $item.Target } else { Write-Host 'EXISTS' } } else { Write-Host 'MISSING' }", path, path)
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil {
+		return "", "", fmt.Errorf("failed to inspect symlink state on Windows: %w", err)
+	}
+
+	output := strings.TrimSpace(res.Stdout)
+	switch {
+	case output == "MISSING":
+		return "missing", "", nil
+	case strings.HasPrefix(output, "LINK|"):
+		return "link", strings.TrimPrefix(output, "LINK|"), nil
+	default:
+		return "exists", "", nil
+	}
+}
+
 func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	if strings.TrimSpace(cfg.Src) == "" {
 		return false, fmt.Errorf("src is required when state is 'link'")
 	}
 
-	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.LinkType -eq 'SymbolicLink') { Write-Host 'LINK|' + $item.Target } else { Write-Host 'EXISTS' } } else { Write-Host 'MISSING' }", cfg.Path, cfg.Path)
-	res, err := h.execute(ctx, conn, checkCmd)
-	if err != nil || res == nil {
-		return false, fmt.Errorf("failed to inspect symlink state on Windows: %w", err)
+	kind, currentTarget, err := h.inspectSoftLink(ctx, conn, cfg.Path)
+	if err != nil {
+		return false, err
 	}
 
-	output := strings.TrimSpace(res.Stdout)
-	if output == "MISSING" {
+	if kind == "missing" {
 		dir := path.Dir(cfg.Path)
 		mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s' | Out-Null", dir)
 		if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
@@ -920,9 +998,8 @@ func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn con
 		return true, nil
 	}
 
-	if strings.HasPrefix(output, "LINK|") {
-		current := strings.TrimPrefix(output, "LINK|")
-		if current == cfg.Src {
+	if kind == "link" {
+		if currentTarget == cfg.Src {
 			return false, nil
 		}
 		updateCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force; New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
@@ -944,6 +1021,29 @@ func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn con
 	return true, nil
 }
 
+// inspectHardLink reports the current hard-link state without modifying it,
+// so Plan and Apply share the same view. kind is "missing", "dir", "linked"
+// (path exists and is a hard link), or "file". Windows cannot cheaply verify
+// the link target, matching ensureHardLinkPresent's semantics.
+func (h *windowsFileHandler) inspectHardLink(ctx context.Context, conn connector.Connection, cfg *FileConfig) (string, error) {
+	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.PSIsContainer) { Write-Host 'DIR' } else { if ($item.LinkType -eq 'HardLink') { Write-Host 'HARD' } else { Write-Host 'FILE' } } } else { Write-Host 'MISSING' }", cfg.Path, cfg.Path)
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil {
+		return "", fmt.Errorf("failed to inspect hard link state on Windows: %w", err)
+	}
+
+	switch strings.TrimSpace(res.Stdout) {
+	case "MISSING":
+		return "missing", nil
+	case "DIR":
+		return "dir", nil
+	case "HARD":
+		return "linked", nil
+	default:
+		return "file", nil
+	}
+}
+
 func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	if strings.TrimSpace(cfg.Src) == "" {
 		return false, fmt.Errorf("src is required when state is 'hard'")
@@ -955,14 +1055,12 @@ func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn con
 		return false, fmt.Errorf("source path %s does not exist or is not a file", cfg.Src)
 	}
 
-	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.PSIsContainer) { Write-Host 'DIR' } else { if ($item.LinkType -eq 'HardLink') { Write-Host 'HARD' } else { Write-Host 'FILE' } } } else { Write-Host 'MISSING' }", cfg.Path, cfg.Path)
-	res, err := h.execute(ctx, conn, checkCmd)
-	if err != nil || res == nil {
-		return false, fmt.Errorf("failed to inspect hard link state on Windows: %w", err)
+	kind, err := h.inspectHardLink(ctx, conn, cfg)
+	if err != nil {
+		return false, err
 	}
 
-	output := strings.TrimSpace(res.Stdout)
-	if output == "MISSING" {
+	if kind == "missing" {
 		dir := path.Dir(cfg.Path)
 		mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s' | Out-Null", dir)
 		if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
@@ -975,7 +1073,7 @@ func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn con
 		return true, nil
 	}
 
-	if output == "HARD" {
+	if kind == "linked" {
 		return false, nil
 	}
 
@@ -1008,8 +1106,11 @@ func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn co
 
 func (h *windowsFileHandler) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
 	checkCmd := fmt.Sprintf("Test-Path -Path '%s'", cfg.Path)
-	res, _ := h.execute(ctx, conn, checkCmd)
-	exists := res != nil && strings.TrimSpace(res.Stdout) == "True"
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil {
+		return false, fmt.Errorf("failed to check whether %s exists on Windows: %s", cfg.Path, getErrorMsg(res, err))
+	}
+	exists := strings.TrimSpace(res.Stdout) == "True"
 
 	if !exists {
 		return false, nil
@@ -1037,11 +1138,11 @@ func (h *windowsFileHandler) setPermissions(ctx context.Context, conn connector.
 	if cfg.Owner != "" {
 		// Very basic ownership change using PowerShell
 		ownerCmd := fmt.Sprintf("$acl = Get-Acl '%s'; $owner = New-Object System.Security.Principal.NTAccount('%s'); $acl.SetOwner($owner); Set-Acl '%s' $acl", cfg.Path, cfg.Owner, cfg.Path)
-		if _, err := h.execute(ctx, conn, ownerCmd); err == nil {
-			changed = true
-		} else {
-			h.logger.Debug("Failed to set owner on Windows", "path", cfg.Path, "owner", cfg.Owner, "error", err)
+		res, err := h.execute(ctx, conn, ownerCmd)
+		if err != nil || res == nil || res.ExitCode != 0 {
+			return false, fmt.Errorf("failed to set owner %s on %s: %s", cfg.Owner, cfg.Path, getErrorMsg(res, err))
 		}
+		changed = true
 	}
 
 	return changed, nil

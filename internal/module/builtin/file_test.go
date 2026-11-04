@@ -2,7 +2,11 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
@@ -55,4 +59,127 @@ func TestPosixFileHandlerSetPermissionsNoopWithRecursive(t *testing.T) {
 	if changed {
 		t.Fatalf("expected no change for recursive no-op, got changed=%v", changed)
 	}
+}
+
+func TestFileModulePlan_LinkHardCurrentState(t *testing.T) {
+	tests := []struct {
+		name       string
+		state      string
+		responses  []fakeResponse
+		wantChange string
+		wantWill   bool
+	}{
+		{
+			name:  "symlink already points at src",
+			state: "link",
+			responses: []fakeResponse{
+				{contains: "readlink", result: &connector.CommandResult{ExitCode: 0, Stdout: "__LINK__\n/target"}},
+			},
+			wantChange: "Symlink /tmp/link -> /target already in desired state",
+			wantWill:   false,
+		},
+		{
+			name:  "symlink points elsewhere",
+			state: "link",
+			responses: []fakeResponse{
+				{contains: "readlink", result: &connector.CommandResult{ExitCode: 0, Stdout: "__LINK__\n/other"}},
+			},
+			wantChange: "Ensure symlink /tmp/link -> /target",
+			wantWill:   true,
+		},
+		{
+			name:  "hard link already shares inode with src",
+			state: "hard",
+			responses: []fakeResponse{
+				{contains: "%d:%i", result: &connector.CommandResult{ExitCode: 0, Stdout: "8:42\n8:42"}},
+			},
+			wantChange: "Hard link /tmp/link => /target already in desired state",
+			wantWill:   false,
+		},
+		{
+			name:  "hard link has a different inode",
+			state: "hard",
+			responses: []fakeResponse{
+				{contains: "%d:%i", result: &connector.CommandResult{ExitCode: 0, Stdout: "8:42\n8:43"}},
+			},
+			wantChange: "Ensure hard link /tmp/link => /target",
+			wantWill:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := &fakeConn{responses: tt.responses}
+			plan, err := newFileModuleFor(conn).Plan(context.Background(), map[string]any{
+				"_host": "dev",
+				"path":  "/tmp/link",
+				"src":   "/target",
+				"state": tt.state,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []string{tt.wantChange}, plan.Changes)
+			assert.Equal(t, tt.wantWill, plan.WillChange)
+		})
+	}
+}
+
+func TestFileModulePlan_OwnerOnlyNoChangeWhenMatching(t *testing.T) {
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "test -d", result: &connector.CommandResult{ExitCode: 1}},
+		{contains: "%a %U %G", result: &connector.CommandResult{ExitCode: 0, Stdout: "644 root root"}},
+	}}
+
+	plan, err := newFileModuleFor(conn).Plan(context.Background(), map[string]any{
+		"_host": "dev",
+		"path":  "/etc/app.conf",
+		"state": "file",
+		"owner": "root",
+	})
+
+	require.NoError(t, err)
+	assert.False(t, plan.WillChange)
+	assert.Empty(t, plan.Changes)
+}
+
+func TestFileModuleApply_AbsentSkipsPermissions(t *testing.T) {
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "test -d", result: &connector.CommandResult{ExitCode: 1}},
+		{contains: "chmod", result: &connector.CommandResult{ExitCode: 1, Stderr: "No such file or directory"}},
+	}}
+
+	result, err := newFileModuleFor(conn).Apply(context.Background(), map[string]any{
+		"_host": "dev",
+		"path":  "/tmp/obsolete.txt",
+		"state": "absent",
+		"mode":  "0644",
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.Changed)
+	assert.Equal(t, "Path /tmp/obsolete.txt ensured absent", result.Message)
+}
+
+func TestWindowsFileHandlerSetPermissionsPropagatesOwnerError(t *testing.T) {
+	h := &windowsFileHandler{logger: logger.New()}
+	cfg := &FileConfig{Path: `C:\temp\file.txt`, Owner: "Admin"}
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "Set-Acl", err: errors.New("connection lost")},
+	}}
+
+	_, err := h.setPermissions(context.Background(), conn, cfg)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to set owner Admin")
+}
+
+func TestWindowsFileHandlerEnsureAbsentPropagatesCheckError(t *testing.T) {
+	h := &windowsFileHandler{logger: logger.New()}
+	cfg := &FileConfig{Path: `C:\temp\file.txt`}
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "Test-Path", err: errors.New("connection lost")},
+	}}
+
+	_, err := h.ensureAbsent(context.Background(), conn, cfg)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to check whether")
 }
