@@ -129,10 +129,15 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult
 	willChange := false
 	persistentNeedsChange := false
 	persistentFileContent := ""
-	persistentReadErr := error(nil)
 
 	if cfg.Persist {
-		persistentFileContent, persistentReadErr = s.readRemoteFile(ctx, hostCtx.Connection, cfg.ConfigFile)
+		content, err := s.readRemoteFile(ctx, hostCtx.Connection, cfg.ConfigFile)
+		if err != nil {
+			// Apply fails on the same read; Plan must not predict a change it
+			// cannot verify against the real file.
+			return nil, fmt.Errorf("failed to read sysctl config file %s: %w", cfg.ConfigFile, err)
+		}
+		persistentFileContent = content
 	}
 
 	for _, key := range keys {
@@ -146,21 +151,16 @@ func (s *SysctlModule) Plan(ctx context.Context, config any) (*module.PlanResult
 			willChange = true
 			changes = append(changes, fmt.Sprintf("Set runtime sysctl %s=%s", key, desired))
 		}
+	}
 
-		if cfg.Persist {
-			if persistentReadErr != nil {
-				willChange = true
-				persistentNeedsChange = true
-				changes = append(changes, fmt.Sprintf("Persist sysctl %s=%s in %s", key, desired, cfg.ConfigFile))
-				continue
-			}
-
-			persistValue, persisted := findSysctlValue(persistentFileContent, key)
-			if !persisted || normalizeSysctlValue(persistValue) != normalizeSysctlValue(desired) {
-				willChange = true
-				persistentNeedsChange = true
-				changes = append(changes, fmt.Sprintf("Persist sysctl %s=%s in %s", key, desired, cfg.ConfigFile))
-			}
+	if cfg.Persist {
+		// Same function Apply writes with, so Plan reports exactly the keys
+		// Apply will change (including duplicated keys it collapses).
+		_, changedKeys := upsertSysctlValues(persistentFileContent, cfg.Params)
+		for _, key := range changedKeys {
+			willChange = true
+			persistentNeedsChange = true
+			changes = append(changes, fmt.Sprintf("Persist sysctl %s=%s in %s", key, cfg.Params[key], cfg.ConfigFile))
 		}
 	}
 
@@ -249,15 +249,15 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			return nil, fmt.Errorf("failed to read sysctl config file %s: %w", cfg.ConfigFile, err)
 		}
 
-		updatedContent, fileChanged := upsertSysctlValues(content, cfg.Params)
-		if fileChanged {
+		updatedContent, changedKeys := upsertSysctlValues(content, cfg.Params)
+		if len(changedKeys) > 0 {
 			if err := s.writeRemoteFile(ctx, hostCtx.Connection, cfg.ConfigFile, updatedContent, hostCtx.Escalation); err != nil {
 				return nil, fmt.Errorf("failed to update sysctl config file %s: %w", cfg.ConfigFile, err)
 			}
 
 			changed = true
 			persistentChanged = true
-			for _, key := range keys {
+			for _, key := range changedKeys {
 				changes = append(changes, fmt.Sprintf("Persisted sysctl %s=%s in %s", key, cfg.Params[key], cfg.ConfigFile))
 			}
 		}
@@ -280,7 +280,10 @@ func (s *SysctlModule) Apply(ctx context.Context, config any) (*module.ApplyResu
 			if reloadCmd == "sysctl --system" {
 				reloadCmd = "sysctl -p"
 				reloadResult, reloadErr = hostCtx.Connection.ExecuteEscalatedCommand(ctx, reloadCmd, hostCtx.Escalation)
-				if reloadErr != nil || reloadResult.ExitCode != 0 {
+				if reloadErr != nil {
+					return nil, fmt.Errorf("failed to reload sysctl settings: %w", reloadErr)
+				}
+				if reloadResult.ExitCode != 0 {
 					return nil, fmt.Errorf("failed to reload sysctl settings: %s", strings.TrimSpace(reloadResult.Stderr))
 				}
 			} else {
@@ -502,17 +505,6 @@ func normalizeSysctlValue(value string) string {
 	return strings.TrimSpace(value)
 }
 
-func findSysctlValue(content string, targetKey string) (string, bool) {
-	lines := strings.Split(content, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		key, value, ok := parseSysctlLine(lines[i])
-		if ok && key == targetKey {
-			return value, true
-		}
-	}
-	return "", false
-}
-
 func parseSysctlLine(line string) (string, string, bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -533,11 +525,16 @@ func parseSysctlLine(line string) (string, string, bool) {
 	return key, value, true
 }
 
-func upsertSysctlValues(content string, params map[string]string) (string, bool) {
+// upsertSysctlValues rewrites content so each managed key appears exactly
+// once with its desired value: the first occurrence is kept (updated on
+// mismatch), later duplicates are dropped, and missing keys are appended.
+// It returns the new content and the sorted keys whose persisted lines
+// changed. Plan and Apply both call it so they agree on what changes.
+func upsertSysctlValues(content string, params map[string]string) (string, []string) {
 	lines := strings.Split(content, "\n")
 	out := make([]string, 0, len(lines)+len(params))
 	seen := make(map[string]bool)
-	changed := false
+	changed := make(map[string]bool)
 
 	for _, line := range lines {
 		key, value, ok := parseSysctlLine(line)
@@ -553,7 +550,7 @@ func upsertSysctlValues(content string, params map[string]string) (string, bool)
 		}
 
 		if seen[key] {
-			changed = true
+			changed[key] = true
 			continue
 		}
 
@@ -561,7 +558,7 @@ func upsertSysctlValues(content string, params map[string]string) (string, bool)
 			out = append(out, line)
 		} else {
 			out = append(out, fmt.Sprintf("%s = %s", key, desired))
-			changed = true
+			changed[key] = true
 		}
 
 		seen[key] = true
@@ -576,8 +573,14 @@ func upsertSysctlValues(content string, params map[string]string) (string, bool)
 	sort.Strings(missing)
 	for _, key := range missing {
 		out = append(out, fmt.Sprintf("%s = %s", key, params[key]))
-		changed = true
+		changed[key] = true
 	}
 
-	return strings.Join(out, "\n"), changed
+	changedKeys := make([]string, 0, len(changed))
+	for key := range changed {
+		changedKeys = append(changedKeys, key)
+	}
+	sort.Strings(changedKeys)
+
+	return strings.Join(out, "\n"), changedKeys
 }
