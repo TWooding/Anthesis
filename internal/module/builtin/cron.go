@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -89,9 +90,24 @@ func (c *CronModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 
 	isWindows := strings.Contains(strings.ToLower(hostCtx.OSFamily), "windows")
 
+	if cfg.State == "present" && isWindows {
+		// Refuse schedules schtasks cannot represent so Plan fails the same
+		// way Apply does, instead of promising a change Apply cannot make.
+		if _, ok := windowsScheduleFromCron(cfg); !ok {
+			return nil, errWindowsScheduleUnrepresentable(cfg.Name)
+		}
+	}
+
 	currentExists, currentEntry, err := c.getCronState(ctx, cfg, hostCtx.IsRemote, hostCtx.HostID, isWindows, hostCtx.Escalation.Password)
 	if err != nil {
-		return nil, err
+		// Reading state can require privileges whose password only exists at
+		// apply time (the executor plans without host credentials). Assume
+		// the job is in the opposite of the desired state so Plan reports
+		// the change Apply will verify, instead of failing a plan that
+		// apply can satisfy.
+		c.logger.Debug("Failed to read cron state during planning", "name", cfg.Name, "error", err)
+		currentExists = cfg.State != "present"
+		currentEntry = ""
 	}
 
 	wantEntry := ""
@@ -146,21 +162,37 @@ func (c *CronModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 	messages := []string{}
 
 	if cfg.State == "present" {
-		wantEntry := c.buildCronLine(cfg)
-		if !currentExists {
-			if err := c.configureCron(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, wantEntry, hostCtx.Escalation.Password); err != nil {
+		if isWindows {
+			// schtasks has no compare-and-update: /Create /F replaces the
+			// task, and its verbose query output cannot be compared with
+			// the desired cron line — Plan always reports an update for an
+			// existing task, so Apply rewrites it and reports the same.
+			if err := c.applyWindowsTask(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg); err != nil {
 				return nil, err
 			}
 			changed = true
-			messages = append(messages, fmt.Sprintf("Created cron job %s", cfg.Name))
-		} else if currentEntry != wantEntry {
-			if err := c.configureCron(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, wantEntry, hostCtx.Escalation.Password); err != nil {
-				return nil, err
+			if !currentExists {
+				messages = append(messages, fmt.Sprintf("Created scheduled task %s", cfg.Name))
+			} else {
+				messages = append(messages, fmt.Sprintf("Updated scheduled task %s", cfg.Name))
 			}
-			changed = true
-			messages = append(messages, fmt.Sprintf("Updated cron job %s", cfg.Name))
 		} else {
-			messages = append(messages, fmt.Sprintf("Cron job %s already present", cfg.Name))
+			wantEntry := c.buildCronLine(cfg)
+			if !currentExists {
+				if err := c.configureCron(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, wantEntry, hostCtx.Escalation.Password); err != nil {
+					return nil, err
+				}
+				changed = true
+				messages = append(messages, fmt.Sprintf("Created cron job %s", cfg.Name))
+			} else if currentEntry != wantEntry {
+				if err := c.configureCron(ctx, hostCtx.IsRemote, hostCtx.HostID, cfg.User, cfg.Name, wantEntry, hostCtx.Escalation.Password); err != nil {
+					return nil, err
+				}
+				changed = true
+				messages = append(messages, fmt.Sprintf("Updated cron job %s", cfg.Name))
+			} else {
+				messages = append(messages, fmt.Sprintf("Cron job %s already present", cfg.Name))
+			}
 		}
 	} else {
 		if currentExists {
@@ -259,11 +291,15 @@ func (c *CronModule) buildCronLine(cfg *CronConfig) string {
 	return fmt.Sprintf("%s %s %s%s", schedule, cfg.Job, " ", cronMarker+cfg.Name)
 }
 
-func (c *CronModule) getCronState(ctx context.Context, cfg *CronConfig, isRemote bool, hostID string, isWindows bool, hostPassword string) (bool, string, error) {
+// getCronState reads the current cron entry (Unix) or scheduled task
+// (Windows). sudoPassword backs the `crontab -u` privilege fallback; the
+// executor plans without host credentials, so it is empty at plan time and
+// the fallback can fail there even though apply succeeds with the password.
+func (c *CronModule) getCronState(ctx context.Context, cfg *CronConfig, isRemote bool, hostID string, isWindows bool, sudoPassword string) (bool, string, error) {
 	if isWindows {
 		return c.fetchWindowsTask(ctx, isRemote, hostID, cfg.Name)
 	}
-	return c.fetchUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name, hostPassword)
+	return c.fetchUnixCronEntry(ctx, isRemote, hostID, cfg.User, cfg.Name, sudoPassword)
 }
 
 // If the caller is already connected as the requested user, avoid using `crontab -u`.
@@ -478,6 +514,147 @@ func (c *CronModule) removeWindowsTask(ctx context.Context, isRemote bool, hostI
 	if result.ExitCode != 0 {
 		output := strings.TrimSpace(result.Stdout + result.Stderr)
 		return fmt.Errorf("schtasks delete failed: %s", output)
+	}
+	return nil
+}
+
+// errWindowsScheduleUnrepresentable is returned by both Plan and Apply when
+// a cron schedule has no faithful schtasks equivalent.
+func errWindowsScheduleUnrepresentable(name string) error {
+	return fmt.Errorf("cron job %s: schedule cannot be represented as a Windows scheduled task; use minute/hour/day/month/weekday fields (single values or */N minutes), not arbitrary cron expressions", name)
+}
+
+// windowsTaskSchedule is the schtasks flag set a cron schedule maps onto.
+type windowsTaskSchedule struct {
+	frequency string // /SC value
+	modifier  string // /MO value
+	startTime string // /ST value (HH:MM)
+	day       string // /D value (weekday abbreviation or day of month)
+}
+
+// windowsScheduleFromCron maps cron schedule fields onto schtasks flags.
+// schtasks supports a fixed set of frequencies, so only the representable
+// shapes map; anything else returns ok=false and both Plan and Apply refuse
+// instead of silently installing a different schedule than requested.
+// Empty fields count as "*" (the buildCronLine default).
+func windowsScheduleFromCron(cfg *CronConfig) (windowsTaskSchedule, bool) {
+	fields := []string{cfg.Minute, cfg.Hour, cfg.Day, cfg.Month, cfg.Weekday}
+	if s := strings.TrimSpace(cfg.Schedule); s != "" {
+		parts := strings.Fields(s)
+		if len(parts) != 5 {
+			return windowsTaskSchedule{}, false
+		}
+		fields = parts
+	}
+
+	norm := func(f string) string {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			return "*"
+		}
+		return f
+	}
+	minute, hour, dayOfMonth, month, weekday := norm(fields[0]), norm(fields[1]), norm(fields[2]), norm(fields[3]), norm(fields[4])
+
+	// Month-bound and day+weekday combinations have no faithful schtasks
+	// representation.
+	if month != "*" {
+		return windowsTaskSchedule{}, false
+	}
+
+	// Every minute: * * * * *
+	if minute == "*" && hour == "*" && dayOfMonth == "*" && weekday == "*" {
+		return windowsTaskSchedule{frequency: "MINUTE", modifier: "1"}, true
+	}
+
+	// Every N minutes: */N * * * *
+	if strings.HasPrefix(minute, "*/") && hour == "*" && dayOfMonth == "*" && weekday == "*" {
+		n, err := strconv.Atoi(strings.TrimPrefix(minute, "*/"))
+		if err != nil || n < 1 {
+			return windowsTaskSchedule{}, false
+		}
+		return windowsTaskSchedule{frequency: "MINUTE", modifier: strconv.Itoa(n)}, true
+	}
+
+	// A specific time needs numeric minute and hour; schtasks cannot pin the
+	// minute of an hourly job, so "M H * * *" shapes only.
+	m, merr := strconv.Atoi(minute)
+	h, herr := strconv.Atoi(hour)
+	if merr != nil || herr != nil || m < 0 || m > 59 || h < 0 || h > 23 {
+		return windowsTaskSchedule{}, false
+	}
+	startTime := fmt.Sprintf("%02d:%02d", h, m)
+
+	switch {
+	case dayOfMonth == "*" && weekday == "*":
+		return windowsTaskSchedule{frequency: "DAILY", startTime: startTime}, true
+	case dayOfMonth == "*" && weekday != "*":
+		day, ok := windowsWeekday(weekday)
+		if !ok {
+			return windowsTaskSchedule{}, false
+		}
+		return windowsTaskSchedule{frequency: "WEEKLY", startTime: startTime, day: day}, true
+	case dayOfMonth != "*" && weekday == "*":
+		d, err := strconv.Atoi(dayOfMonth)
+		if err != nil || d < 1 || d > 31 {
+			return windowsTaskSchedule{}, false
+		}
+		return windowsTaskSchedule{frequency: "MONTHLY", startTime: startTime, day: strconv.Itoa(d)}, true
+	}
+
+	return windowsTaskSchedule{}, false
+}
+
+// windowsWeekday maps a cron weekday field (0-6, 7, or a three-letter name)
+// onto the schtasks /D abbreviation.
+func windowsWeekday(field string) (string, bool) {
+	names := []string{"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"}
+	if n, err := strconv.Atoi(field); err == nil {
+		if n == 7 {
+			n = 0
+		}
+		if n >= 0 && n <= 6 {
+			return names[n], true
+		}
+		return "", false
+	}
+	upper := strings.ToUpper(field)
+	for _, name := range names {
+		if upper == name {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// applyWindowsTask creates or replaces the scheduled task for cfg with
+// schtasks /Create /F. The task runs as the connecting user; run-as-user
+// (schtasks /RU) is not supported yet.
+func (c *CronModule) applyWindowsTask(ctx context.Context, isRemote bool, hostID string, cfg *CronConfig) error {
+	sched, ok := windowsScheduleFromCron(cfg)
+	if !ok {
+		return errWindowsScheduleUnrepresentable(cfg.Name)
+	}
+
+	cmd := fmt.Sprintf("schtasks /Create /F /TN %s /SC %s", shellQuote(cfg.Name), sched.frequency)
+	if sched.modifier != "" {
+		cmd += fmt.Sprintf(" /MO %s", sched.modifier)
+	}
+	if sched.startTime != "" {
+		cmd += fmt.Sprintf(" /ST %s", sched.startTime)
+	}
+	if sched.day != "" {
+		cmd += fmt.Sprintf(" /D %s", sched.day)
+	}
+	cmd += fmt.Sprintf(" /TR %s", shellQuote(cfg.Job))
+
+	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		output := strings.TrimSpace(result.Stdout + result.Stderr)
+		return fmt.Errorf("schtasks create failed: %s", output)
 	}
 	return nil
 }
