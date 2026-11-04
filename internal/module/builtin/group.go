@@ -95,6 +95,10 @@ func (g *GroupModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 	case "present":
 		if !exists {
 			changes = append(changes, fmt.Sprintf("Create group %s", cfg.Name))
+			// Apply syncs members right after creating the group.
+			if len(cfg.Members) > 0 {
+				changes = append(changes, fmt.Sprintf("Set group members to [%s] for group %s", strings.Join(cfg.Members, ", "), cfg.Name))
+			}
 			willChange = true
 		} else {
 			if cfg.GID != nil && *cfg.GID != currentGID {
@@ -380,25 +384,25 @@ func (g *GroupModule) applyLocalGroup(ctx context.Context, cfg *GroupConfig, exi
 
 			changed = true
 			messages = append(messages, fmt.Sprintf("Created group %s", cfg.Name))
-		} else {
-			if cfg.GID != nil && *cfg.GID != currentGID {
-				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, shellQuote(cfg.Name))
-				if err := executeLocalCommand(ctx, cmd); err != nil {
-					return nil, err
-				}
-				changed = true
-				messages = append(messages, fmt.Sprintf("Updated GID for group %s", cfg.Name))
+		} else if cfg.GID != nil && *cfg.GID != currentGID {
+			cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, shellQuote(cfg.Name))
+			if err := executeLocalCommand(ctx, cmd); err != nil {
+				return nil, err
 			}
+			changed = true
+			messages = append(messages, fmt.Sprintf("Updated GID for group %s", cfg.Name))
+		}
 
-			if len(cfg.Members) > 0 {
-				memberChanges, err := g.syncGroupMembersLocal(ctx, cfg, currentMembers)
-				if err != nil {
-					return nil, err
-				}
-				if len(memberChanges) > 0 {
-					changed = true
-					messages = append(messages, memberChanges...)
-				}
+		// Members are synced for new and existing groups alike; a just-created
+		// group starts empty.
+		if len(cfg.Members) > 0 {
+			memberChanges, err := g.syncGroupMembersLocal(ctx, cfg, currentMembers)
+			if err != nil {
+				return nil, err
+			}
+			if len(memberChanges) > 0 {
+				changed = true
+				messages = append(messages, memberChanges...)
 			}
 		}
 	case "absent":
@@ -441,25 +445,25 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 			}
 			changed = true
 			messages = append(messages, fmt.Sprintf("Created group %s", cfg.Name))
-		} else {
-			if cfg.GID != nil && !isWindows && *cfg.GID != currentGID {
-				cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, shellQuote(cfg.Name))
-				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
-					return nil, err
-				}
-				changed = true
-				messages = append(messages, fmt.Sprintf("Updated GID for group %s", cfg.Name))
+		} else if cfg.GID != nil && !isWindows && *cfg.GID != currentGID {
+			cmd := fmt.Sprintf("groupmod -g %d %s", *cfg.GID, shellQuote(cfg.Name))
+			if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
+				return nil, err
 			}
+			changed = true
+			messages = append(messages, fmt.Sprintf("Updated GID for group %s", cfg.Name))
+		}
 
-			if len(cfg.Members) > 0 {
-				memberChanges, err := g.syncGroupMembersRemote(ctx, conn, cfg, targetOS, currentMembers, escConfig)
-				if err != nil {
-					return nil, err
-				}
-				if len(memberChanges) > 0 {
-					changed = true
-					messages = append(messages, memberChanges...)
-				}
+		// Members are synced for new and existing groups alike; a just-created
+		// group starts empty.
+		if len(cfg.Members) > 0 {
+			memberChanges, err := g.syncGroupMembersRemote(ctx, conn, cfg, targetOS, currentMembers, escConfig)
+			if err != nil {
+				return nil, err
+			}
+			if len(memberChanges) > 0 {
+				changed = true
+				messages = append(messages, memberChanges...)
 			}
 		}
 	case "absent":
@@ -594,8 +598,9 @@ func (g *GroupModule) syncGroupMembersLocal(ctx context.Context, cfg *GroupConfi
 		return changes, nil
 	}
 
-	// Overwrite membership
-	if len(cfg.Members) == 0 {
+	// Overwrite membership — skipped when it already matches, the same
+	// comparison Plan uses.
+	if len(cfg.Members) == 0 || sameStringSet(cfg.Members, currentMembers) {
 		return nil, nil
 	}
 
@@ -709,7 +714,7 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 		return changes, nil
 	}
 
-	if len(cfg.Members) > 0 {
+	if len(cfg.Members) > 0 && !sameStringSet(cfg.Members, currentMembers) {
 		memberList := strings.Join(cfg.Members, ",")
 		cmd := fmt.Sprintf("gpasswd -M %s %s", shellQuote(memberList), shellQuote(cfg.Name))
 		if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
