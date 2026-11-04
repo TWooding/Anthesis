@@ -127,35 +127,10 @@ func (u *UserModule) Plan(ctx context.Context, config any) (*module.PlanResult, 
 				changes = append(changes, fmt.Sprintf("Create user %s", cfg.Name))
 				willChange = true
 			} else {
-				// Check if properties need to change
-				if cfg.UID != nil && *cfg.UID != currentUID {
-					changes = append(changes, fmt.Sprintf("Change UID from %d to %d", currentUID, *cfg.UID))
+				cur := userAccountState{uid: currentUID, gid: currentGID, group: currentGroup, home: currentHome, shell: currentShell, comment: currentComment}
+				for _, mod := range userModifications(cfg, cur, targetOS) {
+					changes = append(changes, mod.description)
 					willChange = true
-				}
-				if cfg.GID != nil && *cfg.GID != currentGID {
-					changes = append(changes, fmt.Sprintf("Change GID from %d to %d", currentGID, *cfg.GID))
-					willChange = true
-				}
-				if cfg.Group != "" && cfg.Group != currentGroup {
-					changes = append(changes, fmt.Sprintf("Change primary group from %s to %s", currentGroup, cfg.Group))
-					willChange = true
-				}
-				if cfg.Home != "" && cfg.Home != currentHome {
-					changes = append(changes, fmt.Sprintf("Change home directory from %s to %s", currentHome, cfg.Home))
-					willChange = true
-				}
-				if cfg.Shell != "" && cfg.Shell != currentShell {
-					changes = append(changes, fmt.Sprintf("Change shell from %s to %s", currentShell, cfg.Shell))
-					willChange = true
-				}
-				if cfg.Comment != "" && cfg.Comment != currentComment {
-					changes = append(changes, fmt.Sprintf("Change comment from %s to %s", currentComment, cfg.Comment))
-					willChange = true
-				}
-				// Check groups (simplified)
-				if len(cfg.Groups) > 0 {
-					changes = append(changes, fmt.Sprintf("Update supplementary groups to %s", strings.Join(cfg.Groups, ", ")))
-					willChange = true // Simplified: assume groups need updating
 				}
 			}
 		case "absent":
@@ -248,6 +223,11 @@ func (u *UserModule) parseConfig(config any) (*UserConfig, error) {
 
 	if cfg.State, err = module.ParseOptionalStringField("user", configMap, "state"); err != nil {
 		return nil, err
+	}
+	// ParseOptionalStringField returns "" for an omitted field, which would
+	// otherwise discard the documented default.
+	if cfg.State == "" {
+		cfg.State = "present"
 	}
 
 	if cfg.UID, err = module.ParseOptionalIntField("user", configMap, "uid"); err != nil {
@@ -370,7 +350,7 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 	isWindows := strings.ToLower(targetOS) == "windows"
 
 	// Check if user exists on remote host
-	exists, _, _, _, _, _, _, err := u.checkRemoteUserState(ctx, conn, cfg.Name, targetOS)
+	exists, uid, gid, group, home, shell, comment, err := u.checkRemoteUserState(ctx, conn, cfg.Name, targetOS)
 	if err != nil {
 		u.logger.Debug("Failed to check remote user state during apply", "user", cfg.Name, "host", hostID, "error", err)
 		// If we can't check, we'll continue and let the creation command fail if it already exists
@@ -397,7 +377,8 @@ func (u *UserModule) handleRemoteUser(ctx context.Context, conn connector.Connec
 			results = append(results, fmt.Sprintf("Created user %s on %s", cfg.Name, hostID))
 		} else {
 			// Modify user if needed
-			userChanged, modResults, err := u.modifyRemoteUser(ctx, conn, cfg, hostID, targetOS, escConfig)
+			cur := userAccountState{uid: uid, gid: gid, group: group, home: home, shell: shell, comment: comment}
+			userChanged, modResults, err := u.modifyRemoteUser(ctx, conn, cfg, cur, hostID, targetOS, escConfig)
 			if err != nil {
 				return false, "", nil, err
 			}
@@ -470,8 +451,9 @@ func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig, targe
 	changed := false
 	var results []string
 
-	// Build usermod command for modifications
-	cmd := u.buildUserModCommand(cfg, targetOS)
+	// Local account state is not read back (checkLocalUserState reports
+	// only existence), so diff against the same empty state Plan sees.
+	cmd := userModCommand(cfg.Name, userModifications(cfg, userAccountState{}, targetOS))
 	if cmd != "" {
 		u.logger.Debug("Modifying local user", "user", cfg.Name)
 
@@ -494,12 +476,11 @@ func (u *UserModule) modifyLocalUser(ctx context.Context, cfg *UserConfig, targe
 	return changed, results, nil
 }
 
-func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, hostID string, targetOS string, escConfig connector.EscalationConfig) (bool, []string, error) {
+func (u *UserModule) modifyRemoteUser(ctx context.Context, conn connector.Connection, cfg *UserConfig, cur userAccountState, hostID string, targetOS string, escConfig connector.EscalationConfig) (bool, []string, error) {
 	changed := false
 	var results []string
 
-	// Build usermod command for modifications
-	cmd := u.buildUserModCommand(cfg, targetOS)
+	cmd := userModCommand(cfg.Name, userModifications(cfg, cur, targetOS))
 	if cmd != "" {
 		u.logger.Debug("Modifying remote user", "host", hostID, "user", cfg.Name)
 		if strings.ToLower(targetOS) == "windows" {
@@ -620,76 +601,117 @@ func (u *UserModule) buildUserAddCommand(cfg *UserConfig, targetOS string) strin
 	return strings.Join(args, " ")
 }
 
-func (u *UserModule) buildUserModCommand(cfg *UserConfig, targetOS string) string {
-	var args []string
+// userAccountState is the current account as read from the target host.
+type userAccountState struct {
+	uid, gid                    int
+	group, home, shell, comment string
+}
 
+// userModification is one usermod change: the plan description and the
+// usermod arguments that apply it.
+type userModification struct {
+	description string
+	args        []string
+}
+
+// userModifications returns the usermod changes needed to bring the current
+// account in line with cfg. Plan reports the descriptions and Apply runs the
+// arguments, so both act on the same diff. Supplementary groups, password,
+// and expiry cannot be read back, so they are applied whenever set. Windows
+// has no usermod equivalent and gets none.
+func userModifications(cfg *UserConfig, cur userAccountState, targetOS string) []userModification {
 	if strings.ToLower(targetOS) == "windows" {
-		// Windows doesn't have a direct usermod equivalent
-		// We would need to use multiple commands
-		return ""
+		return nil
 	}
 
-	// Unix/Linux user modification
-	hasChanges := false
+	var mods []userModification
 
-	args = append(args, "usermod")
-
-	if cfg.UID != nil {
-		args = append(args, "-u", strconv.Itoa(*cfg.UID))
-		hasChanges = true
+	if cfg.UID != nil && *cfg.UID != cur.uid {
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Change UID from %d to %d", cur.uid, *cfg.UID),
+			args:        []string{"-u", strconv.Itoa(*cfg.UID)},
+		})
 	}
 
+	// usermod -g takes one primary group; a numeric gid wins over a name.
 	if cfg.GID != nil {
-		args = append(args, "-g", strconv.Itoa(*cfg.GID))
-		hasChanges = true
-	} else if cfg.Group != "" {
-		args = append(args, "-g", shellQuote(cfg.Group))
-		hasChanges = true
+		if *cfg.GID != cur.gid {
+			mods = append(mods, userModification{
+				description: fmt.Sprintf("Change GID from %d to %d", cur.gid, *cfg.GID),
+				args:        []string{"-g", strconv.Itoa(*cfg.GID)},
+			})
+		}
+	} else if cfg.Group != "" && cfg.Group != cur.group {
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Change primary group from %s to %s", cur.group, cfg.Group),
+			args:        []string{"-g", shellQuote(cfg.Group)},
+		})
 	}
 
 	if len(cfg.Groups) > 0 {
+		args := []string{"-G", shellQuote(strings.Join(cfg.Groups, ","))}
 		if cfg.Append {
-			args = append(args, "-a", "-G", shellQuote(strings.Join(cfg.Groups, ",")))
-		} else {
-			args = append(args, "-G", shellQuote(strings.Join(cfg.Groups, ",")))
+			args = append([]string{"-a"}, args...)
 		}
-		hasChanges = true
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Update supplementary groups to %s", strings.Join(cfg.Groups, ", ")),
+			args:        args,
+		})
 	}
 
-	if cfg.Comment != "" {
-		args = append(args, "-c", shellQuote(cfg.Comment))
-		hasChanges = true
+	if cfg.Comment != "" && cfg.Comment != cur.comment {
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Change comment from %s to %s", cur.comment, cfg.Comment),
+			args:        []string{"-c", shellQuote(cfg.Comment)},
+		})
 	}
 
-	if cfg.Home != "" {
-		args = append(args, "-d", shellQuote(cfg.Home))
+	if cfg.Home != "" && cfg.Home != cur.home {
+		args := []string{"-d", shellQuote(cfg.Home)}
 		if cfg.MoveHome {
 			args = append(args, "-m")
 		}
-		hasChanges = true
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Change home directory from %s to %s", cur.home, cfg.Home),
+			args:        args,
+		})
 	}
 
-	if cfg.Shell != "" {
-		args = append(args, "-s", shellQuote(cfg.Shell))
-		hasChanges = true
+	if cfg.Shell != "" && cfg.Shell != cur.shell {
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Change shell from %s to %s", cur.shell, cfg.Shell),
+			args:        []string{"-s", shellQuote(cfg.Shell)},
+		})
 	}
 
 	if cfg.Expires != nil {
-		args = append(args, "-e", strconv.FormatInt(*cfg.Expires, 10))
-		hasChanges = true
+		mods = append(mods, userModification{
+			description: fmt.Sprintf("Set account expiry to %d", *cfg.Expires),
+			args:        []string{"-e", strconv.FormatInt(*cfg.Expires, 10)},
+		})
 	}
 
 	if cfg.Password != "" {
-		args = append(args, "-p", shellQuote(cfg.Password))
-		hasChanges = true
+		mods = append(mods, userModification{
+			description: "Set password",
+			args:        []string{"-p", shellQuote(cfg.Password)},
+		})
 	}
 
-	if !hasChanges {
+	return mods
+}
+
+// userModCommand assembles the usermod command applying mods, or "" when
+// there is nothing to change.
+func userModCommand(name string, mods []userModification) string {
+	if len(mods) == 0 {
 		return ""
 	}
-
-	args = append(args, shellQuote(cfg.Name))
-
+	args := []string{"usermod"}
+	for _, mod := range mods {
+		args = append(args, mod.args...)
+	}
+	args = append(args, shellQuote(name))
 	return strings.Join(args, " ")
 }
 
