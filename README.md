@@ -44,8 +44,11 @@ hosts:
     connector_type: local
 EOF
 
-# 4. Run it
-./anthesis apply playbook.yaml --inventories inventory.yaml
+# 4. Run it (the debug module logs at DEBUG level, so pass -v to see the message)
+./anthesis apply playbook.yaml --inventories inventory.yaml -v
+
+# Preview changes without applying them
+./anthesis plan playbook.yaml --inventories inventory.yaml
 ```
 
 ### Run as a Linux Service (systemd)
@@ -61,41 +64,41 @@ For full details and manual installation steps, see the [Usage Guide](docs/v1/us
 
 ## Features
 
-- **High Performance**: Built with Go for fast, concurrent execution
-- **Typed Variables**: Runtime validation of variable references and conditions — invalid paths and type mismatches fail with explicit errors instead of silent defaults
+- **High Performance**: Built with Go; hosts within a step run concurrently, bounded by `max_parallel` (default 10) or a playbook's `parallel` setting
+- **Typed Variables**: Runtime validation of variable references — invalid paths, missing fields/tags, and type mismatches fail with explicit diagnostics instead of silent defaults
 - **Modern Architecture**: Designed for cloud-native environments
 - **Rust-like Error Messages**: Rich, helpful error messages with suggestions and documentation links
 - **True Plan / Dry Run**: Dedicated `plan` command showing exact changes per host before execution (Terraform-style)
-- **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments
+- **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments, the agent polls a local file or HTTP URL on an interval and applies only when the plan reports changes
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
 - **Connection Pooling**: Efficient session reuse across multiple operations
-- **Modular Design**: Composable modules for better reusability
-- **Declarative State**: Move from imperative tasks to declarative resource definitions
-- **Advanced Inventory**: Support for static inventory with dynamic discovery planned
+- **Modular Design**: 14 composable built-in modules (`debug`, `file`, `copy`, `package`, `service`, `shell`, `transfer`, `user`, `group`, `cron`, `firewall`, `sysctl`, `hostname`, `reboot`)
+- **Declarative State**: Resource modules take a desired `state` (e.g. `present`/`absent`) and compute the diff before changing anything
+- **Inventory**: Static YAML inventories with groups and host ranges, plus hosts managed through the web UI; dynamic (cloud) discovery is planned
 - **Scheduled Jobs**: Automate playbook execution with cron-based scheduling
-- **Web Interface**: User-friendly web UI for managing playbooks, inventory, and scheduled jobs
+- **Web Interface**: Web UI for managing playbooks, inventory, executions, scheduled jobs, and users
 
 ## Why Anthesis?
 
 Anthesis was built to address common pain points in traditional configuration management tools while embracing modern infrastructure practices.
 
 ### Performance by Default
-Unlike interpreted tools based on Python or Ruby, Anthesis is a **compiled Go binary**. This eliminates startup overhead and dependency hell (no virtualenvs or gemfiles required). It leverages Go's native concurrency to execute tasks across thousands of hosts with minimal resource usage, and uses **Connection Pooling** to reuse SSH/WinRM sessions, drastically reducing latency.
+Unlike interpreted tools based on Python or Ruby, Anthesis is a **compiled Go binary**. This eliminates startup overhead and dependency hell (no virtualenvs or gemfiles required). It uses Go's native concurrency to run each step across hosts in parallel (bounded by `max_parallel`), and uses **Connection Pooling** to reuse SSH/WinRM sessions, reducing latency.
 
 ### Safety & Predictability
-Anthesis implements a **Linear Barrier** execution strategy. Steps execute in lockstep across all hosts—the system waits for *all* hosts to complete step N before anyone starts step N+1. This guarantees a consistent cluster state at every point in the playbook, preventing race conditions.
+Anthesis implements a **Linear Barrier** execution strategy. Steps execute in lockstep across all hosts—the system waits for *all* hosts to complete step N before anyone starts step N+1. Hosts that fail a step are dropped from the remaining steps, so the hosts still running are always at the same point in the playbook.
 Additionally, the **True Plan** command calculates exactly what changes will occur *before* touching your infrastructure, similar to Terraform, giving you confidence before applying.
 
 ### Hybrid Architecture
 Modern infrastructure isn't just SSH access. Anthesis supports:
 - **Push Mode**: Traditional CLI-driven execution via SSH/WinRM.
-- **Agent Mode**: A pull-based agent for air-gapped, firewalled, or edge environments.
+- **Agent Mode**: A pull-based agent for air-gapped, firewalled, or edge environments. See [Agent Mode](docs/v1/usage/agent-mode.md).
 - **Multi-Protocol**: Seamlessly mix Linux (SSH), Windows (WinRM), and Local execution in a single playbook.
 
 ### Developer Experience
 We believe tooling should help you, not fight you.
 - **Rust-style Error Messages**: Clear, actionable errors with suggestions and documentation links.
-- **Typed Variables**: Invalid variable paths, missing tags, and non-boolean conditions produce explicit errors rather than silently passing
+- **Typed Variables**: Invalid variable paths, missing tags, and non-boolean `changed_when` results produce explicit errors rather than silently passing. Note: an error while evaluating a step-level `when` condition currently causes that host to skip the step instead of failing.
 
 ## Architecture
 
@@ -113,19 +116,19 @@ Modules are reusable components that encapsulate specific functionality. See [Mo
 
 ### Inventory
 
-Inventory management supports static hosts with multiple connector types (SSH, WinRM, local). See [Multi-Inventory Guide](docs/v1/usage/multi-inventory.md) for advanced inventory management.
+Inventory management supports static hosts, groups, and host ranges with multiple connector types (SSH, WinRM, local). Inventories are loaded from YAML files via `--inventories`/`-i`, and the web UI can manage additional hosts stored in its database. See [Multi-Inventory Guide](docs/v1/usage/multi-inventory.md) for advanced inventory management.
 
 ### Scheduled Jobs
 
-Automate playbook execution with cron-based scheduling using the gocron library. Schedule playbooks through the web interface with support for cron expressions.
+Automate playbook execution with cron-based scheduling using the gocron library. Schedule playbooks through the web interface (`anthesis web`) with standard cron expressions; each run is recorded in the execution history.
 
 ### Web Interface
 
-A comprehensive web UI for managing playbooks, inventory, executions, and scheduled jobs. Includes a dashboard with real-time statistics and RESTful API access. See [Web API Documentation](docs/v1/usage/api.md) for API details.
+A web UI (`anthesis web`, default port 8080) for managing playbooks, inventory, executions, scheduled jobs, and users, with role-based access control. Includes a dashboard with summary statistics (playbook, host, execution, and job counts, plus host health) rendered on page load, and a RESTful API under `/api/v1`. See [Web Dashboard](docs/v1/usage/web-dashboard.md) and [Web API Documentation](docs/v1/usage/api.md).
 
 ## Configuration
 
-Anthesis stores all persistent state — configuration (`~/.anthesis/anthesis.yaml`), the SQLite database (`~/.anthesis/anthesis.db`) — under `~/.anthesis/` and can be further configured through environment variables or command-line flags. See [Usage Guide](docs/v1/usage/usage.md) for configuration options.
+Anthesis stores all persistent state under `~/.anthesis/`: the configuration file (`~/.anthesis/anthesis.yaml`, created with defaults on first run) and the web UI's SQLite database (`~/.anthesis/anthesis.db`). Nothing is read from or written to the working directory. Override the locations with `--config`/`ANTHESIS_CONFIG` and `--db`/`ANTHESIS_DB`; any config key can also be set through `ANTHESIS_*` environment variables (e.g. `ANTHESIS_MAX_PARALLEL`). See the [Usage Guide](docs/v1/usage/usage.md) and [Environment Variables](docs/v1/usage/environment-variables.md) for configuration options.
 
 ## Development
 
