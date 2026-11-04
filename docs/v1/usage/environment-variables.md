@@ -32,7 +32,7 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `ANTHESIS_PORT` | Port the web server listens on. | `8080` |
+| `ANTHESIS_WEB_PORT` | Port the web server listens on (overridden by `--port`). | `8080` |
 | `ANTHESIS_DB` | Path to the SQLite database file. | `~/.anthesis/anthesis.db` |
 | `ANTHESIS_WEB_SESSION_SECRET` | Secret key for session encryption. | (Auto-generated) |
 | `ANTHESIS_WEB_SESSION_TIMEOUT` | Session timeout in minutes. | `480` |

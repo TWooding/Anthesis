@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,7 +16,7 @@ var webCmd = &cobra.Command{
 	Short: "Start the web UI server",
 	Long:  `Start the web server for management and monitoring of Anthesis.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runWeb(cmd.Context())
+		return runWeb(cmd)
 	},
 }
 
@@ -27,12 +26,25 @@ var dbPath string
 func init() {
 	rootCmd.AddCommand(webCmd)
 
-	webCmd.Flags().StringVarP(&webPort, "port", "p", "8080", "port to run the web server on")
+	// Port (flag > ANTHESIS_WEB_PORT env var > 8080)
+	webCmd.Flags().StringVarP(&webPort, "port", "p", "8080", "port to run the web server on (default: ANTHESIS_WEB_PORT or 8080)")
 	// Database path (empty = ANTHESIS_DB env var or ~/.anthesis/anthesis.db)
 	webCmd.Flags().StringVarP(&dbPath, "db", "d", "", "path to the SQLite database file (default: ~/.anthesis/anthesis.db)")
 }
 
-func runWeb(ctx context.Context) error {
+// resolveWebPort returns the web server port by precedence: an explicitly set
+// --port flag, the ANTHESIS_WEB_PORT env var, then the flag's default value.
+func resolveWebPort(flagValue string, flagSet bool) string {
+	if !flagSet {
+		if v := os.Getenv("ANTHESIS_WEB_PORT"); v != "" {
+			return v
+		}
+	}
+	return flagValue
+}
+
+func runWeb(cmd *cobra.Command) error {
+	ctx := cmd.Context()
 	log := appContainer.Logger()
 	invMgr := appContainer.InventoryManager()
 	cfg := appContainer.Config()
@@ -55,9 +67,9 @@ func runWeb(ctx context.Context) error {
 			dbPath = p
 		}
 	}
+	port := resolveWebPort(webPort, cmd.Flags().Changed("port"))
 
-
-	server, err := web.NewServer(log, webPort, dbPath, invMgr, exec, cfg)
+	server, err := web.NewServer(log, port, dbPath, invMgr, exec, cfg)
 	if err != nil {
 		return err
 	}
