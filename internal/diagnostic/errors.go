@@ -173,7 +173,7 @@ func PlaybookMacroError(filename string, reason string, source string) *Diagnost
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source).
 		WithHelp("Check the macro definition and invocation. Ensure the macro name exists under 'macros:' and that any 'with_items' values are valid lists.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/playbook.md#macros")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/macros.md")
 }
 
 func PlaybookNoStepsError(filename string, source string) *Diagnostic {
@@ -264,7 +264,7 @@ func PlaybookExecutionFailedError(playbookName, hostID string, err error) *Diagn
 		WithRelatedError(ErrCodeExecutionFailed).
 		WithDebugInfo("playbook", playbookName).
 		WithDebugInfo("host", hostID).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/playbook.md#nested-playbooks").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/playbook.md#nested-playbook-calls").
 		withCause(err)
 }
 
@@ -295,7 +295,7 @@ func ModuleValidationError(moduleName, reason string) *Diagnostic {
 		WithNote(reason).
 		WithHelp("Review the module documentation for required fields and valid values").
 		WithSimilarIssue("Common causes: typos in field names, incorrect data types, missing required fields").
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/%s.md", moduleName))
 }
 
 func ModuleUnsupportedFieldsError(moduleName string, unsupportedFields, supportedFields []string) *Diagnostic {
@@ -309,7 +309,7 @@ func ModuleUnsupportedFieldsError(moduleName string, unsupportedFields, supporte
 		fmt.Sprintf("module '%s' contains unsupported configuration field(s): %s", moduleName, strings.Join(unsupported, ", "))).
 		WithHelp(fmt.Sprintf("Remove unsupported fields. Supported fields for module '%s': %s", moduleName, strings.Join(supported, ", "))).
 		WithRelatedError(ErrCodeModuleValidation).
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/%s.md", moduleName))
 
 	for _, field := range unsupported {
 		matches := findClosestMatches(field, supported, 1)
@@ -325,13 +325,13 @@ func ModuleMissingFieldError(moduleName, fieldName, stepName string) *Diagnostic
 	return NewError(ErrCodeModuleMissingField, fmt.Sprintf("required field '%s' missing in module '%s'", fieldName, moduleName)).
 		WithNote(fmt.Sprintf("Step: %s", stepName)).
 		WithHelp(fmt.Sprintf("Add the '%s' field to the module config.", fieldName)).
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/%s.md", moduleName))
 }
 
 func ModuleInvalidStateError(moduleName, state string, validStates []string) *Diagnostic {
 	return NewError(ErrCodeModuleInvalidState, fmt.Sprintf("invalid state '%s' for module '%s'", state, moduleName)).
 		WithHelp(fmt.Sprintf("Valid states: %v", validStates)).
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#%s", moduleName))
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/%s.md", moduleName))
 }
 
 // Connection Errors
@@ -352,7 +352,7 @@ func ConnectionAuthError(hostID, authMethod string, err error) *Diagnostic {
 		WithDebugInfo("host", hostID).
 		WithDebugInfo("auth_method", authMethod).
 		WithRelatedError(ErrCodeConnectionFailed).
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#host-connection-types")
 
 	errStr := ""
 	if err != nil {
@@ -416,7 +416,7 @@ func ExecutionFailedError(moduleName, hostID string, err error) *Diagnostic {
 	return NewError(ErrCodeExecutionFailed, fmt.Sprintf("execution failed for module '%s' on host '%s'", moduleName, hostID)).
 		WithNote(fmt.Sprintf("Error: %v", err)).
 		WithHelp("Review the module configuration and ensure all required fields are present and valid.").
-		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#%s", moduleName)).
+		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/%s.md", moduleName)).
 		withCause(err)
 }
 
@@ -496,7 +496,7 @@ func InventoryInvalidKindError(filename string, kind string, line int, source st
 		WithSource(source).
 		WithNote("The 'kind' field must be 'Inventory' for inventory files.").
 		WithHelp("Change 'kind: " + kind + "' to 'kind: Inventory'").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/multi-inventory.md#inventory-format")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#complete-inventory-structure")
 }
 
 func InventoryParseError(filename string, err error, source string) *Diagnostic {
@@ -505,7 +505,7 @@ func InventoryParseError(filename string, err error, source string) *Diagnostic 
 		WithSource(source).
 		WithNote(fmt.Sprintf("Parse error: %v", err)).
 		WithHelp("Check your inventory YAML syntax and structure.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/multi-inventory.md#inventory-format").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#complete-inventory-structure").
 		withCause(err)
 }
 
@@ -514,14 +514,14 @@ func InventoryValidationError(filename string, reason string, source string) *Di
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).
 		WithSource(source).
 		WithHelp("Review inventory metadata and group/host definitions.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/multi-inventory.md#inventory-format")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#complete-inventory-structure")
 }
 
 func InventoryInvalidGroupError(inventoryName, groupName string, source string) *Diagnostic {
 	return NewError(ErrCodeInventoryInvalidGroup, fmt.Sprintf("group '%s' not found in inventory '%s'", groupName, inventoryName)).
 		WithSource(source).
 		WithHelp("Verify that the group exists in the inventory or update the target to a valid group name.").
-		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/multi-inventory.md#group-selectors")
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/selectors.md")
 }
 
 func ConfigError(message string, err error) *Diagnostic {

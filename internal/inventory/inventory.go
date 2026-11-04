@@ -227,7 +227,7 @@ func (h *Host) UnmarshalYAML(unmarshal func(any) error) error {
 	default:
 		return diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("unsupported connector_type: %s", h.ConnectorType)).
 			WithHelp("Supported connector types are 'ssh', 'winrm', and 'local'.").
-			WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/multi-inventory.md#host-fields")
+			WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#complete-inventory-structure")
 	}
 
 	if groupsRaw, ok := raw["groups"]; ok {
