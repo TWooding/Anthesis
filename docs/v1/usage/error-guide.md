@@ -83,7 +83,7 @@ error[E001]: failed to parse playbook YAML
    |
   = note: YAML parsing failed: invalid character ' ' in identifier
   = help: Check your YAML syntax. Common issues include incorrect indentation, missing colons, or invalid values.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/index.md#yaml-basics
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/index.md
 ```
 
 ### Module Not Found (E100)
@@ -104,7 +104,7 @@ error[E102]: required field 'path' missing in module 'file'
    |
   = note: Step: create-directory
   = help: Add the 'path' field to the module config.
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#file
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/file.md
 ```
 
 ### Invalid State (E103)
@@ -113,7 +113,7 @@ error[E102]: required field 'path' missing in module 'file'
 error[E103]: invalid state 'install' for module 'package'
    |
   = help: Valid states: [present absent latest]
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md#package
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/package.md
 ```
 
 ### Connection Failed (E300)
@@ -141,7 +141,7 @@ error[E302]: authentication failed for host 'app-server'
          - For SSH key: Verify key file path and permissions (should be 600)
          - For password: Verify the password is correct
          - Ensure the user has login permissions on the remote host
-  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/contributing/connector-architecture.md#authentication
+  = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/inventory.md#host-connection-types
 ```
 
 ### Host Key Mismatch (E303)

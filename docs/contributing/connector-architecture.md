@@ -42,7 +42,7 @@ type ShellModule struct {
 | Type    | Default Port | Description                        |
 |---------|-------------|------------------------------------|
 | `ssh`   | 22          | SSH protocol for Linux/Unix (default) |
-| `winrm` | 5985/5986   | Windows Remote Management          |
+| `winrm` | 5985 (HTTP) / 5986 (HTTPS) | Windows Remote Management |
 | `local` | --          | Local execution, no network        |
 
 Specify the connector in your inventory:
@@ -68,7 +68,7 @@ If `connector_type` is omitted, SSH is used by default.
 
 ## Connection Pooling
 
-Connections are pooled and reused across module executions within a playbook run. This reduces connection overhead and improves performance for multi-step playbooks. Idle connections are cleaned up automatically.
+Connections are pooled per host and reused across the steps of a playbook run, so a multi-step playbook opens one connection per host instead of one per step. There is no idle timeout: pooled connections stay open (SSH can send keep-alives, see `connection.ssh.keep_alive`) until they are closed explicitly or the process shuts down.
 
 ## Implementation
 
@@ -78,7 +78,7 @@ Located in [`internal/ssh/`](../../internal/ssh/):
 - `connection.go` -- core SSH connection implementation
 - `adapter.go` -- adapter implementing the generic connector interfaces
 
-Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../v1/usage/syntax/index.md#host-connection-types) for configuration examples.
+Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../v1/usage/syntax/inventory.md#host-connection-types) for configuration examples.
 
 ### WinRM Connector
 

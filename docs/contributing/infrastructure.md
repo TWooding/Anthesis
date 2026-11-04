@@ -31,7 +31,7 @@ This document describes the architecture and internal design of Anthesis.
 
 **Executor** (`internal/executor/`) -- Orchestrates playbook execution, handles parallel task processing across hosts, and aggregates results.
 
-**Module System** (`internal/module/`) -- Registry-based module lifecycle. All modules implement a standard `Apply`/`Plan`/`Validate` interface. Built-in modules: file, package, service, shell, debug, transfer, user, group, cron, firewall, sysctl, reboot.
+**Module System** (`internal/module/`) -- Registry-based module lifecycle. All modules implement a standard `Apply`/`Plan`/`Validate` interface. Built-in modules: copy, cron, debug, file, firewall, group, hostname, package, reboot, service, shell, sysctl, transfer, user.
 
 **Inventory** (`internal/inventory/`) -- Parses multi-inventory YAML files, resolves host groups, and manages variables.
 
@@ -69,7 +69,7 @@ Anthesis uses a linear barrier execution model:
 3. A synchronization barrier waits for all hosts to complete the current step before advancing.
 4. The slowest host determines the step duration.
 
-This ensures all hosts reach a consistent state before dependent steps begin, preventing race conditions and timing-dependent failures.
+This means no host starts step N+1 while another host is still on step N, which avoids timing-dependent ordering issues between hosts. Hosts that fail a step are tracked as failed and do not continue with the remaining steps.
 
 ## Module Interface
 
@@ -78,7 +78,6 @@ All modules implement the `Module` interface defined in `internal/module/module.
 ```go
 type Module interface {
     Name() string
-    Version() string
     Apply(ctx context.Context, config any) (*ApplyResult, error)
     Plan(ctx context.Context, config any) (*PlanResult, error)
     Validate(config any) error
