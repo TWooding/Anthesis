@@ -2756,7 +2756,7 @@ func (s *Server) GetExecutions(c *gin.Context) {
 	rows.Close()
 
 	for _, e := range executions {
-		e["results"] = s.sanitizeAndFormatJSONString(e["results"].(string))
+		e["results"] = sanitizeAndFormatJSONString(e["results"].(string))
 	}
 
 	c.JSON(http.StatusOK, gin.H{"executions": executions})
@@ -2961,7 +2961,7 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 		// Note: if execResult.Failed > 0, we still mark as "completed" since the playbook ran to completion
 
 		// Serialize results with sanitization and formatting
-		resultsJSON := s.sanitizeAndFormatJSON(execResult)
+		resultsJSON := sanitizeAndFormatJSON(execResult)
 
 		// Update execution record
 		_, updateErr := s.db.Exec("UPDATE executions SET status = ?, finished_at = ?, results = ? WHERE id = ?",
@@ -3763,7 +3763,7 @@ func (s *Server) getHostStatus(hostID string) string {
 }
 
 // sanitizeAndFormatJSON formats JSON string and redacts sensitive information
-func (s *Server) sanitizeAndFormatJSON(v any) string {
+func sanitizeAndFormatJSON(v any) string {
 	// Marshal to JSON first to get a generic map/interface structure
 	// This handles struct tags and everything correctly
 	data, err := json.Marshal(v)
@@ -3771,11 +3771,11 @@ func (s *Server) sanitizeAndFormatJSON(v any) string {
 		return "{}"
 	}
 
-	return s.sanitizeAndFormatJSONString(string(data))
+	return sanitizeAndFormatJSONString(string(data))
 }
 
 // sanitizeAndFormatJSONString formats a JSON string and redacts sensitive information
-func (s *Server) sanitizeAndFormatJSONString(jsonStr string) string {
+func sanitizeAndFormatJSONString(jsonStr string) string {
 	if jsonStr == "" {
 		return ""
 	}
@@ -3786,7 +3786,7 @@ func (s *Server) sanitizeAndFormatJSONString(jsonStr string) string {
 		return jsonStr
 	}
 
-	s.sanitizeRecursive(v)
+	sanitizeRecursive(v)
 
 	// Marshal with indentation
 	pretty, err := json.MarshalIndent(v, "", "  ")
@@ -3797,7 +3797,7 @@ func (s *Server) sanitizeAndFormatJSONString(jsonStr string) string {
 }
 
 // sanitizeRecursive recursively redacts sensitive fields
-func (s *Server) sanitizeRecursive(v any) {
+func sanitizeRecursive(v any) {
 	switch val := v.(type) {
 	case map[string]any:
 		for k, vVal := range val {
@@ -3812,12 +3812,12 @@ func (s *Server) sanitizeRecursive(v any) {
 				strings.Contains(kLower, "cred") {
 				val[k] = "********"
 			} else {
-				s.sanitizeRecursive(vVal)
+				sanitizeRecursive(vVal)
 			}
 		}
 	case []any:
 		for _, vVal := range val {
-			s.sanitizeRecursive(vVal)
+			sanitizeRecursive(vVal)
 		}
 	}
 }
