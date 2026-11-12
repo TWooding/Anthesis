@@ -2686,6 +2686,8 @@ func (s *Server) DeleteHostRange(c *gin.Context) {
 	})
 }
 
+const maxListedExecutions = 200
+
 // getExecutions returns the execution history
 func (s *Server) GetExecutions(c *gin.Context) {
 	rows, err := s.db.Query(`
@@ -2693,7 +2695,8 @@ func (s *Server) GetExecutions(c *gin.Context) {
 		FROM executions e
 		LEFT JOIN playbooks p ON e.playbook_id = p.id
 		ORDER BY e.started_at DESC
-	`)
+		LIMIT ?
+	`, maxListedExecutions)
 	if err != nil {
 		s.logger.Error("Failed to query executions", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve executions"})
@@ -2732,9 +2735,6 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			executedByStr = executedBy.String
 		}
 
-		// Clean and format results
-		formattedResults := s.sanitizeAndFormatJSONString(resultsStr)
-
 		executions = append(executions, gin.H{
 			"id":            id,
 			"playbook_id":   playbookId,
@@ -2742,7 +2742,7 @@ func (s *Server) GetExecutions(c *gin.Context) {
 			"status":        status,
 			"started_at":    startedAt,
 			"finished_at":   finishedAtStr,
-			"results":       formattedResults,
+			"results":       resultsStr,
 			"executed_by":   executedByStr,
 		})
 	}
@@ -2751,6 +2751,12 @@ func (s *Server) GetExecutions(c *gin.Context) {
 		s.logger.Error("Error iterating execution rows", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve executions"})
 		return
+	}
+	// Release the single DB connection before the CPU-heavy JSON work below.
+	rows.Close()
+
+	for _, e := range executions {
+		e["results"] = s.sanitizeAndFormatJSONString(e["results"].(string))
 	}
 
 	c.JSON(http.StatusOK, gin.H{"executions": executions})
