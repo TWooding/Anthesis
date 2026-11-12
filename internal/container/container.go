@@ -124,6 +124,7 @@ func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error)
 	}{
 		{"debug", builtin.NewDebugModule(compositeManager, c.logger)},
 		{"file", builtin.NewFileModule(compositeManager, c.logger)},
+		{"edit", builtin.NewEditModule(compositeManager, c.logger)},
 		{"copy", builtin.NewCopyModule(compositeManager, c.logger)},
 		{"package", builtin.NewPackageModule(compositeManager, c.logger)},
 		{"service", builtin.NewServiceModule(compositeManager, c.logger)},
