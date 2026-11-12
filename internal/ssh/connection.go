@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -393,16 +394,12 @@ func (c *Connection) executeCommandWithStdin(ctx context.Context, command string
 
 	c.logger.Debug("Executing command", "host", c.host, "command", command)
 
-	// Set up pipes for stdout and stderr
-	stdout, err := session.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create stdout pipe: %w", err)
-	}
-
-	stderr, err := session.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create stderr pipe: %w", err)
-	}
+	// Buffers (not pipes read one after the other) so both streams drain
+	// concurrently: they share one SSH flow-control window, and an unread
+	// stderr would stall stdout once the window fills.
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
 
 	// Start the command in a goroutine to be able to handle context cancellation
 	go func() {
@@ -423,21 +420,8 @@ func (c *Connection) executeCommandWithStdin(ctx context.Context, command string
 			return
 		}
 
-		// Read output
-		stdoutData, err := io.ReadAll(stdout)
-		if err != nil {
-			execErr = fmt.Errorf("failed to read stdout: %w", err)
-			return
-		}
-
-		stderrData, err := io.ReadAll(stderr)
-		if err != nil {
-			execErr = fmt.Errorf("failed to read stderr: %w", err)
-			return
-		}
-
-		// Wait for command to complete
-		err = session.Wait()
+		// Wait for command to complete (also waits for output copying)
+		err := session.Wait()
 		exitCode := 0
 		if err != nil {
 			if exitError, ok := err.(*ssh.ExitError); ok {
@@ -450,8 +434,8 @@ func (c *Connection) executeCommandWithStdin(ctx context.Context, command string
 
 		result = &connector.CommandResult{
 			ExitCode: exitCode,
-			Stdout:   string(stdoutData),
-			Stderr:   string(stderrData),
+			Stdout:   stdout.String(),
+			Stderr:   stderr.String(),
 			Duration: time.Since(startTime),
 		}
 	}()
