@@ -38,6 +38,7 @@ nav:
           - copy: v1/usage/modules/copy.md
           - cron: v1/usage/modules/cron.md
           - debug: v1/usage/modules/debug.md
+          - edit: v1/usage/modules/edit.md
           - file: v1/usage/modules/file.md
           - firewall: v1/usage/modules/firewall.md
           - group: v1/usage/modules/group.md

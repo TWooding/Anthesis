@@ -72,7 +72,7 @@ For full details and manual installation steps, see the [Usage Guide](docs/v1/us
 - **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments, the agent polls a local file or HTTP URL on an interval and applies only when the plan reports changes
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
 - **Connection Pooling**: Efficient session reuse across multiple operations
-- **Modular Design**: 14 composable built-in modules (`debug`, `file`, `copy`, `package`, `service`, `shell`, `transfer`, `user`, `group`, `cron`, `firewall`, `sysctl`, `hostname`, `reboot`)
+- **Modular Design**: 15 composable built-in modules (`debug`, `file`, `edit`, `copy`, `package`, `service`, `shell`, `transfer`, `user`, `group`, `cron`, `firewall`, `sysctl`, `hostname`, `reboot`)
 - **Declarative State**: Resource modules take a desired `state` (e.g. `present`/`absent`) and compute the diff before changing anything
 - **Inventory**: Static YAML inventories with groups and host ranges, plus hosts managed through the web UI; dynamic (cloud) discovery is planned
 - **Scheduled Jobs**: Automate playbook execution with cron-based scheduling
