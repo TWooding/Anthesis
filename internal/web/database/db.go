@@ -157,6 +157,13 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		logger.Debug("Failed to add executed_by column", "error", err)
 	}
 
+	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_executions_started_at ON executions(started_at)`); err != nil {
+		return err
+	}
+	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_executions_playbook_status ON executions(playbook_id, status)`); err != nil {
+		return err
+	}
+
 	// Create scheduled_jobs table
 	createScheduledJobsTableSQL := `
 	CREATE TABLE IF NOT EXISTS scheduled_jobs (
