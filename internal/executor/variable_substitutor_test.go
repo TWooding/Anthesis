@@ -24,6 +24,19 @@ func TestVariableSubstitutor_SubstituteWithScopeOverride(t *testing.T) {
 	assert.Equal(t, "dev", result["value"])
 }
 
+func TestVariableSubstitutor_RegisterVariablesBatch(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterVariable("a", 1)
+	before := vs.getSnapshot()
+
+	vs.RegisterVariables(map[string]any{"b": 2, "c": 3})
+
+	result, err := vs.Substitute(map[string]any{"v": "{{ a }}{{ b }}{{ c }}"})
+	require.NoError(t, err)
+	assert.Equal(t, "123", result["v"])
+	assert.Len(t, before, 1, "earlier snapshot must not be mutated")
+}
+
 func TestVariableSubstitutor_SubstituteNestedStructure(t *testing.T) {
 	vs := NewVariableSubstitutor(logger.New())
 	vs.RegisterVariable("host", map[string]interface{}{"id": "web-01"})

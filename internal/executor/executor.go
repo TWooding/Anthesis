@@ -526,6 +526,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 	// Track results for reporting
 	hostResults := make(map[string]any)
 	failedHostsByID := make(map[string]error)
+	factsVars := make(map[string]any, len(hosts))
 
 	semaphore := e.hostSemaphore(pb)
 
@@ -605,9 +606,11 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 			// Convert facts struct to map for variable substitution
 			factsMap := facts.ToMap()
 
-			// Register facts as variables
+			// Register facts as variables (substitutor batched after wg.Wait)
 			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
-			e.variableSubstitutor.RegisterVariable(factsVarName, factsMap)
+			mutex.Lock()
+			factsVars[factsVarName] = factsMap
+			mutex.Unlock()
 			e.conditionEvaluator.RegisterVariable(factsVarName, factsMap)
 
 			// DO NOT register under standard names "facts" globally, as it creates a race condition
@@ -618,6 +621,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 		}(host)
 	}
 	wg.Wait()
+	e.variableSubstitutor.RegisterVariables(factsVars)
 
 	// Derive the failed host list and representative error deterministically
 	// in input host order (goroutine completion order is nondeterministic).
@@ -1137,7 +1141,8 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		// Register result if specified
 		if step.Register != "" {
 			if len(moduleResult.HostResults) > 0 {
-				// Register per host
+				// Register per host; substitutor variables are batched into one snapshot copy
+				hostVarsBatch := make(map[string]any, len(moduleResult.HostResults))
 				for hostID, resInterface := range moduleResult.HostResults {
 					if applyRes, ok := resInterface.(*module.ApplyResult); ok {
 						hostDetails := applyRes.Details
@@ -1168,10 +1173,11 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 							}
 						}
 						hostVarsMap[step.Register] = detailsCopy
-						e.variableSubstitutor.RegisterVariable(varName, hostVarsMap)
+						hostVarsBatch[varName] = hostVarsMap
 						e.conditionEvaluator.RegisterVariable(varName, hostVarsMap)
 					}
 				}
+				e.variableSubstitutor.RegisterVariables(hostVarsBatch)
 			}
 
 			details := moduleResult.Details

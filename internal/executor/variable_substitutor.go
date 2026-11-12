@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -31,18 +32,25 @@ func NewVariableSubstitutor(logger logger.Logger) *VariableSubstitutor {
 
 // RegisterVariable registers a variable for substitution
 func (vs *VariableSubstitutor) RegisterVariable(name string, value any) {
+	vs.RegisterVariables(map[string]any{name: value})
+}
+
+// RegisterVariables registers several variables with a single snapshot copy.
+// Use it for per-host batches: one copy per call keeps N hosts at O(N), not O(N²).
+func (vs *VariableSubstitutor) RegisterVariables(vars map[string]any) {
+	if len(vars) == 0 {
+		return
+	}
 	vs.mutex.Lock()
-	vs.variables[name] = value
+	maps.Copy(vs.variables, vars)
 
 	// Copy-on-write snapshot to keep reads lock-free and deterministic.
-	next := make(map[string]any, len(vs.variables))
-	for k, v := range vs.variables {
-		next[k] = v
-	}
-	vs.snapshot.Store(next)
+	vs.snapshot.Store(maps.Clone(vs.variables))
 	vs.mutex.Unlock()
 
-	vs.logger.Debug("Registered substitution variable", "name", name)
+	for name := range vars {
+		vs.logger.Debug("Registered substitution variable", "name", name)
+	}
 }
 
 // GetVariable retrieves a registered variable
