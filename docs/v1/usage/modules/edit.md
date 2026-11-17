@@ -59,6 +59,12 @@ The first line matching `match` is set to `line`; any further matching lines are
 
 Patterns use Go's [RE2 syntax](https://github.com/google/re2/wiki/Syntax). Lookarounds such as `(?!...)` are not supported; the idempotency check below covers what they are usually used for in other tools.
 
+## Line endings
+
+Files using CRLF (`\r\n`) line endings are handled the same as LF files: line endings are normalized before the edits run and restored to the file's dominant ending afterward, so patterns match and inserted lines use the file's own ending. A file that no edit matches is written back byte for byte.
+
+If a file mixes CRLF and LF endings, it is normalized to the dominant ending when an edit changes it.
+
 ## Idempotency
 
 Every edit list is checked before anything is written: Anthesis applies the edits, then applies them again to the result. If the second pass would change the file again, the step fails during `plan` and `apply` with an error naming the edit. For example, appending ` audit=1` with `replace: '^(GRUB_CMDLINE_LINUX=".*)"$'` would add it on every run; tighten the pattern so it no longer matches its own result.

@@ -109,6 +109,61 @@ func TestApplyEdits(t *testing.T) {
 	}
 }
 
+func TestApplyEditsCRLF(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		edit    map[string]any
+		want    string
+	}{
+		{
+			name:    "replaces matching line in CRLF file",
+			content: "Port 22\r\n#PermitRootLogin yes\r\nUsePAM yes\r\n",
+			edit:    map[string]any{"line": "PermitRootLogin no", "match": `^#?\s*PermitRootLogin\b`},
+			want:    "Port 22\r\nPermitRootLogin no\r\nUsePAM yes\r\n",
+		},
+		{
+			name:    "removes matching line in CRLF file",
+			content: "keep\r\nX11Forwarding yes\r\nkeep2\r\n",
+			edit:    map[string]any{"absent": `^X11Forwarding\s+yes`},
+			want:    "keep\r\nkeep2\r\n",
+		},
+		{
+			name:    "replace with line anchor in CRLF file",
+			content: "APT::Install-Recommends \"1\";\r\n",
+			edit:    map[string]any{"replace": `^APT::Install-Recommends "1"`, "with": `APT::Install-Recommends "0"`},
+			want:    "APT::Install-Recommends \"0\";\r\n",
+		},
+		{
+			name:    "inserted line uses CRLF",
+			content: "[Time]\r\n[Other]\r\n",
+			edit:    map[string]any{"line": "NTP=10.0.0.1", "match": `^NTP=`, "after": `^\[Time\]`},
+			want:    "[Time]\r\nNTP=10.0.0.1\r\n[Other]\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, changes, err := planEdits(tt.content, mustEdits(t, tt.edit))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			assert.NotEmpty(t, changes)
+
+			again, changes, err := planEdits(got, mustEdits(t, tt.edit))
+			require.NoError(t, err)
+			assert.Equal(t, got, again, "second run must not change the file")
+			assert.Empty(t, changes)
+		})
+	}
+
+	t.Run("already in desired state leaves CRLF file untouched", func(t *testing.T) {
+		content := "A\r\nC\r\n"
+		got, changes, err := planEdits(content, mustEdits(t, map[string]any{"line": "C"}))
+		require.NoError(t, err)
+		assert.Equal(t, content, got)
+		assert.Empty(t, changes)
+	})
+}
+
 func TestPlanEditsRejectsNonIdempotentReplace(t *testing.T) {
 	ops := mustEdits(t, map[string]any{
 		"replace": `^(GRUB_CMDLINE_LINUX=".*)"$`,

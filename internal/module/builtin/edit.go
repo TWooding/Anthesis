@@ -290,9 +290,15 @@ func (r *editRun) stage(ctx context.Context, encoded string) (string, error) {
 
 // planEdits applies the edits and refuses edits that would change the file
 // again on a second run, so every edit that is written is idempotent.
+//
+// Line endings are normalized to LF before the edits run and restored to the
+// file's dominant ending after, so patterns and inserted lines work identically
+// on CRLF and LF files. A file no edit matches is returned byte for byte.
 func planEdits(content string, ops []editOp) (string, []string, error) {
-	next, changes := applyEdits(content, ops)
-	if next == content {
+	ending := detectLineEnding(content)
+	canonical := toCanonical(content)
+	next, changes := applyEdits(canonical, ops)
+	if next == canonical {
 		return content, nil, nil
 	}
 	if again, extra := applyEdits(next, ops); again != next {
@@ -302,7 +308,32 @@ func planEdits(content string, ops []editOp) (string, []string, error) {
 		}
 		return "", nil, diagnostic.ModuleValidationError("edit", "edits are not idempotent: "+reason+"; tighten the pattern so it no longer matches its own result")
 	}
-	return next, changes, nil
+	return toLineEnding(next, ending), changes, nil
+}
+
+// detectLineEnding reports the line ending the content predominantly uses.
+// CRLF wins when it is at least as common as bare LF, so a file that is mostly
+// CRLF with a stray LF is still normalized to CRLF.
+func detectLineEnding(content string) string {
+	crlf := strings.Count(content, "\r\n")
+	if crlf > strings.Count(content, "\n")-crlf {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// toCanonical rewrites CRLF line endings to LF so edits and patterns operate
+// on a single, well-defined line boundary.
+func toCanonical(content string) string {
+	return strings.ReplaceAll(content, "\r\n", "\n")
+}
+
+// toLineEnding rewrites canonical LF content to the file's line ending.
+func toLineEnding(content, ending string) string {
+	if ending == "\n" {
+		return content
+	}
+	return strings.ReplaceAll(content, "\n", ending)
 }
 
 // applyEdits applies the edits in order and describes each change.
