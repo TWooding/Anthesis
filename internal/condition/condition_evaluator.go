@@ -86,6 +86,9 @@ func (ce *ConditionEvaluator) Evaluate(condition string) (bool, error) {
 	if err != nil {
 		return false, wrapConditionError(condition, err)
 	}
+	if p.current().typ != tokEOF {
+		return false, wrapConditionError(condition, syntaxErrorf("unexpected token: %v", p.current().val))
+	}
 	return val, nil
 }
 
@@ -172,7 +175,7 @@ func (p *parser) parseOr(evaluate bool) (bool, error) {
 }
 
 func (p *parser) parseAnd(evaluate bool) (bool, error) {
-	left, err := p.parseComparison(evaluate)
+	left, err := p.parseUnary(evaluate)
 	if err != nil {
 		return false, err
 	}
@@ -180,7 +183,7 @@ func (p *parser) parseAnd(evaluate bool) (bool, error) {
 	for p.current().typ == tokAnd {
 		p.advance()
 		shouldEvaluateRight := evaluate && left
-		right, err := p.parseComparison(shouldEvaluateRight)
+		right, err := p.parseUnary(shouldEvaluateRight)
 		if err != nil {
 			return false, err
 		}
@@ -191,7 +194,22 @@ func (p *parser) parseAnd(evaluate bool) (bool, error) {
 	return left, nil
 }
 
+func (p *parser) parseUnary(evaluate bool) (bool, error) {
+	if p.current().typ == tokNot {
+		p.advance()
+		val, err := p.parseUnary(evaluate)
+		if err != nil {
+			return false, err
+		}
+		return !val, nil
+	}
+	return p.parseComparison(evaluate)
+}
+
 func (p *parser) parseComparison(evaluate bool) (bool, error) {
+	var leftVal any
+	var err error
+
 	if p.current().typ == tokLparen {
 		p.advance()
 		val, err := p.parseOr(evaluate)
@@ -202,12 +220,12 @@ func (p *parser) parseComparison(evaluate bool) (bool, error) {
 			return false, syntaxErrorf("expected closing parenthesis")
 		}
 		p.advance()
-		return val, nil
-	}
-
-	leftVal, err := p.parseValue(evaluate)
-	if err != nil {
-		return false, err
+		leftVal = val
+	} else {
+		leftVal, err = p.parseValue(evaluate)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	op := p.current()
@@ -219,9 +237,23 @@ func (p *parser) parseComparison(evaluate bool) (bool, error) {
 	}
 
 	p.advance()
-	rightVal, err := p.parseValue(evaluate)
-	if err != nil {
-		return false, err
+	var rightVal any
+	if p.current().typ == tokLparen {
+		p.advance()
+		val, err := p.parseOr(evaluate)
+		if err != nil {
+			return false, err
+		}
+		if p.current().typ != tokRparen {
+			return false, syntaxErrorf("expected closing parenthesis")
+		}
+		p.advance()
+		rightVal = val
+	} else {
+		rightVal, err = p.parseValue(evaluate)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	if !evaluate {
@@ -241,14 +273,18 @@ func (p *parser) parseValue(evaluate bool) (any, error) {
 			return nil, nil
 		}
 
-		if val, err := p.ce.resolveVariable(tok.val); err == nil {
-			return val, nil
+		switch strings.ToLower(tok.val) {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
 		}
 
-		if strings.Contains(tok.val, ".") {
-			return nil, diagnostic.VariableNotFoundError(tok.val, "condition evaluation")
+		val, err := p.ce.resolveVariable(tok.val)
+		if err != nil {
+			return nil, err
 		}
-		return tok.val, nil
+		return val, nil
 	case tokString:
 		return tok.val, nil
 	case tokNumber:
@@ -263,7 +299,13 @@ func (p *parser) toBool(val any) (bool, error) {
 		return b, nil
 	}
 	if s, ok := val.(string); ok {
-		return s == "true", nil
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot convert string %q to bool", s)
 	}
 	return false, fmt.Errorf("cannot convert %v to bool", val)
 }
@@ -320,6 +362,7 @@ const (
 	tokLparen
 	tokRparen
 	tokContains
+	tokNot
 )
 
 func isOperator(t tokenType) bool {
@@ -376,6 +419,10 @@ func tokenize(input string) ([]token, error) {
 		}
 
 		switch ch {
+		case '!':
+			tokens = append(tokens, token{typ: tokNot, val: "!"})
+			cursor++
+			continue
 		case '>':
 			tokens = append(tokens, token{typ: tokGt, val: ">"})
 			cursor++
@@ -395,16 +442,51 @@ func tokenize(input string) ([]token, error) {
 		case '\'', '"':
 			endQuote := ch
 			cursor++
-			start := cursor
+			var sb strings.Builder
 			for cursor < length && input[cursor] != endQuote {
+				if input[cursor] == '\\' && cursor+1 < length {
+					next := input[cursor+1]
+					if next == endQuote || next == '\\' {
+						sb.WriteByte(next)
+						cursor += 2
+						continue
+					}
+				}
+				sb.WriteByte(input[cursor])
 				cursor++
 			}
 			if cursor >= length {
 				return nil, syntaxErrorf("unterminated string literal")
 			}
-			tokens = append(tokens, token{typ: tokString, val: input[start:cursor]})
+			tokens = append(tokens, token{typ: tokString, val: sb.String()})
 			cursor++
 			continue
+		}
+
+		// Signed or unsigned numeric literals (integers and floats, e.g. 42, -1, 1.5, -0.25)
+		if (ch >= '0' && ch <= '9') || (ch == '-' && cursor+1 < length && input[cursor+1] >= '0' && input[cursor+1] <= '9') {
+			start := cursor
+			if ch == '-' {
+				cursor++
+			}
+			for cursor < length && input[cursor] >= '0' && input[cursor] <= '9' {
+				cursor++
+			}
+			if cursor < length && input[cursor] == '.' && cursor+1 < length && input[cursor+1] >= '0' && input[cursor+1] <= '9' {
+				cursor++
+				for cursor < length && input[cursor] >= '0' && input[cursor] <= '9' {
+					cursor++
+				}
+			}
+			// Only treat as a number if not immediately followed by identifier/dot characters (e.g. "10.0.0.1" or "1115475-ubuntu")
+			if cursor >= length || (!isIdentChar(input[cursor]) && input[cursor] != '.') {
+				val := input[start:cursor]
+				if _, err := strconv.ParseFloat(val, 64); err == nil {
+					tokens = append(tokens, token{typ: tokNumber, val: val})
+					continue
+				}
+			}
+			cursor = start
 		}
 
 		if isIdentChar(ch) {
@@ -422,12 +504,10 @@ func tokenize(input string) ([]token, error) {
 				tokens = append(tokens, token{typ: tokAnd, val: "&&"})
 			case "or":
 				tokens = append(tokens, token{typ: tokOr, val: "||"})
+			case "not":
+				tokens = append(tokens, token{typ: tokNot, val: "!"})
 			default:
-				if _, err := strconv.ParseFloat(val, 64); err == nil && !strings.Contains(val, ".") {
-					tokens = append(tokens, token{typ: tokNumber, val: val})
-				} else {
-					tokens = append(tokens, token{typ: tokIdent, val: val})
-				}
+				tokens = append(tokens, token{typ: tokIdent, val: val})
 			}
 			continue
 		}
@@ -451,6 +531,8 @@ func valueToString(value any) string {
 		return strconv.Itoa(v)
 	case int64:
 		return strconv.FormatInt(v, 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	case bool:

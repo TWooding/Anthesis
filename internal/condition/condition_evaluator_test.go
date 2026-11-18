@@ -358,3 +358,29 @@ func TestEvaluateWithVariables(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, got)
 }
+
+func TestConditionEvaluator_FloatsNegativesNotAndUndefinedBareIdent(t *testing.T) {
+	vars := map[string]any{
+		"facts": map[string]any{
+			"os":   "Linux",
+			"load": 1.75,
+			"code": -2,
+		},
+	}
+
+	ok, err := EvaluateWithVariables("facts.load > 1.5 && facts.code < -1 && !(facts.os == 'Windows') && not false", vars)
+	assert.NoError(t, err)
+	assert.True(t, ok)
+
+	ok, err = EvaluateWithVariables("((facts.os == 'Linux')) == true", vars)
+	assert.NoError(t, err)
+	assert.True(t, ok)
+
+	// Bare undefined identifier must fail rather than silently equal its own name string.
+	_, err = EvaluateWithVariables("typo_var == 'typo_var'", vars)
+	assert.Error(t, err)
+
+	// Trailing garbage tokens must fail at runtime too.
+	_, err = EvaluateWithVariables("facts.os === 'Linux'", vars)
+	assert.Error(t, err)
+}
