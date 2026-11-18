@@ -118,6 +118,7 @@ type editRun struct {
 	cfg          *EditConfig
 	conn         connector.Connection
 	esc          *connector.EscalationConfig
+	windows      bool
 	path         string // symlinks resolved, so the link itself is never replaced
 	exists       bool
 	expectedHash string // sha256 of the content as read; verified before the rename
@@ -142,19 +143,24 @@ func (m *EditModule) prepare(ctx context.Context, config any) (*editRun, error) 
 	}
 	conn := hostCtx.Connection
 
-	// shortcut: POSIX targets only; add a PowerShell read/write pair when Windows config files need it.
-	if isWindows(detectOS(ctx, conn, hostCtx.OSFamily)) {
-		return nil, diagnostic.ModuleValidationError("edit", "the edit module supports Linux/Unix targets only")
+	windowsTarget := isWindows(detectOS(ctx, conn, hostCtx.OSFamily)) || isWinRMConn(conn)
+	effectiveOS := hostCtx.OSFamily
+	if windowsTarget {
+		effectiveOS = "windows"
 	}
 
-	if err := expandHomePaths(ctx, conn, hostCtx.OSFamily, &cfg.Path); err != nil {
+	if err := expandHomePaths(ctx, conn, effectiveOS, &cfg.Path); err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(cfg.Path, "/") {
+	if windowsTarget {
+		if !isWindowsAbsPath(cfg.Path) {
+			return nil, diagnostic.ModuleValidationError("edit", fmt.Sprintf("path %q must be absolute (e.g. C:\\path\\to\\file)", cfg.Path))
+		}
+	} else if !strings.HasPrefix(cfg.Path, "/") {
 		return nil, diagnostic.ModuleValidationError("edit", fmt.Sprintf("path %q must be absolute", cfg.Path))
 	}
 
-	run := &editRun{cfg: cfg, conn: conn, esc: module.HandlerEscalation(ctx)}
+	run := &editRun{cfg: cfg, conn: conn, esc: module.HandlerEscalation(ctx), windows: windowsTarget}
 	if err := run.read(ctx); err != nil {
 		return nil, err
 	}
@@ -172,6 +178,9 @@ func (m *EditModule) prepare(ctx context.Context, config any) (*editRun, error) 
 // read loads the target file. The content is base64-encoded in transit so
 // it round-trips byte for byte.
 func (r *editRun) read(ctx context.Context) error {
+	if r.windows {
+		return r.readWindows(ctx)
+	}
 	q := shellQuote(r.cfg.Path)
 	cmd := fmt.Sprintf(`r=$(readlink -f %s 2>/dev/null) || r=%s; `+
 		`if [ -f "$r" ]; then echo file; echo "$r"; base64 < "$r"; `+
@@ -182,10 +191,15 @@ func (r *editRun) read(ctx context.Context) error {
 	if err != nil || res == nil || res.ExitCode != 0 {
 		return fmt.Errorf("failed to read %s: %s", r.cfg.Path, getErrorMsg(res, err))
 	}
+	return r.parseReadOutput(res.Stdout)
+}
 
-	parts := strings.SplitN(res.Stdout, "\n", 3)
+func (r *editRun) parseReadOutput(stdout string) error {
+	normalized := strings.ReplaceAll(stdout, "\r\n", "\n")
+	parts := strings.SplitN(normalized, "\n", 3)
+	// parsed into up to 3 lines: state, resolved path, base64 payload
 	if len(parts) < 2 {
-		return fmt.Errorf("failed to read %s: unexpected output %q", r.cfg.Path, res.Stdout)
+		return fmt.Errorf("failed to read %s: unexpected output %q", r.cfg.Path, stdout)
 	}
 	state, resolved := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 	r.path = resolved
@@ -209,8 +223,43 @@ func (r *editRun) read(ctx context.Context) error {
 		r.expectedHash = hex.EncodeToString(sum[:])
 		return nil
 	default:
-		return fmt.Errorf("failed to read %s: unexpected output %q", r.cfg.Path, res.Stdout)
+		return fmt.Errorf("failed to read %s: unexpected output %q", r.cfg.Path, stdout)
 	}
+}
+
+func (r *editRun) readWindows(ctx context.Context) error {
+	winPath := strings.ReplaceAll(r.cfg.Path, "/", `\`)
+	script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$r = %s
+for ($i = 0; $i -lt 16; $i++) {
+    if (-not (Test-Path -LiteralPath $r)) { break }
+    $it = Get-Item -LiteralPath $r -Force
+    if ($it.LinkType -ne 'SymbolicLink' -or -not $it.Target) { break }
+    $tgt = if ($it.Target -is [array]) { $it.Target[0] } else { [string]$it.Target }
+    if ([System.IO.Path]::IsPathRooted($tgt)) {
+        $r = $tgt
+    } else {
+        $r = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $r) $tgt))
+    }
+}
+if (Test-Path -LiteralPath $r -PathType Leaf) {
+    Write-Output 'file'
+    Write-Output $r
+    $bytes = [System.IO.File]::ReadAllBytes($r)
+    if ($bytes.Length -gt 0) { Write-Output ([Convert]::ToBase64String($bytes)) }
+} elseif (Test-Path -LiteralPath $r) {
+    Write-Output 'other'
+    Write-Output $r
+} else {
+    Write-Output 'missing'
+    Write-Output $r
+}`, psQuote(winPath))
+
+	res, err := executePowerShell(ctx, r.conn, script, r.esc)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return fmt.Errorf("failed to read %s: %s", r.cfg.Path, getErrorMsg(res, err))
+	}
+	return r.parseReadOutput(res.Stdout)
 }
 
 // write replaces the file atomically: the new content goes to a temp file in
@@ -218,6 +267,9 @@ func (r *editRun) read(ctx context.Context) error {
 // original's mode and ownership, is validated and flushed, then renamed over
 // the original. Any failure removes the temp file and leaves the original as it was.
 func (r *editRun) write(ctx context.Context) error {
+	if r.windows {
+		return r.writeWindows(ctx)
+	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(r.new))
 	source, stage := fmt.Sprintf("printf '%%s' %s | base64 -d", shellQuote(encoded)), ""
 	if len(encoded) > editChunkSize {
@@ -299,6 +351,139 @@ func (r *editRun) stage(ctx context.Context, encoded string) (string, error) {
 		}
 	}
 	return stage, nil
+}
+
+// windowsEditStageChunkBytes caps raw base64 sent via stdin per WinRM command.
+const windowsEditStageChunkBytes = 64 << 10
+
+func (r *editRun) stageWindows(ctx context.Context, encoded string) (string, error) {
+	initScript := `$ErrorActionPreference = 'Stop'; $s = [System.IO.Path]::GetTempFileName(); Write-Output $s`
+	res, err := executePowerShell(connector.WithStdin(ctx, nil), r.conn, initScript, r.esc)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return "", fmt.Errorf("failed to create stage file for %s: %s", r.path, getErrorMsg(res, err))
+	}
+	lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+	stage := strings.TrimSpace(lines[len(lines)-1])
+	if !isWindowsAbsPath(stage) {
+		return "", fmt.Errorf("failed to create stage file for %s: unexpected path %q", r.path, stage)
+	}
+
+	appendScript := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$chunk = [Console]::In.ReadToEnd().Trim()
+[System.IO.File]::AppendAllText(%s, $chunk)`, psQuote(stage))
+
+	for start := 0; start < len(encoded); start += windowsEditStageChunkBytes {
+		chunk := encoded[start:min(start+windowsEditStageChunkBytes, len(encoded))]
+		cRes, cErr := executePowerShell(connector.WithStdin(ctx, []byte(chunk)), r.conn, appendScript, r.esc)
+		if cErr != nil || cRes == nil || cRes.ExitCode != 0 {
+			_, _ = executePowerShell(connector.WithStdin(ctx, nil), r.conn, fmt.Sprintf(`Remove-Item -LiteralPath %s -Force -ErrorAction SilentlyContinue`, psQuote(stage)), r.esc)
+			return "", fmt.Errorf("failed to upload new content of %s: %s", r.path, getErrorMsg(cRes, cErr))
+		}
+	}
+	return stage, nil
+}
+
+func (r *editRun) writeWindows(ctx context.Context) error {
+	encoded := base64.StdEncoding.EncodeToString([]byte(r.new))
+	stage := ""
+	var stdinPayload []byte
+	if len(encoded) > windowsEditStageChunkBytes {
+		var err error
+		if stage, err = r.stageWindows(ctx, encoded); err != nil {
+			return err
+		}
+	} else {
+		stdinPayload = []byte(encoded)
+	}
+
+	var validateBlock string
+	if r.cfg.Validate != "" {
+		// Quote $t for cmd.exe and run the caller's validation command before replacing the original.
+		escapedVal := strings.ReplaceAll(r.cfg.Validate, "'", "''")
+		validateBlock = fmt.Sprintf(`
+    $valCmd = ('%s').Replace('%%s', ('"' + $t + '"'))
+    & cmd.exe /c $valCmd | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("validate failed; $p left unchanged")
+        exit 1
+    }`, escapedVal)
+	}
+
+	var verifyBlock string
+	if r.exists {
+		verifyBlock = fmt.Sprintf(`
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+        [Console]::Error.WriteLine("file changed since it was read; $p left unchanged")
+        exit 1
+    }
+    $curHash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower()
+    if ($curHash -ne %s) {
+        [Console]::Error.WriteLine("file changed since it was read; $p left unchanged")
+        exit 1
+    }`, psQuote(r.expectedHash))
+	} else {
+		verifyBlock = `
+    if (Test-Path -LiteralPath $p) {
+        [Console]::Error.WriteLine("file $p appeared since it was read; not creating")
+        exit 1
+    }`
+	}
+
+	var backupBlock string
+	if r.cfg.Backup && r.exists {
+		ts := time.Now().UTC().Format("20060102T150405Z")
+		backupBlock = fmt.Sprintf(`
+    Copy-Item -LiteralPath $p -Destination ($p + '.%s.bak') -Force`, ts)
+	}
+
+	readBytesLine := `$b64 = [Console]::In.ReadToEnd().Trim()`
+	if stage != "" {
+		readBytesLine = `$b64 = [System.IO.File]::ReadAllText($s).Trim()`
+	}
+
+	script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$p = %s
+$s = %s
+$dir = Split-Path -Parent $p
+if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+}
+$t = Join-Path $dir ('.anthesis-edit.' + [guid]::NewGuid().ToString('N'))
+try {
+    %s
+    $bytes = if ($b64.Length -gt 0) { [Convert]::FromBase64String($b64) } else { [byte[]]@() }
+    [System.IO.File]::WriteAllBytes($t, $bytes)
+    if (Test-Path -LiteralPath $p -PathType Leaf) {
+        try {
+            $acl = Get-Acl -LiteralPath $p
+            Set-Acl -LiteralPath $t -AclObject $acl -ErrorAction SilentlyContinue
+        } catch {}
+    }%s%s%s
+    Move-Item -LiteralPath $t -Destination $p -Force
+} finally {
+    if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
+    if ($s -and (Test-Path -LiteralPath $s)) { Remove-Item -LiteralPath $s -Force -ErrorAction SilentlyContinue }
+}`, psQuote(r.path), psQuote(stage), readBytesLine, validateBlock, verifyBlock, backupBlock)
+
+	res, err := executePowerShell(connector.WithStdin(ctx, stdinPayload), r.conn, script, r.esc)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		if stage != "" {
+			_, _ = executePowerShell(connector.WithStdin(ctx, nil), r.conn, fmt.Sprintf(`Remove-Item -LiteralPath %s -Force -ErrorAction SilentlyContinue`, psQuote(stage)), r.esc)
+		}
+		return fmt.Errorf("failed to write %s: %s", r.path, getErrorMsg(res, err))
+	}
+	return nil
+}
+
+func isWindowsAbsPath(p string) bool {
+	if len(p) >= 3 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return true
+	}
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, `//`)
+}
+
+func isAnyAbsOrHomePath(p string) bool {
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~") || isWindowsAbsPath(p)
 }
 
 // planEdits applies the edits and refuses edits that would change the file
@@ -465,7 +650,7 @@ func parseEditConfig(config any) (*EditConfig, error) {
 	if cfg.Path, err = module.ParseRequiredStringField("edit", cfgMap, "path"); err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(cfg.Path, "/") && !strings.HasPrefix(cfg.Path, "~") {
+	if !isAnyAbsOrHomePath(cfg.Path) {
 		return nil, diagnostic.ModuleValidationError("edit", fmt.Sprintf("path %q must be absolute", cfg.Path))
 	}
 	if cfg.Create, err = module.ParseOptionalBoolField("edit", cfgMap, "create"); err != nil {

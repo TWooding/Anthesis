@@ -5,8 +5,7 @@ The Edit module makes targeted changes to an existing text file: make sure a lin
 ## Supported Platforms
 
 - Linux and other Unix-like systems (POSIX shell, `base64`, `mktemp`)
-
-Windows targets are rejected with an error.
+- Windows over WinRM or local execution (PowerShell atomic temp-file write, ACL preservation, SHA-256 verification)
 
 ## Configuration
 
@@ -30,7 +29,7 @@ Windows targets are rejected with an error.
 
 ## Parameters
 
-- `path`: Required. Absolute path (or `~/...`) of the file. Symlinks are followed: the file they point to is edited and the link stays in place.
+- `path`: Required. Absolute path (e.g. `/etc/...`, `C:\...`) or `~/...` / `~\...` of the file. Symlinks are followed: the file they point to is edited and the link stays in place.
 - `edits`: Required. List of edits, applied in order. Each edit sets exactly one of `line`, `absent` or `replace`.
 - `create`: Optional (default: `false`). Create the file (mode `0644`) if it does not exist. Without it, a missing file is an error.
 - `backup`: Optional (default: `false`). Before replacing the file, keep a copy as `<path>.<UTC timestamp>.bak`.

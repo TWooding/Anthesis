@@ -329,3 +329,41 @@ func TestEditPlanMissingFileNeedsCreate(t *testing.T) {
 	assert.True(t, plan.WillChange)
 	assert.Equal(t, "create /etc/new.conf", plan.Changes[0])
 }
+
+func TestEditWindowsReadWriteAndVerify(t *testing.T) {
+	content := "setting=old\r\nkeep=1\r\n"
+	sum := sha256.Sum256([]byte(content))
+	expectedHash := hex.EncodeToString(sum[:])
+
+	conn := &escalationRecordingConn{fakeConn: fakeConn{responses: []fakeResponse{
+		{
+			contains: "ReadAllBytes",
+			result: &connector.CommandResult{
+				ExitCode: 0,
+				Stdout:   "file\r\nC:\\App\\config.ini\r\n" + base64.StdEncoding.EncodeToString([]byte(content)) + "\r\n",
+			},
+		},
+	}}}
+	cfg := map[string]any{
+		"_host":           "win1",
+		"_host_os_family": "windows",
+		"path":            `C:\App\config.ini`,
+		"backup":          true,
+		"validate":        `cmd /c type %s`,
+		"edits": []any{
+			map[string]any{"line": "setting=new", "match": `^setting=`},
+		},
+	}
+
+	m := NewEditModule(&fakeManager{conn: conn}, logger.New())
+	require.NoError(t, m.Validate(cfg))
+
+	res, err := m.Apply(context.Background(), cfg)
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+	require.Len(t, conn.escalatedCommands, 2)
+	writeScript := conn.escalatedCommands[1]
+	assert.Contains(t, writeScript, expectedHash, "Windows write must verify SHA-256 before Move-Item")
+	assert.Contains(t, writeScript, "Move-Item -LiteralPath $t -Destination $p -Force")
+	assert.Contains(t, writeScript, ".bak")
+}
