@@ -464,3 +464,86 @@ steps:
 	assert.Equal(t, "create-dirs (loop 1)", pb.Steps[2].DependsOn[0],
 		"depends_on should be rewritten to reference the last expanded loop step")
 }
+
+func TestMacroAndLoopRobustnessFixes(t *testing.T) {
+	yaml := `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: macro-loop-fixes
+  version: "1.0.0"
+vars:
+  user_list:
+    - name: alice
+      groups: [admin, docker]
+      meta:
+        role: sre
+targets: [localhost]
+macros:
+  inner_check:
+    params: [who, fallback_val]
+    expose: [who_out]
+    steps:
+      - name: "second-{{who}}"
+        module: debug
+        depends_on: ["first-{{who}}"]
+        config:
+          message: "{{ fallback_val | default('present') }}"
+      - name: "first-{{who}}"
+        module: shell
+        register: who_out
+        config:
+          command: "whoami"
+  outer_wrap:
+    params: [who]
+    steps:
+      - use: inner_check
+        args:
+          who: "{{who}}"
+steps:
+  - use: outer_wrap
+    as: root
+    args:
+      who: "bob"
+  - name: loop-users
+    module: user
+    loop:
+      items: "{{ user_list }}"
+    config:
+      name: "{{item.name}}"
+      groups: "{{ item.groups }}"
+      comment: "{{ item.meta.role }}"
+      state: absent
+`
+	pb, err := LoadFromBytes([]byte(yaml))
+	require.NoError(t, err)
+	require.Len(t, pb.Steps, 3)
+
+	// Check nested macro expansion, internal depends_on rewrite, `as` inheritance, default filter, and exposed register!
+	assert.Equal(t, "present", pb.Steps[0].Config["message"])
+	assert.Equal(t, []string{pb.Steps[1].Name}, pb.Steps[0].DependsOn)
+	assert.Equal(t, "root", pb.Steps[1].As)
+	assert.Equal(t, "who_out", pb.Steps[1].Register)
+
+	// Check loop from playbook var, type preservation of slice, no-space {{item.name}}, and deep {{ item.meta.role }}!
+	assert.Equal(t, "alice", pb.Steps[2].Config["name"])
+	assert.Equal(t, []any{"admin", "docker"}, pb.Steps[2].Config["groups"])
+	assert.Equal(t, "sre", pb.Steps[2].Config["comment"])
+
+	// Missing required macro param must fail!
+	_, err = LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata: { name: bad, version: "1.0.0" }
+targets: [localhost]
+macros:
+  m:
+    params: [req_param]
+    steps: [{ module: debug }]
+steps:
+  - use: m
+    args: {}
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing required parameter 'req_param'")
+}

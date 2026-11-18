@@ -43,6 +43,32 @@ type ResolvedAs struct {
 	Method string
 }
 
+
+// IsValidTargetUser validates a resolved target username so it cannot inject
+// shell metacharacters, flags, or whitespace into sudo/shell commands.
+func IsValidTargetUser(user string) bool {
+	if user == "" || len(user) > 128 {
+		return false
+	}
+	if user[0] == '-' {
+		return false
+	}
+	for _, r := range user {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '_' || r == '-' || r == '.' || r == '$' || r == '@' || r == '\\':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isTemplateUserExpr(s string) bool {
+	return strings.HasPrefix(s, "{{") && strings.HasSuffix(s, "}}") && !strings.Contains(s[2:len(s)-2], "{{")
+}
 // normalizeAs converts the raw `as` YAML value into an AsSpec. It returns
 // nil when no privilege declaration is present.
 //
@@ -65,6 +91,9 @@ func normalizeAs(raw any) (*AsSpec, error) {
 		case AsModeNone, AsModeInherit:
 			return &AsSpec{Mode: trimmed}, nil
 		default:
+			if !isTemplateUserExpr(trimmed) && !IsValidTargetUser(trimmed) {
+				return nil, fmt.Errorf("invalid target user %q in 'as': contains whitespace or unsafe characters", trimmed)
+			}
 			// User shorthand: as: <user> is sugar for as: {user: <user>}.
 			return &AsSpec{User: trimmed}, nil
 		}
@@ -96,7 +125,11 @@ func normalizeAs(raw any) (*AsSpec, error) {
 			if !ok {
 				return nil, fmt.Errorf("'as.user' must be a string, got %T", user)
 			}
-			spec.User = strings.TrimSpace(s)
+			trimmed := strings.TrimSpace(s)
+			if trimmed != "" && !isTemplateUserExpr(trimmed) && !IsValidTargetUser(trimmed) {
+				return nil, fmt.Errorf("invalid target user %q in 'as.user': contains whitespace or unsafe characters", trimmed)
+			}
+			spec.User = trimmed
 		}
 
 		if escalate, ok := v["escalate"]; ok {
@@ -186,6 +219,9 @@ func ResolveStepAs(pb *Playbook, step *Step, cliUser string, cliEscalate bool) (
 		return ResolvedAs{Forbidden: true}, nil
 	}
 
+	if spec.User != "" && !isTemplateUserExpr(spec.User) && !IsValidTargetUser(spec.User) {
+		return ResolvedAs{}, fmt.Errorf("invalid target user %q in 'as'", spec.User)
+	}
 	res := ResolvedAs{User: spec.User, Method: spec.Method}
 	if spec.Escalate != nil {
 		res.Escalate = *spec.Escalate

@@ -545,9 +545,11 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 
 	sudoCmd := "sudo"
 	if config.User != "" && config.User != "root" {
-		sudoCmd = fmt.Sprintf("sudo -u %s", config.User)
+		if strings.ContainsAny(config.User, " \t\r\n;|&`$()<>'\"\\#*?[]{}") || strings.HasPrefix(config.User, "-") {
+			return nil, fmt.Errorf("invalid escalation target user %q", config.User)
+		}
+		sudoCmd = fmt.Sprintf("sudo -u '%s'", config.User)
 	}
-
 	// Check if already root
 	if c.user == "root" && (config.User == "" || config.User == "root") {
 		return c.ExecuteCommand(ctx, command)

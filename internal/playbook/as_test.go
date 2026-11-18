@@ -230,3 +230,22 @@ steps:
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "as.method")
 }
+
+func TestNormalizeAs_RejectsShellInjectionUser(t *testing.T) {
+	for _, bad := range []string{
+		"root; id",
+		"root echo injected #",
+		"-u root",
+		"user$(whoami)",
+	} {
+		_, err := normalizeAs(bad)
+		require.Error(t, err, "expected %q to be rejected", bad)
+		_, err = normalizeAs(map[string]any{"user": bad})
+		require.Error(t, err, "expected map user %q to be rejected", bad)
+	}
+
+	// Single template placeholder is allowed at parse time and validated after substitution.
+	spec, err := normalizeAs("{{ app_user }}")
+	require.NoError(t, err)
+	assert.Equal(t, "{{ app_user }}", spec.User)
+}

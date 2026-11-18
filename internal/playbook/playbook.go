@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/token"
+	"github.com/twooding/anthesis/internal/condition"
 	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
@@ -355,6 +357,12 @@ func (s *Step) Validate() error {
 		return fmt.Errorf("invalid 'as': %w", err)
 	}
 
+	if strings.TrimSpace(s.When) != "" && !strings.Contains(s.When, "{{") {
+		if err := condition.Validate(s.When); err != nil {
+			return fmt.Errorf("invalid 'when' condition %q: %w", s.When, err)
+		}
+	}
+
 	return nil
 }
 
@@ -374,13 +382,18 @@ func (s *Step) ParsePlaybookRef() (*PlaybookRef, error) {
 	case string:
 		return &PlaybookRef{Src: v}, nil
 	case map[string]any:
+		for k := range v {
+			if k != "src" && k != "vars" {
+				return nil, fmt.Errorf("unknown field '%s' in 'playbook' reference (valid fields: src, vars)", k)
+			}
+		}
 		srcRaw, ok := v["src"]
 		if !ok {
 			return nil, fmt.Errorf("playbook object must specify 'src'")
 		}
 
 		src, ok := srcRaw.(string)
-		if !ok || src == "" {
+		if !ok || strings.TrimSpace(src) == "" {
 			return nil, fmt.Errorf("playbook object 'src' must be a non-empty string")
 		}
 
