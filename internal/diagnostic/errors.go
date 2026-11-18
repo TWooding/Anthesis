@@ -91,7 +91,7 @@ func PlaybookUnknownFieldError(filename string, fieldName string, line, col int,
 		d.WithSuggestedFix(fmt.Sprintf("The field '%s' looks like a module config option. Move it inside the 'config:' block.\n\nExample:\n  - name: my-step\n    module: <module-name>\n    config:\n      %s: ...", fieldName, fieldName))
 	default:
 		// Fuzzy-match against valid step-level fields for typo suggestions.
-		validStepFields := []string{"name", "module", "playbook", "use", "args", "with_items", "targets", "depends_on", "when", "register", "config", "as"}
+		validStepFields := []string{"name", "module", "playbook", "use", "args", "with_items", "loop", "targets", "depends_on", "when", "register", "config", "fail_fast", "max_fail_percentage", "as"}
 		matches := findClosestMatches(fieldName, validStepFields, 3)
 		if len(matches) > 0 {
 			d.WithSuggestedFix(fmt.Sprintf("Did you mean '%s'?", matches[0]))

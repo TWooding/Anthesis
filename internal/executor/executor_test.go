@@ -224,7 +224,7 @@ steps:
 	require.NoError(t, tmpFile.Close())
 
 	parentPath := tmpFile.Name() + ".parent.yaml"
-	result := exec.executePlaybookStep(context.Background(), playbook.Step{Playbook: tmpFile.Name()}, []*inventory.Host{{ID: "host1"}}, parentPath)
+	result := exec.executePlaybookStep(context.Background(), nil, playbook.Step{Playbook: tmpFile.Name()}, []*inventory.Host{{ID: "host1"}}, parentPath)
 
 	assert.True(t, result.Success)
 	assert.NoError(t, result.Error)
@@ -443,4 +443,225 @@ func (m *hostRecordingModule) Apply(_ context.Context, config any) (*module.Appl
 	cm, _ := config.(map[string]any)
 	host, _ := cm["_host"].(string)
 	return m.onApply(host, cm)
+}
+
+type selectiveConnectManager struct {
+	failHosts map[string]bool
+}
+
+func (m *selectiveConnectManager) Connect(_ context.Context, cfg connector.ConnectionConfig) (connector.Connection, error) {
+	if m.failHosts[cfg.HostID] {
+		return nil, errors.New("connection refused")
+	}
+	return &dummyConnection{}, nil
+}
+func (m *selectiveConnectManager) GetConnection(hostID string) (connector.Connection, error) {
+	if m.failHosts[hostID] {
+		return nil, errors.New("connection refused")
+	}
+	return &dummyConnection{}, nil
+}
+func (m *selectiveConnectManager) CloseConnection(string) error { return nil }
+func (m *selectiveConnectManager) CloseAll() error              { return nil }
+func (m *selectiveConnectManager) Type() connector.ConnectionType {
+	return connector.ConnectionTypeSSH
+}
+
+func newThreeHostExecutor(t *testing.T, failConnect map[string]bool, onStep func(step string, host string) error) *Executor {
+	t.Helper()
+	log := logger.New()
+	invMgr := inventory.NewMultiInventoryManager(log)
+	require.NoError(t, invMgr.LoadInventoriesFromBytes([]byte(`apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: three-nodes
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    connector_type: ssh
+  - hostname: h2
+    address: 10.0.0.2
+    connector_type: ssh
+  - hostname: h3
+    address: 10.0.0.3
+    connector_type: ssh
+`), "test"))
+
+	reg := module.NewRegistry()
+	require.NoError(t, reg.Register("rec", &hostRecordingModule{
+		onApply: func(host string, cfg map[string]any) (*module.ApplyResult, error) {
+			step, _ := cfg["step"].(string)
+			if err := onStep(step, host); err != nil {
+				return nil, err
+			}
+			return &module.ApplyResult{Changed: true, Message: "ok"}, nil
+		},
+	}))
+
+	return New(log, invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &selectiveConnectManager{failHosts: failConnect},
+	}, 1, false)
+}
+
+func TestApply_FailFastHaltsEntireFleetAtStepBarrier(t *testing.T) {
+	var ran []string
+	exec := newThreeHostExecutor(t, nil, func(step, host string) error {
+		ran = append(ran, step+":"+host)
+		if step == "s1" && host == "h2" {
+			return errors.New("disk full on h2")
+		}
+		return nil
+	})
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: fleet-halt
+  version: "1.0.0"
+fail_fast: true
+targets: [three-nodes]
+steps:
+  - name: step-1
+    module: rec
+    config:
+      step: s1
+  - name: step-2
+    module: rec
+    config:
+      step: s2
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.Error(t, err)
+	assert.False(t, res.Success)
+	assert.Equal(t, 1, res.Failed)
+	// Step 1 ran across the barrier on h1, h2, h3; Step 2 must NOT run on ANY host!
+	for _, entry := range ran {
+		assert.False(t, strings.HasPrefix(entry, "s2:"), "step-2 should not have executed on any host, got %v", ran)
+	}
+	assert.Len(t, ran, 3)
+}
+
+func TestApply_MaxFailPercentageAllowsWithinBudgetAndHaltsOnceExceeded(t *testing.T) {
+	// 3 hosts: 34% budget allows 1 failed host (33.3% <= 34%), halts when 2nd host fails (66.7% > 34%).
+	var ran []string
+	exec := newThreeHostExecutor(t, nil, func(step, host string) error {
+		ran = append(ran, step+":"+host)
+		if step == "s1" && host == "h1" {
+			return errors.New("h1 failed s1")
+		}
+		if step == "s2" && host == "h2" {
+			return errors.New("h2 failed s2")
+		}
+		return nil
+	})
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: pct-budget
+  version: "1.0.0"
+max_fail_percentage: 34
+targets: [three-nodes]
+steps:
+  - name: step-1
+    module: rec
+    config:
+      step: s1
+  - name: step-2
+    module: rec
+    config:
+      step: s2
+  - name: step-3
+    module: rec
+    config:
+      step: s3
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.Error(t, err)
+	assert.False(t, res.Success)
+	assert.Equal(t, 2, res.Failed)
+	// Step 2 ran on surviving h2 and h3, then cumulative failures hit 2/3 (66.7% > 34%), halting before step-3!
+	assert.Contains(t, ran, "s2:h2")
+	assert.Contains(t, ran, "s2:h3")
+	for _, entry := range ran {
+		assert.False(t, strings.HasPrefix(entry, "s3:"), "step-3 must not run after max_fail_percentage exceeded: %v", ran)
+	}
+}
+
+func TestApply_FailFastHaltsDuringFactGatheringOnUnreachableHost(t *testing.T) {
+	var ran []string
+	exec := newThreeHostExecutor(t, map[string]bool{"h3": true}, func(step, host string) error {
+		ran = append(ran, step+":"+host)
+		return nil
+	})
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: fact-halt
+  version: "1.0.0"
+fail_fast: true
+targets: [three-nodes]
+steps:
+  - name: step-1
+    module: rec
+    config:
+      step: s1
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.Error(t, err)
+	assert.False(t, res.Success)
+	assert.Equal(t, 1, res.Failed)
+	assert.Empty(t, ran, "no module steps should execute when fail_fast triggers during fact gathering")
+}
+
+func TestApply_StepLevelFailFastOverridesPlaybookDefault(t *testing.T) {
+	var ran []string
+	exec := newThreeHostExecutor(t, nil, func(step, host string) error {
+		ran = append(ran, step+":"+host)
+		if step == "s2" && host == "h2" {
+			return errors.New("quorum check failed on h2")
+		}
+		return nil
+	})
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: step-override
+  version: "1.0.0"
+targets: [three-nodes]
+steps:
+  - name: step-1
+    module: rec
+    config:
+      step: s1
+  - name: critical-quorum-step
+    module: rec
+    fail_fast: true
+    config:
+      step: s2
+  - name: step-3
+    module: rec
+    config:
+      step: s3
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.Error(t, err)
+	assert.False(t, res.Success)
+	for _, entry := range ran {
+		assert.False(t, strings.HasPrefix(entry, "s3:"), "step-3 must not run after step-level fail_fast triggered")
+	}
 }

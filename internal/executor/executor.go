@@ -779,12 +779,23 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 		result.Results = append(result.Results, factsResult)
 	}
 
-	// Execute modules only on hosts where facts collection succeeded (or was attempted)
-	// Actually, if facts collection fails (e.g. connection error), those hosts are effectively "failed" already.
-	// We should probably filter them out here too to be safe, or let the first module fail them.
-	// Based on user request, if we can't connect during facts collection, we should probably stop there for those hosts.
-
-	err = e.executeModules(ctx, pb, result, successfulHosts)
+	totalHosts := len(hosts)
+	if exceeded, reason := playbook.FailureThresholdExceeded(pb, nil, len(factsResult.FailedHosts), totalHosts); exceeded {
+		hostID := "unknown"
+		if factsResult.FailedHost != nil {
+			hostID = factsResult.FailedHost.ID
+		} else if len(factsResult.FailedHosts) > 0 {
+			hostID = factsResult.FailedHosts[0]
+		}
+		diag := diagnostic.ExecutionFailedError("setup", hostID, factsResult.Error).
+			WithNote(fmt.Sprintf("Playbook halted during fact gathering: %s", reason))
+		e.logger.ErrorDiagnostic(diag)
+		err = diag
+	} else {
+		// Execute modules on reachable hosts, passing totalHosts so cumulative
+		// max_fail_percentage / fail_fast checks evaluate against the full fleet.
+		err = e.executeModules(ctx, pb, result, successfulHosts, totalHosts)
+	}
 
 	// Calculate totals based on HOST status, not task status
 	// OK = All hosts - Failed hosts
@@ -1192,7 +1203,15 @@ func (e *Executor) CheckReachability(ctx context.Context, host *inventory.Host) 
 }
 
 // executeModules executes modules respecting dependencies
-func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult, initialHosts []*inventory.Host) error {
+func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, result *ExecutionResult, initialHosts []*inventory.Host, totalFleetHosts int) error {
+	if totalFleetHosts <= 0 {
+		totalFleetHosts = len(initialHosts)
+	}
+	// Account for any hosts that already failed before executeModules (e.g. during fact gathering)
+	preFailedCount := 0
+	if totalFleetHosts > len(initialHosts) {
+		preFailedCount = totalFleetHosts - len(initialHosts)
+	}
 	// Keep track of active hosts. If a host fails, remove it from this list.
 	activeHosts := make([]*inventory.Host, len(initialHosts))
 	copy(activeHosts, initialHosts)
@@ -1313,6 +1332,13 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					e.logger.ErrorDiagnostic(diag)
 					return diag
 				}
+				if exceeded, reason := playbook.FailureThresholdExceeded(pb, &step, preFailedCount+len(failedHostIDs), totalFleetHosts); exceeded {
+					diag := diagnostic.ExecutionFailedError(stepName, failedCondHosts[0], condErrors[0]).
+						WithNote(fmt.Sprintf("Playbook halted at step barrier: %s", reason))
+					result.Results[len(result.Results)-1].Success = false
+					e.logger.ErrorDiagnostic(diag)
+					return diag
+				}
 			}
 
 			if len(filteredHosts) == 0 {
@@ -1340,7 +1366,7 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 
 		// Handle Playbook call inline (now honoring step-level targets and when!)
 		if step.Playbook != nil {
-			moduleResult := e.executePlaybookStep(ctx, step, hostsForStep, pb.Filename)
+			moduleResult := e.executePlaybookStep(ctx, pb, step, hostsForStep, pb.Filename)
 			result.Results = append(result.Results, moduleResult)
 
 			if len(moduleResult.FailedHosts) > 0 {
@@ -1385,6 +1411,16 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 				return diag
 			}
 
+			if len(moduleResult.FailedHosts) > 0 {
+				if exceeded, reason := playbook.FailureThresholdExceeded(pb, &step, preFailedCount+len(failedHostIDs), totalFleetHosts); exceeded {
+					hostID := moduleResult.FailedHosts[0]
+					diag := diagnostic.PlaybookExecutionFailedError(step.Name, hostID, moduleResult.Error).
+						WithNote(fmt.Sprintf("Playbook halted at step barrier: %s", reason))
+					result.Results[len(result.Results)-1].Success = false
+					e.logger.ErrorDiagnostic(diag)
+					return diag
+				}
+			}
 			continue
 		}
 		moduleResult := e.redactModuleResultPresentation(e.executeModule(ctx, pb, step, hostsForStep))
@@ -1411,30 +1447,37 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		}
 
 		if !moduleResult.Success {
-			// If not success, it means ALL hosts failed or something critical happened.
-			// Currently execution stops on critical error unless ignore_errors is set (not implemented yet)
+			// All hosts targeted by this step failed (or a step-wide error occurred).
 			hostID := "unknown"
 			if moduleResult.FailedHost != nil {
 				hostID = moduleResult.FailedHost.ID
+			} else if len(moduleResult.FailedHosts) > 0 {
+				hostID = moduleResult.FailedHosts[0]
 			} else if len(hostsForStep) > 0 {
 				hostID = hostsForStep[0].ID
 			}
 			diag := diagnostic.ExecutionFailedError(step.Module, hostID, moduleResult.Error)
 			e.logger.ErrorDiagnostic(diag)
-
-			// If we have remaining active hosts, we might want to continue?
-			// But for now, let's keep behavior consistent: if step fails completely, stop.
-			// Ideally we want "strategy: free" where hosts proceed independently.
-			// But here we have "strategy: linear".
-
-			// If we still have active hosts, we shouldn't return error yet,
-			// unless the step itself failed critically (e.g. invalid config).
-			// But ModuleResult.Success is false if "any host failed" logic?
-			// No, currently ModuleResult.Success is true if ANY host succeeded.
-			// See executeModule: if !anySuccess { ... Success: false ... }
-
-			// So if ModuleResult.Success is false, it means ALL hosts failed.
 			return diag
+		}
+
+		// Check whether cumulative failed hosts across the fleet breached fail_fast / max_fail_percentage
+		if len(moduleResult.FailedHosts) > 0 {
+			if exceeded, reason := playbook.FailureThresholdExceeded(pb, &step, preFailedCount+len(failedHostIDs), totalFleetHosts); exceeded {
+				hostID := moduleResult.FailedHosts[0]
+				if moduleResult.FailedHost != nil {
+					hostID = moduleResult.FailedHost.ID
+				}
+				stepLabel := step.Module
+				if stepLabel == "" {
+					stepLabel = step.Name
+				}
+				diag := diagnostic.ExecutionFailedError(stepLabel, hostID, moduleResult.Error).
+					WithNote(fmt.Sprintf("Playbook halted at step barrier: %s", reason))
+				result.Results[len(result.Results)-1].Success = false
+				e.logger.ErrorDiagnostic(diag)
+				return diag
+			}
 		}
 
 		// Register result if specified
@@ -1870,7 +1913,7 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 		finalMessage = fmt.Sprintf("Completed on %d hosts", len(hostResults))
 	}
 
-	return ModuleResult{
+	partialRes := ModuleResult{
 		StepName:    stepName,
 		ModuleName:  moduleConfig.Module,
 		Success:     true,
@@ -1882,6 +1925,11 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 		FailedHost:  failedHost, // First failed host in input order, if any
 		FailedHosts: failedHosts,
 	}
+	if primaryErr != nil {
+		partialRes.Error = primaryErr
+		partialRes.ErrorMessage = primaryErr.Error()
+	}
+	return partialRes
 }
 
 // String returns a string representation of the execution plan

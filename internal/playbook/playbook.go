@@ -33,8 +33,10 @@ type Playbook struct {
 	ImportMacros        []string         `yaml:"import_macros,omitempty"`
 	Macros              map[string]Macro `yaml:"macros,omitempty"`
 	Targets             []string         `yaml:"targets" validate:"required,dive,required"`
-	Parallel            int              `yaml:"parallel,omitempty"`
-	As                  any              `yaml:"as,omitempty"` // playbook-level privilege declaration for all steps
+	Parallel            int              `yaml:"parallel,omitempty" json:"parallel,omitempty"`
+	FailFast            bool             `yaml:"fail_fast,omitempty" json:"fail_fast,omitempty"`
+	MaxFailPercentage   *float64         `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
+	As                  any              `yaml:"as,omitempty" json:"as,omitempty"` // playbook-level privilege declaration for all steps
 	Steps               []Step           `yaml:"steps" validate:"required,dive"`
 	Filename            string           // internal: source filename for error reporting
 	source              []byte           // internal: source content for error reporting
@@ -63,7 +65,9 @@ type Step struct {
 	When      string         `yaml:"when,omitempty"`
 	Register  string         `yaml:"register,omitempty"`
 	Config    map[string]any `yaml:"config,omitempty"`
-	As        any            `yaml:"as,omitempty"` // step-level privilege declaration (see as.go)
+	FailFast          *bool          `yaml:"fail_fast,omitempty" json:"fail_fast,omitempty"`
+	MaxFailPercentage *float64       `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
+	As                any            `yaml:"as,omitempty" json:"as,omitempty"` // step-level privilege declaration (see as.go)
 }
 
 // LoopConfig configures step-level iteration. Each item is substituted into
@@ -307,6 +311,10 @@ func (p *Playbook) Validate() error {
 		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'as': %v", err), source)
 	}
 
+
+	if err := validateMaxFailPercentage(p.MaxFailPercentage); err != nil {
+		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'max_fail_percentage': %v", err), source)
+	}
 	// Validate steps
 	seenSteps := make(map[string]bool)
 	for _, step := range p.Steps {
@@ -357,6 +365,10 @@ func (s *Step) Validate() error {
 		return fmt.Errorf("invalid 'as': %w", err)
 	}
 
+
+	if err := validateMaxFailPercentage(s.MaxFailPercentage); err != nil {
+		return fmt.Errorf("invalid 'max_fail_percentage': %w", err)
+	}
 	if strings.TrimSpace(s.When) != "" && !strings.Contains(s.When, "{{") {
 		if err := condition.Validate(s.When); err != nil {
 			return fmt.Errorf("invalid 'when' condition %q: %w", s.When, err)
@@ -364,6 +376,63 @@ func (s *Step) Validate() error {
 	}
 
 	return nil
+}
+
+func validateMaxFailPercentage(pct *float64) error {
+	if pct == nil {
+		return nil
+	}
+	if *pct < 0 || *pct > 100 {
+		return fmt.Errorf("must be between 0 and 100, got %v", *pct)
+	}
+	return nil
+}
+
+// FailureThresholdExceeded reports whether failedCount out of totalHosts violates
+// the effective failure policy resolved from step overriding playbook.
+//
+// Precedence:
+//  1. An explicit step-level `fail_fast` or `max_fail_percentage` overrides the
+//     playbook-level policy (when both are set on the same layer, `fail_fast: true`
+//     acts as a 0% threshold and wins).
+//  2. Otherwise, the playbook-level `fail_fast` / `max_fail_percentage` applies.
+//  3. With neither set, no percentage threshold applies (default drop-host behavior:
+//     the executor stops early only when 0 hosts remain active).
+//
+// Threshold semantics follow standard CM behavior (`failedPercentage > max_fail_percentage`):
+//   - `fail_fast: true` or `max_fail_percentage: 0` aborts on >= 1 failed host (> 0%).
+//   - `max_fail_percentage: 25` on 4 hosts allows 1 failure (25% <= 25%) and aborts on 2 (50% > 25%).
+//   - `max_fail_percentage: 30` on 3 hosts aborts on 1 failure (33.33% > 30%).
+func FailureThresholdExceeded(pb *Playbook, step *Step, failedCount, totalHosts int) (bool, string) {
+	if failedCount <= 0 || totalHosts <= 0 {
+		return false, ""
+	}
+
+	failFast, maxPct := effectiveFailurePolicy(pb, step)
+	if failFast {
+		return true, fmt.Sprintf("fail_fast enabled (%d/%d hosts failed)", failedCount, totalHosts)
+	}
+	if maxPct == nil {
+		return false, ""
+	}
+
+	actualPct := (float64(failedCount) * 100.0) / float64(totalHosts)
+	// Guard against IEEE-754 rounding on exact integer ratios such as 1/3 * 100 vs 3/3.
+	if actualPct > *maxPct+1e-9 {
+		return true, fmt.Sprintf("failure percentage %.1f%% (%d/%d hosts) exceeded max_fail_percentage %.1f%%", actualPct, failedCount, totalHosts, *maxPct)
+	}
+	return false, ""
+}
+
+func effectiveFailurePolicy(pb *Playbook, step *Step) (bool, *float64) {
+	if step != nil && (step.FailFast != nil || step.MaxFailPercentage != nil) {
+		ff := step.FailFast != nil && *step.FailFast
+		return ff, step.MaxFailPercentage
+	}
+	if pb != nil {
+		return pb.FailFast, pb.MaxFailPercentage
+	}
+	return false, nil
 }
 
 // PlaybookRef represents a parsed playbook reference from a step

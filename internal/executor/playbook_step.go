@@ -114,7 +114,7 @@ func (e *Executor) loadNestedPlaybook(ctx context.Context, step playbook.Step, p
 	return nextCtx, childPb, nil
 }
 // executePlaybookStep executes a nested playbook reference
-func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) ModuleResult {
+func (e *Executor) executePlaybookStep(ctx context.Context, parentPb *playbook.Playbook, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) ModuleResult {
 	startTime := time.Now()
 	stepName := step.Name
 	if stepName == "" {
@@ -131,6 +131,17 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 			Success:    false,
 			Error:      err,
 			Message:    fmt.Sprintf("Failed to load nested playbook: %v", err),
+		}
+	}
+
+	// Inherit parent/step failure policy when the child playbook didn't declare its own
+	if !childPb.FailFast && childPb.MaxFailPercentage == nil {
+		if step.FailFast != nil || step.MaxFailPercentage != nil {
+			childPb.FailFast = step.FailFast != nil && *step.FailFast
+			childPb.MaxFailPercentage = step.MaxFailPercentage
+		} else if parentPb != nil {
+			childPb.FailFast = parentPb.FailFast
+			childPb.MaxFailPercentage = parentPb.MaxFailPercentage
 		}
 	}
 
@@ -195,7 +206,7 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 		Results: make([]ModuleResult, 0, len(childPb.Steps)),
 	}
 
-	err = e.executeModules(nextCtx, childPb, childResult, successfulChildHosts)
+	err = e.executeModules(nextCtx, childPb, childResult, successfulChildHosts, len(childHosts))
 	// Combine results
 	childFailed := err != nil || len(childResult.Results) > 0 && !childResult.Results[len(childResult.Results)-1].Success
 	success := !childFailed
@@ -209,10 +220,30 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 		}
 	}
 
+	parentHostSet := make(map[string]bool, len(activeParentHosts))
+	for _, h := range activeParentHosts {
+		parentHostSet[h.ID] = true
+	}
+
 	var failedParentIDs []string
 	if childFailed {
 		for _, h := range activeParentHosts {
 			failedParentIDs = append(failedParentIDs, h.ID)
+		}
+	} else {
+		// Propagate partial child host failures back to matching parent hosts so
+		// parent activeHosts and parent max_fail_percentage stay consistent.
+		seenFailed := make(map[string]bool)
+		for _, cr := range childResult.Results {
+			for _, fid := range cr.FailedHosts {
+				if parentHostSet[fid] && !seenFailed[fid] {
+					seenFailed[fid] = true
+					failedParentIDs = append(failedParentIDs, fid)
+					if err == nil && cr.Error != nil {
+						err = cr.Error
+					}
+				}
+			}
 		}
 	}
 

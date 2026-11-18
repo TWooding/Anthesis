@@ -176,6 +176,13 @@ func expandStepsRecursive(steps []Step, pb *Playbook, macroCounter *int, callSta
 					stepCopy.As = step.As
 				}
 
+
+				// Inherit invocation-level failure policy when the macro step didn't specify one
+				if (step.FailFast != nil || step.MaxFailPercentage != nil) &&
+					stepCopy.FailFast == nil && stepCopy.MaxFailPercentage == nil {
+					stepCopy.FailFast = step.FailFast
+					stepCopy.MaxFailPercentage = step.MaxFailPercentage
+				}
 				// Scope register unless explicitly exposed via macro.Expose
 				if stepCopy.Register != "" {
 					if exposedSet[mStep.Register] || exposedSet[stepCopy.Register] {

@@ -743,3 +743,83 @@ func formatTargets(targets []string) string {
 	}
 	return result
 }
+
+func TestFailFastAndMaxFailPercentageValidationAndPolicy(t *testing.T) {
+	t.Run("parses playbook and step failure policies including macro inheritance", func(t *testing.T) {
+		src := `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: fail-policy
+  version: "1.0.0"
+fail_fast: true
+max_fail_percentage: 25
+targets: [localhost]
+macros:
+  deploy:
+    steps:
+      - name: m1
+        module: debug
+        config:
+          message: hi
+steps:
+  - name: s1
+    module: debug
+    fail_fast: false
+    max_fail_percentage: 50
+    config:
+      message: s1
+  - use: deploy
+    max_fail_percentage: 10
+`
+		pb, err := LoadFromBytes([]byte(src))
+		require.NoError(t, err)
+		assert.True(t, pb.FailFast)
+		require.NotNil(t, pb.MaxFailPercentage)
+		assert.InDelta(t, 25.0, *pb.MaxFailPercentage, 1e-9)
+
+		require.Len(t, pb.Steps, 2)
+		require.NotNil(t, pb.Steps[0].FailFast)
+		assert.False(t, *pb.Steps[0].FailFast)
+		require.NotNil(t, pb.Steps[0].MaxFailPercentage)
+		assert.InDelta(t, 50.0, *pb.Steps[0].MaxFailPercentage, 1e-9)
+
+		require.NotNil(t, pb.Steps[1].MaxFailPercentage)
+		assert.InDelta(t, 10.0, *pb.Steps[1].MaxFailPercentage, 1e-9)
+
+		// Playbook fail_fast=true triggers on 1/4 failures when step has no override
+		exceeded, _ := FailureThresholdExceeded(pb, &Step{}, 1, 4)
+		assert.True(t, exceeded)
+
+		// Step 0 overrides playbook fail_fast with fail_fast=false, max_fail_percentage=50:
+		// 2/4 (50%) allowed, 3/4 (75%) exceeded
+		exceeded, _ = FailureThresholdExceeded(pb, &pb.Steps[0], 2, 4)
+		assert.False(t, exceeded)
+		exceeded, _ = FailureThresholdExceeded(pb, &pb.Steps[0], 3, 4)
+		assert.True(t, exceeded)
+	})
+
+	for _, bad := range []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "playbook negative max_fail_percentage",
+			yaml: "metadata:\n  name: x\n  version: '1.0.0'\nmax_fail_percentage: -1\ntargets: [localhost]\nsteps:\n  - module: debug\n",
+		},
+		{
+			name: "playbook max_fail_percentage above 100",
+			yaml: "metadata:\n  name: x\n  version: '1.0.0'\nmax_fail_percentage: 100.5\ntargets: [localhost]\nsteps:\n  - module: debug\n",
+		},
+		{
+			name: "step max_fail_percentage above 100",
+			yaml: "metadata:\n  name: x\n  version: '1.0.0'\ntargets: [localhost]\nsteps:\n  - module: debug\n    max_fail_percentage: 101\n",
+		},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			_, err := LoadFromBytes([]byte(bad.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "max_fail_percentage")
+		})
+	}
+}
