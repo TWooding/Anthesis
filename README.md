@@ -86,7 +86,7 @@ Anthesis was built to address common pain points in traditional configuration ma
 Unlike interpreted tools based on Python or Ruby, Anthesis is a **compiled Go binary**. This eliminates startup overhead and dependency hell (no virtualenvs or gemfiles required). It uses Go's native concurrency to run each step across hosts in parallel (bounded by `max_parallel`), and uses **Connection Pooling** to reuse SSH/WinRM sessions, reducing latency.
 
 ### Safety & Predictability
-Anthesis implements a **Linear Barrier** execution strategy. Steps execute in lockstep across all hosts—the system waits for *all* hosts to complete step N before anyone starts step N+1. Hosts that fail a step are dropped from the remaining steps, so the hosts still running are always at the same point in the playbook.
+Anthesis implements a **Linear Barrier** execution strategy. Steps execute in lockstep across all hosts—the system waits for *all* hosts to complete step N before anyone starts step N+1. By default, hosts that fail a step are dropped from remaining steps; for coupled clusters or zero-skew cutovers, `fail_fast: true` and `max_fail_percentage` halt the entire playbook at the barrier when failures breach your threshold.
 Additionally, the **True Plan** command calculates exactly what changes will occur *before* touching your infrastructure, similar to Terraform, giving you confidence before applying.
 
 ### Hybrid Architecture

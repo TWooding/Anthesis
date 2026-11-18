@@ -63,6 +63,8 @@ macros:                              # Optional: Define reusable step templates 
           state: present
 
 parallel: 10                         # Optional: Max concurrent hosts (>0 overrides global max_parallel; 0/omitted uses global max_parallel, default 10)
+fail_fast: false                     # Optional: Halt entire playbook at barrier if any host fails
+max_fail_percentage: 25              # Optional: Halt playbook when cumulative failed hosts exceed this % (0-100)
 
 as:                                  # Optional: Playbook-wide privilege declaration
   user: deploy                       #   Inherited by steps without their own 'as'
@@ -106,6 +108,8 @@ Each step in a playbook follows this structure:
   loop:                              # Optional: Iterate over a list of items
     items: [...]                     #   List of scalars or objects
     index: idx                       #   Optional: 0-based index variable name
+  fail_fast: true                    # Optional: Step-level override to halt fleet on any failure
+  max_fail_percentage: 0             # Optional: Step-level failure threshold % override (0-100)
   as:                                # Optional: Privilege/identity declaration
     user: deploy                     #   Run as this user (needs sudo rights)
     escalate: true                   #   Needs elevation (targets root without user)
@@ -123,6 +127,8 @@ Each step in a playbook follows this structure:
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
 - `loop`: Optional iteration config (see [Loop Syntax](#loop-syntax) below)
+- `fail_fast`: Optional boolean override; when `true`, halts the entire playbook at this step's barrier if any host has failed (see [Failure Policy](#failure-policy-fail_fast-and-max_fail_percentage))
+- `max_fail_percentage`: Optional float (`0`–`100`) override; halts the playbook at the barrier when cumulative failed hosts exceed this percentage of total targeted hosts
 - `as`: Optional privilege/identity declaration (see [Privilege and Escalation](#privilege-and-escalation-as))
 - `config`: Configuration specific to the chosen module
 
@@ -182,6 +188,48 @@ Notes:
 - The sudo password comes from the host's `sudo_password` (falling back to its
   `password`); it travels over stdin via `sudo -S` and is never placed in module
   config.
+
+
+## Failure Policy (`fail_fast` and `max_fail_percentage`)
+
+By default, Anthesis uses host-level failure isolation across linear barriers: a host that fails fact gathering or a step is dropped from subsequent steps while healthy hosts continue, and the playbook halts early only when **all** targeted hosts have failed.
+
+For coupled clusters, quorum-sensitive rollouts, or two-phase stage-and-cutover playbooks where fleet skew is unacceptable, configure `fail_fast` or `max_fail_percentage` at the playbook or step level:
+
+```yaml
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: cluster-cutover
+  version: "1.0.0"
+
+fail_fast: true                      # Abort at the barrier if ANY host fails
+targets:
+  - etcd-cluster
+
+steps:
+  - name: stage-and-validate-config
+    module: edit
+    config:
+      path: /etc/etcd/etcd.conf
+      validate: "etcd --check-config %s"
+      edits:
+        - line: "auto-compaction-retention: '1'"
+          match: '^auto-compaction-retention:'
+
+  - name: reload-cluster-members
+    module: service
+    config:
+      name: etcd
+      state: reloaded
+```
+
+**Behavior and precedence:**
+
+- `fail_fast: true`: Equivalent to a `0%` failure budget — if one or more hosts fail during fact gathering, `when` evaluation, or step execution, Anthesis halts at that barrier and no further steps run on any host.
+- `max_fail_percentage: <0..100>`: Evaluates cumulative failed hosts across the playbook's full resolved fleet (`failed_hosts / total_hosts * 100 > max_fail_percentage`). For example, on a 4-host target set, `max_fail_percentage: 25` tolerates 1 failed host (`25% <= 25%`) and halts the playbook if a second host fails (`50% > 25%`). `max_fail_percentage: 0` halts on the first failed host.
+- **Step overrides:** Setting `fail_fast` or `max_fail_percentage` on an individual step (or macro invocation) overrides the playbook-level policy at that step's barrier. For example, a playbook can tolerate `max_fail_percentage: 20` on routine steps while marking a quorum step `fail_fast: true` (or relax a `fail_fast: true` playbook on a non-critical cleanup step with `fail_fast: false` and `max_fail_percentage: 100`).
+- **Nested playbooks:** Child playbooks invoked via `playbook:` inherit the calling step's or parent playbook's failure policy unless the child playbook declares its own.
 
 ## Loop Syntax
 

@@ -69,7 +69,7 @@ Anthesis uses a linear barrier execution model:
 3. A synchronization barrier waits for all hosts to complete the current step before advancing.
 4. The slowest host determines the step duration.
 
-This means no host starts step N+1 while another host is still on step N, which avoids timing-dependent ordering issues between hosts. Hosts that fail a step are tracked as failed and do not continue with the remaining steps.
+This means no host starts step N+1 while another host is still on step N, which avoids timing-dependent ordering issues between hosts. By default, hosts that fail a step are dropped from `activeHosts` while remaining hosts continue (halting early only if zero hosts remain); playbooks and individual steps can set `fail_fast: true` or `max_fail_percentage` (`0`–`100`) to abort the entire run at the barrier as soon as cumulative host failures exceed the configured threshold.
 
 ## Module Interface
 

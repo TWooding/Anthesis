@@ -92,13 +92,14 @@ Macro bodies use the normal step syntax. Each macro step may include:
 - `use` / `args` / `with_items` (nested macro calls, up to depth 16)
 - `loop`
 - `as`
+- `fail_fast` / `max_fail_percentage`
 - `targets`
 - `depends_on`
 - `when`
 - `register`
 - `config`
 
-Invocation-level `when` conditions are AND-combined with each expanded step's `when`, `depends_on` entries are appended, and invocation `targets` are inherited by expanded steps that do not declare their own `targets`.
+Invocation-level `when` conditions are AND-combined with each expanded step's `when`, `depends_on` entries are appended, and invocation `targets`, `as`, and `fail_fast`/`max_fail_percentage` are inherited by expanded steps that do not declare their own.
 
 ## Shared Macro Libraries (`import_macros`)
 

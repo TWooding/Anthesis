@@ -18,6 +18,7 @@ This section covers the syntax requirements and capabilities for playbooks, inve
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
+- `fail_fast` / `max_fail_percentage`: Optional failure policy overrides to halt the playbook at the step barrier when host failures breach a threshold (see [Playbook Syntax](playbook.md#failure-policy-fail_fast-and-max_fail_percentage))
 - `as`: Optional privilege declaration — `user`, `escalate`, `method`, a user shorthand like `as: deploy`, or the mode shorthands `none`/`inherit` (see [Playbook Syntax](playbook.md#privilege-and-escalation-as))
 - `config`: Configuration specific to the chosen module
 
