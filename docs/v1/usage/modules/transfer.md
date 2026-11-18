@@ -1,6 +1,6 @@
 # Transfer Module (`transfer`)
 
-The Transfer module copies files from the local host machine to remote target machines using secure protocols. It supports glob patterns for transferring multiple files at once.
+The Transfer module copies files and directories from the local controller machine to target machines over SSH (SCP with streaming fallback), WinRM, or local execution. It supports glob patterns for transferring multiple items at once.
 
 ## Configuration
 
@@ -28,19 +28,18 @@ The `src` field supports standard glob patterns for matching multiple files:
 - `src: ./configs/*.yaml` - All YAML files in configs directory
 - `src: ./logs/app-*.log` - All log files starting with "app-"
 - `src: ./files/data-[0-9].txt` - Files like data-0.txt, data-1.txt, etc.
-- `src: ./dir/*` - All files in directory (non-recursive)
+- `src: ./dir/*` - All entries matching inside `dir` (matched subdirectories are copied recursively)
 
-When multiple files match a pattern:
-- Destination must be a directory (ending with `/`)
-- Each file is copied with its original basename
-- Permissions and ownership are applied to each file
+When multiple items match a pattern:
+- Destination is treated as a directory (a trailing `/` is appended automatically when multiple matches exist)
+- Each matched entry is copied under its basename
+- Permissions and ownership are applied to transferred paths on Unix targets
 
 ## Requirements
 
-- Source files must exist on the host machine
-- Currently supports SSH connections (SCP protocol)
-- Destination directory must exist on remote machine (will be created if needed)
-- For glob patterns with multiple matches, destination must end with `/`
+- Source files or directories must exist on the controller machine running Anthesis
+- Supports `ssh`, `winrm`, and `local` connectors
+- Missing parent/destination directories on the target machine are created automatically
 
 ## Examples
 

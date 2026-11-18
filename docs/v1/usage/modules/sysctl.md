@@ -6,7 +6,7 @@ The Sysctl module manages Linux kernel parameters at runtime and persistently.
 
 - Linux
 
-The module validates the target OS and returns an error for non-Linux hosts.
+On non-Linux hosts, the module cleanly skips execution (`WillChange: false` / `Changed: false`, `details.skipped: true`) without returning an error.
 
 ## Configuration
 
@@ -27,11 +27,11 @@ You can provide either a single `name`/`value` pair or a `params` map.
 
 ## Parameters
 
-- `name`: Optional. Single kernel parameter key.
-- `value`: Optional. Value for `name`.
+- `name`: Optional. Single kernel parameter key (requires `value`; provide either `name`/`value` or `params`).
+- `value`: Optional. Value for `name` (required when `name` is set).
 - `params`: Optional. Map of `key: value` sysctl parameters.
 - `persist`: Optional (default: `true`). Persist settings to `config_file`.
-- `reload`: Optional (default: `false`). Run `sysctl -p <config_file>` after persistent changes.
+- `reload`: Optional (default: `false`; requires `persist: true`). Reload persistent settings after changes — runs `sysctl --system` (falling back to `sysctl -p`) when using the default `config_file`, or `sysctl -p <config_file>` when a custom `config_file` is set.
 - `config_file`: Optional (default: `/etc/sysctl.d/99-anthesis.conf`). Target file for persistent settings.
 
 ## Idempotency

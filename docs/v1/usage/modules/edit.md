@@ -29,11 +29,11 @@ The Edit module makes targeted changes to an existing text file: make sure a lin
 
 ## Parameters
 
-- `path`: Required. Absolute path (e.g. `/etc/...`, `C:\...`) or `~/...` / `~\...` of the file. Symlinks are followed: the file they point to is edited and the link stays in place.
+- `path`: Required. Absolute path (e.g. `/etc/...`, `C:\...`) or `~/...` / `~\...` of the file. On Linux systems with `readlink -f`, symlinks are followed so the target file is edited and the link stays in place.
 - `edits`: Required. List of edits, applied in order. Each edit sets exactly one of `line`, `absent` or `replace`.
 - `create`: Optional (default: `false`). Create the file (mode `0644`) if it does not exist. Without it, a missing file is an error.
 - `backup`: Optional (default: `false`). Before replacing the file, keep a copy as `<path>.<UTC timestamp>.bak`.
-- `validate`: Optional. Command run against the new file before it replaces the original; `%s` is replaced by the new file's path. If the command fails, the original is left unchanged.
+- `validate`: Optional. Command run against the new file before it replaces the original; must contain `%s`, which is replaced by the temporary file's path. If the command fails, the original is left unchanged.
 
 ## Edits
 

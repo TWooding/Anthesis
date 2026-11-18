@@ -19,11 +19,11 @@ The User module manages user accounts across different operating systems. It can
     append: true                       # Optional: Append to groups (default: false)
     comment: "John Doe - Developer"    # Optional: User comment/GECOS field
     home: /home/johndoe                # Optional: Home directory path
-    create_home: true                  # Optional: Create home directory
+    create_home: true                  # Optional: Create home directory on user creation (default: true)
     shell: /bin/bash                   # Optional: Login shell
     password: "$6$..."                 # Optional: Encrypted password hash
     system: false                      # Optional: Create system user
-    expires: 1735689600                # Optional: Account expiration (epoch)
+    expires: 1735689600                # Optional: Account expiration value passed to useradd/usermod -e
     remove: true                       # Optional: Remove home on delete
     force: false                       # Optional: Force operations
     move_home: false                   # Optional: Move home directory
@@ -43,9 +43,9 @@ The User module manages user accounts across different operating systems. It can
 
 ## Platform Support
 
-- **Linux/Unix**: Full support using `useradd`, `usermod`, `userdel`
+- **Linux**: Full support using `useradd`, `usermod`, and `userdel` (note: non-Windows Unix targets such as macOS also invoke these utilities and are not natively supported via `dscl`/`sysadminctl`)
 - **Windows**: Basic support using `net user` commands
-- **Remote Execution**: Full SSH support for remote user management
+- **Remote Execution**: Supported over SSH and WinRM connectors
 
 ## Examples
 
@@ -119,8 +119,8 @@ The User module manages user accounts across different operating systems. It can
     name: johndoe
     state: present
     shell: /bin/zsh
-    home: /home/johndoe
-    move_home: true  # Move existing home to new location
+    home: /srv/johndoe
+    move_home: true  # Move existing home directory when home path changes
 ```
 
 ### Remove User Account
@@ -156,12 +156,14 @@ Please refer to the [Security Considerations](../security.md#user-module-securit
 
 ## Return Values
 
-The user module returns:
+When registered via `register`, the step exposes:
 
 - `changed`: Boolean indicating if changes were made
+- `success`: Boolean indicating step completion
 - `user`: The username that was managed
-- `state`: The desired state (present/absent)
+- `state`: The desired state (`present`/`absent`)
 - `host`: The target host ID
+- `results`: List of action messages performed
 
 ## Error Handling
 

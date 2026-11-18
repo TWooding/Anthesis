@@ -1,6 +1,6 @@
 # Copy Module (`copy`)
 
-The Copy module copies files on the remote host (remote-to-remote). Unlike the `transfer` module which copies from the local machine to a remote host via SCP, `copy` operates entirely on the target filesystem.
+The Copy module copies files on the target host (target-to-target). Unlike the `transfer` module which transfers files from the local controller machine to a target host (via SSH/SCP, WinRM, or local copy), `copy` operates entirely on the target filesystem.
 
 ## Cross-Platform Support
 
@@ -13,7 +13,7 @@ The module detects the target OS and uses the appropriate commands:
 
 The module is idempotent by default — it checks if the destination file already exists before copying. If the file exists and `force` is not set, the copy is skipped and the step reports "already exists".
 
-When `mode` or `owner` are specified, the module also checks if the current permissions/ownership match the desired values. If they don't match, only the permission/ownership update is performed (no re-copy).
+When `mode` or `owner` are specified, the module also checks if the current permissions/ownership match the desired values (`group` is evaluated and applied only when `owner` is also set). If they don't match, only the permission/ownership update is performed (no re-copy).
 
 Use `force: true` to always overwrite the destination, even if it already exists.
 
@@ -27,7 +27,7 @@ Use `force: true` to always overwrite the destination, even if it already exists
     dest: "/usr/local/bin/myapp"            # Required: Destination path or directory (ending with /)
     mode: "755"                             # Optional: File permissions (octal, Unix only)
     owner: "root"                           # Optional: File owner (Unix only)
-    group: "root"                           # Optional: File group (Unix only)
+    group: "root"                           # Optional: File group (Unix only; requires owner to be set)
     recursive: false                        # Optional: Copy directories recursively
     force: false                            # Optional: Overwrite even if dest exists and matches
 ```
@@ -115,5 +115,5 @@ When multiple files match a glob pattern, each file is copied to the destination
 
 ## Related Modules
 
-- [`transfer`](transfer.md) — Copies files from the local machine to a remote host via SCP
+- [`transfer`](transfer.md) — Copies files from the local controller machine to a target host
 - [`file`](file.md) — Manages file state (create, remove, permissions, content)

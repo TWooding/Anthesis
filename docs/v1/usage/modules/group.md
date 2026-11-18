@@ -10,14 +10,7 @@ The Group module manages local user groups across different operating systems.
   config:
     name: "developers"               # Required: Group name
     state: present                   # Optional: present, absent (default: present)
-    gid: 1001                        # Optional: Group ID (Unix/macOS only)
-    system: false                    # Optional: Create a system group (Linux only)
-    members:                         # Optional: List of usernames to manage
-      - alice
-      - bob
-    append: false                    # Optional: Append to existing members (default: false)
-```
-    gid: 1001                        # Optional: Group ID (Unix/macOS only)
+    gid: 1001                        # Optional: Group ID (Linux only)
     system: false                    # Optional: Create a system group (Linux only)
     members:                         # Optional: List of usernames to manage
       - alice
@@ -27,14 +20,14 @@ The Group module manages local user groups across different operating systems.
 
 ## Platform Support
 
-- **Linux**: Full support using `groupadd`, `groupmod`, and `groupdel`.
-- **macOS**: Full support using `dscl` and `dseditgroup`.
-- **Windows**: Basic support for group creation and membership using `net localgroup`.
+- **Linux**: Full support using `groupadd`, `groupmod`, `groupdel`, `usermod`, and `gpasswd`.
+- **macOS**: Partial remote support — group state is read via `dscl` and basic remote group creation uses `dseditgroup -o create` (without `gid`/`system`); group deletion, GID changes, and member sync rely on Linux utilities (`groupdel`/`groupmod`/`usermod`/`gpasswd`).
+- **Windows**: Support for local group creation, deletion, and membership via `net localgroup`.
 
 ## Examples
 
 ```yaml
-# Create group (Linux/macOS)
+# Create group with GID (Linux)
 - name: create-app-group
   module: group
   config:

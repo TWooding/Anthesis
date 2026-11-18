@@ -4,7 +4,7 @@ This document describes the built-in modules available in Anthesis. For general 
 
 ## Available Modules
 
-- [`debug`](modules/debug.md) -- display messages and variables
+- [`debug`](modules/debug.md) -- log debug messages (`-v` / `log_level: debug`)
 - [`file`](modules/file.md) -- manage files and directories
 - [`edit`](modules/edit.md) -- make idempotent line and regex edits to text files
 - [`copy`](modules/copy.md) -- copy files on the remote host (remote-to-remote)
@@ -18,7 +18,7 @@ This document describes the built-in modules available in Anthesis. For general 
 - [`cron`](modules/cron.md) -- manage scheduled cron jobs
 - [`firewall`](modules/firewall.md) -- manage cross-platform firewall rules
 - [`sysctl`](modules/sysctl.md) -- manage Linux kernel parameters
-- [`reboot`](modules/reboot.md) -- manage host reboot and optional wait for return
+- [`reboot`](modules/reboot.md) -- reboot a host and poll for recovery
 
 ## Cross-Platform Notes
 
@@ -29,7 +29,7 @@ This document describes the built-in modules available in Anthesis. For general 
 ## Best Practices
 
 - Use `depends_on` to order steps with real dependencies.
-- Use `backup: true` when modifying critical configuration files.
+- Use `backup: true` with the `edit` module when modifying critical configuration files.
 - Set restrictive permissions (`600`) on sensitive files like private keys.
 - Use `when` conditions to target platform-specific tasks.
 - Only install packages from trusted sources.

@@ -7,7 +7,8 @@ The Shell module executes shell commands on remote hosts.
 ```yaml
 - name: run-command
   module: shell
-  targets: "webservers"
+  targets:
+    - webservers
   as:                                   # Optional: Identity/privilege for this step
     user: "www-data"                    #   Run as this user (needs sudo rights)
     escalate: true                      #   Mark the step as needing elevation
@@ -15,8 +16,8 @@ The Shell module executes shell commands on remote hosts.
     command: "echo 'Hello World'"        # Required: Command to execute
     shell: "/bin/bash"                   # Optional: Shell to use for execution
     chdir: "/tmp"                        # Optional: Working directory
-    environment:                         # Optional: Environment variables
-      PATH: "/usr/local/bin:$PATH"
+    environment:                         # Optional: Literal environment variables (passed via stdin; no $VAR expansion)
+      APP_ENV: "production"
     changed_when: "stdout contains 'updated'" # Optional: Change reporting rule (always/never/expression)
 ```
 
@@ -29,6 +30,8 @@ shell config.
 - `changed_when`: optional string. Supports `always`, `never`, or condition expressions evaluated against `exit_code`, `stdout`, `stderr`, and `duration_ms`.
 - `as.user`: target identity for the step. Anthesis picks the mechanism — `sudo -u <user>` on Unix-like systems, a no-op when already connected as that user; not supported on Windows hosts.
 - `chdir`: optional string. When switching users via `as.user` without specifying `chdir`, the command will default to executing in the target user's home directory.
+- `environment`: optional map of `KEY: VALUE` pairs read literally from standard input into exported variables before running `command`. Shell parameter expansion (such as `$PATH`) is **not** evaluated inside `environment` values.
+- Registered output (`register`) provides `command`, `exit_code`, `stdout`, `stderr`, `duration`, `changed_when`, and `reported_change` (plus `changed` and `success`).
 
 ## Examples
 

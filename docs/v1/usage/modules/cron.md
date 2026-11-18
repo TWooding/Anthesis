@@ -11,13 +11,13 @@ The Cron module manages scheduled tasks. It uses native crontab on Unix/macOS an
     name: backup-job                 # Required: Unique name for the task
     state: present                   # Optional: present, absent (default: present)
     user: root                       # Optional: User to run the task as (Unix only)
-    schedule: "0 2 * * 1-5"          # Optional: 5-field cron expression (Unix only)
-    # Alternatively, specify fields individually:
-    minute: "0"                      # Optional: 0-59
-    hour: "2"                        # Optional: 0-23
-    day: "*"                         # Optional: 1-31
-    month: "*"                       # Optional: 1-12
-    weekday: "1-5"                   # Optional: 0-6 (0 is Sunday)
+    schedule: "0 2 * * 1-5"          # Optional: 5-field cron expression (Unix and supported Windows shapes)
+    # Alternatively, when schedule is omitted, all five fields below are required:
+    minute: "0"                      # Required if schedule omitted: 0-59 (or *)
+    hour: "2"                        # Required if schedule omitted: 0-23 (or *)
+    day: "*"                         # Required if schedule omitted: 1-31 (or *)
+    month: "*"                       # Required if schedule omitted: 1-12 (or *)
+    weekday: "1-5"                   # Required if schedule omitted: 0-6, 0 is Sunday (or *)
     job: "/usr/local/bin/backup.sh"  # Required for state: present
 ```
 

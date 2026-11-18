@@ -40,7 +40,7 @@ The `handler` field allows you to explicitly specify which service manager to us
 - `windows`: Use Windows Service Control Manager
 
 If the `handler` field is not specified:
-- **Linux**: Defaults to systemd, then attempts to auto-detect (sysv, openrc)
+- **Linux**: Auto-detects in order `systemd` (`systemctl`), `sysv` (`service`), `openrc` (`rc-service`), falling back to `systemd` if none are detected
 - **macOS**: Uses launchctl
 - **Windows**: Uses Windows Service Control Manager
 
@@ -54,17 +54,17 @@ If the `handler` field is not specified:
 
 ## Registered Variables (Details)
 
-All states return the following fields in the step's registered variable (via `register`):
+Registered variables (via `register`) include the following fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `service` | string | Service name |
 | `state` | string | The requested state |
-| `is_active` | bool | Whether the service was running **before** any changes |
-| `is_active_after` | bool | Whether the service is expected to be running after the state action |
-| `is_enabled` | bool | Whether the service was enabled at boot **before** any changes |
-| `enabled` | *bool | The requested enabled state (nil if not specified) |
-| `service_manager` | string | The detected service manager (systemd, sysv, etc.) |
+| `is_active` | bool | For `query`: current active state. For other states: whether the service was running **before** changes |
+| `is_active_after` | bool | Whether the service is running **after** the state action (returned for non-`query` states only) |
+| `is_enabled` | bool | For `query`: current enabled state. For other states: whether the service was enabled at boot **before** changes |
+| `enabled` | *bool | The requested enabled state (`nil` if not specified) |
+| `service_manager` | string | The detected or configured service manager (`systemd`, `sysv`, etc.) |
 
 Use these with `register` + `when` for conditional logic:
 

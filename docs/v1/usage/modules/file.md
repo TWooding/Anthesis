@@ -15,22 +15,22 @@ The File module handles file and directory operations across different operating
     owner: root                        # Optional: File owner (Unix only)
     group: root                        # Optional: File group (Unix only)
     content: "# Configuration content" # Optional: File content
-    backup: true                       # Optional: Backup existing file
-    recursive: true                    # Optional: Create parent directories
-    force: false                       # Optional: Force overwrite
+    backup: false                      # Optional: Validated in config (not yet implemented in Apply)
+    recursive: true                    # Optional: Apply chmod/chown recursively (-R); on Windows, also required for recursive directory removal
+    force: false                       # Optional: Force overwrite for file, link, and hard states
 ```
 
 ## States
 
 - `file`: Ensure file exists (creates parent directories if needed)
 - `directory`: Ensure directory exists (creates parent directories if needed)
-- `absent`: Remove file or directory (`recursive` controls directory recursion)
+- `absent`: Remove file or directory (removes directories recursively on Unix; on Windows, set `recursive: true` to remove non-empty directories)
 - `link`: Ensure symbolic link exists at `path` and points to `src`; if existing path is non-symlink, set `force: true` to replace
 - `hard`: Ensure hard link exists at `path` and points to `src` (must be file); if existing path is non-hardlink, set `force: true` to replace
 
 ## Additional options
 
-- `force`: Optional bool. When true, will replace existing conflicting paths for `file`, `link`, `hard`, `directory`, and `absent` operations.
+- `force`: Optional bool. When true, skips content comparison to overwrite `file` targets and replaces conflicting existing paths for `link` and `hard` operations (`directory` and `absent` do not use `force`).
 - `backup`: Optional bool. Default false. Not yet implemented in `Apply`, but validated in config.
 
 ## Home Directory Expansion (`~`)
@@ -87,6 +87,7 @@ The `path` field supports standard glob patterns to manage multiple files remote
   module: file
   config:
     path: /etc/myapp/conf.d/*.conf
+    state: file
     mode: "0600"
 
 # Create a file in the connecting user's home directory (e.g. /home/userA/test.txt)

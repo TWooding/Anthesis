@@ -10,7 +10,7 @@ The module requires batch processing via the `rules` list, and optionally allows
 - name: manage-firewall
   module: firewall
   config:
-    provider: ufw    # Optional: Force specific provider (ufw, firewalld, iptables)
+    provider: iptables # Optional: Force specific provider on Linux (ufw, firewalld, iptables)
     rules:
       - name: "HTTPS-Inbound"
         state: present
@@ -32,14 +32,13 @@ The module requires batch processing via the `rules` list, and optionally allows
 
 - `name`: Required. Unique name for the rule.
 - `state`: `present` (default) or `absent`.
-- `action`: `allow`, `deny`, or `reject` (reject falls back to deny on UFW).
+- `action`: Required when `state: present`. One of `allow`, `deny`, or `reject` (`reject` falls back to `deny` on UFW and `block` on Windows).
 - `direction`: `in` (default) or `out`.
 - `protocol`: `tcp`, `udp`, `icmp`, or `any` (default).
-- `port`: Port number or range (e.g., "80", "1000-2000").
-- `source`: Source IP or CIDR.
-- `destination`: Destination IP or CIDR.
-- `insert`: Boolean (`true` or `false` default). When true on iptables or ufw, forces the rule to be inserted at the top of the chain before other rules.
-- `direction`: default is `in` for inbound rules; `out` can be used for outbound rules.
+- `port`: Port number or range as a quoted string (e.g., `"80"`, `"1000-2000"`). Unquoted YAML integers are ignored.
+- `source`: Source IP or CIDR (supported on `iptables`, `firewalld`, and Windows `netsh`; ignored by the `ufw` provider).
+- `destination`: Destination IP or CIDR (supported on `iptables` and `firewalld`; ignored on `ufw` and Windows).
+- `insert`: Boolean (`true` or `false` default). When true on `iptables` or `ufw`, inserts the rule at the top of the chain before other rules.
 
 ## Linux Implementation
 

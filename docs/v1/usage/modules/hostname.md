@@ -10,7 +10,7 @@ The `hostname` module sets the machine's hostname. It is a cross-platform module
 
 ## Supported Platforms
 
-- **Linux**: Uses the `hostnamectl set-hostname` command. Escalatation (root privileges) is typically required.
+- **Linux**: Uses the `hostnamectl set-hostname` command. Escalation (root privileges) is typically required.
 - **Windows**: Uses the `Rename-Computer` PowerShell cmdlet. A restart is usually required for the change to take full effect (use the `reboot` module).
 
 ## Examples
@@ -19,7 +19,8 @@ The `hostname` module sets the machine's hostname. It is a cross-platform module
 
 ```yaml
 - name: Set Linux web server hostname
-  hostname:
+  module: hostname
+  config:
     name: webserver-linux-01
 ```
 
@@ -27,12 +28,14 @@ The `hostname` module sets the machine's hostname. It is a cross-platform module
 
 ```yaml
 - name: Set Windows database server hostname
-  hostname:
+  module: hostname
+  config:
     name: DB-WIN-02
-  
+
 - name: Reboot Windows to apply hostname
-  reboot:
-    msg: "Rebooting to apply new hostname"
+  module: reboot
+  config:
+    message: "Rebooting to apply new hostname"
 ```
 
 ## Returns
