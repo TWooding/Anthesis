@@ -7,7 +7,7 @@ Short, practical guidance for keeping Anthesis inventories compact, and maintain
 Prefer assigning small, stable tags (key/value pairs) to hosts and then defining groups using selectors that match those tags. Treat tags as the primary mechanism for identifying hosts; groups should be defined by selectors that query tags/metadata rather than by maintaining long, static host lists.
 
 Benefits:
-- Less duplication: connection/profile defaults can live in group defaults instead of repeated per-host.
+- Less duplication: shared configuration values can live in group `vars` and `secrets` instead of being repeated per-host.
 - Easier migrations: importing hosts only requires tagging; groups automatically pick them up via selectors.
 
 Example (tag-first):
@@ -56,22 +56,28 @@ hosts:
 
 If an excluded host needs special attributes, define it explicitly below the range.
 
-## Use profiles / defaults for connections
+## Share configuration and secrets at the group level
 
-Keep connection details DRY by defining reusable `profiles` (connection templates) and applying them at the group level via `defaults` or `profile` references.
+Keep host definitions lean by placing shared parameters and credentials in `groups.<name>.vars` and `groups.<name>.secrets` (or `secrets_file`), and using host-level `vars` only for per-host overrides:
 
 ```yaml
-profiles:
-  default_ssh:
-    connector_type: ssh
-    user: root
+hosts:
+  - hostname: "machine-[01..10]"
+    address: "10.0.1.10"
+    user: deploy
     auth_method: ssh_key
-    key_file: "~/.ssh/id_rsa"
+    key_file: "~/.ssh/id_ed25519"
+    tags:
+      role: machine
 
 groups:
   machines:
-    defaults:
-      profile: default_ssh
+    selector:
+      - "role=machine"
+    vars:
+      app_port: 8080
+      log_dir: /var/log/myapp
+    secrets_file: ~/secrets/machines.env
 ```
 
 ## When to create explicit host entries

@@ -1,5 +1,5 @@
 # Anthesis Configuration Example
-# Copy this file to .anthesis.yaml and customize as needed
+# Copy this file to ~/.anthesis/anthesis.yaml and customize as needed
 
 # Logging configuration
 log_level: info  # Options: debug, info, warn, error
@@ -22,7 +22,7 @@ connection:
 web:
   # Session secret for encrypting session data
   # IMPORTANT: Generate a secure random string of at least 32 characters
-  # You can also set this via ANTHESIS_SESSION_SECRET environment variable
+  # You can also set this via ANTHESIS_WEB_SESSION_SECRET environment variable
   session_secret: "change-this-to-a-secure-random-32-character-string-or-longer"
 
   # Session timeout in minutes (0 = session cookie that expires when browser closes)
@@ -37,3 +37,11 @@ web:
   # Health check settings
   health_check:
     interval: 120  # Health check interval in seconds
+
+# Security settings
+security:
+  # Secret key for encrypting stored host passwords (at least 32 characters)
+  # You can also set this via ANTHESIS_CREDENTIAL_SECRET
+  credential_secret: "change-this-to-another-secure-random-32-character-string"
+  disallow_local: false
+  secure_cookies: true

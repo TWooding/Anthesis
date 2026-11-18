@@ -20,10 +20,10 @@ anthesis agent --source https://internal.repo/config/webserver.yaml --interval 1
 
 ## How it Works
 
-1. **Wake-up Phase**: Upon reaching the `--interval` threshold, the agent wakes up.
-2. **Fetch Phase**: The agent calls out to the `--source` and retrieves the playbook.
-3. **Plan Phase**: It evaluates facts, connects to the local instance (or defined target), and generates an execution plan.
-4. **Apply Phase**: If changes are detected, the playbook executes safely returning the node to the desired state. 
+1. **Initial & Periodic Wake-up**: The agent executes an initial reconciliation run immediately on startup, then wakes up once every `--interval`.
+2. **Fetch Phase**: The agent reads `--source` (local file or HTTP/HTTPS URL), loads any `Inventory` documents bundled in the YAML stream, and parses the `Playbook`.
+3. **Plan Phase**: It collects facts, connects to the target host(s), and generates an execution plan. Any planning error on any host aborts that cycle without applying.
+4. **Apply Phase**: If the plan reports changes on at least one host, the playbook is applied to return the node to the desired state.
 
 ## Best Practices
 

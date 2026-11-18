@@ -21,7 +21,7 @@ hosts:
     address: 192.168.1.10
     port: 22
     user: admin
-    auth_method: key
+    auth_method: ssh_key
     key_file: ~/.ssh/id_rsa
 
 groups:
@@ -62,8 +62,8 @@ anthesis --inventories inventory.yaml inventories list production-inventory
 # Show groups
 anthesis --inventories inventory.yaml inventories groups production-inventory
 
-# Apply a playbook against a specific inventory
-anthesis --inventories inventory.yaml apply webserver.yaml --inventory production-inventory
+# Apply a playbook whose targets: field selects 'production-inventory' (or a group/host within it)
+anthesis --inventories inventory.yaml apply webserver.yaml
 ```
 
 ## Mixed Configuration Files
@@ -84,8 +84,9 @@ apiVersion: anthesis/v1
 kind: Playbook
 metadata:
   name: deploy
+  version: "1.0.0"
   description: "Deployment playbook"
-  # ... playbook config
+  # ... targets and steps
 ```
 
 ```bash
@@ -98,9 +99,11 @@ This loads the inventory and executes the playbook from the same file.
 
 ### Label-Based Filtering
 
-Inventories can be filtered by their metadata labels. For example, you can select all inventories with `environment: production` or `team: platform`. This is useful for targeting specific environments programmatically or via the API.
+Inventories carry `metadata.labels` that can be queried in Go via `MultiInventoryManager.GetInventoriesByLabel` (and inspected via `anthesis inventories list-all`). Playbooks target inventories by `metadata.name`, group name, or host ID in `targets:`.
 
-### Per-Environment Scaling
+### Group Scaling Metadata
+
+Groups can store advisory `scaling` metadata (displayed by `anthesis inventories groups <inventory-name>`; not enforced by the runtime executor):
 
 ```yaml
 groups:

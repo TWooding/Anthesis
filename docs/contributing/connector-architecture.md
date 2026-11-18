@@ -42,7 +42,7 @@ type ShellModule struct {
 | Type    | Default Port | Description                        |
 |---------|-------------|------------------------------------|
 | `ssh`   | 22          | SSH protocol for Linux/Unix (default) |
-| `winrm` | 5985 (HTTP) / 5986 (HTTPS) | Windows Remote Management |
+| `winrm` | 5985        | Windows Remote Management (set `port: 5986` explicitly when using `winrm_use_https: "true"`) |
 | `local` | --          | Local execution, no network        |
 
 Specify the connector in your inventory:
@@ -62,6 +62,7 @@ hosts:
     password: "secret"
     metadata:
       winrm_use_https: "true"
+    port: 5986
 ```
 
 If `connector_type` is omitted, SSH is used by default.
@@ -78,7 +79,7 @@ Located in [`internal/ssh/`](../../internal/ssh/):
 - `connection.go` -- core SSH connection implementation
 - `adapter.go` -- adapter implementing the generic connector interfaces
 
-Supports three authentication methods: `ssh_key` (recommended), `agent`, and `password`. See the [Syntax Guide](../v1/usage/syntax/inventory.md#host-connection-types) for configuration examples.
+Supports `ssh_key` (recommended) and `password` authentication via inventory configuration (note: `ConnectionConfig.UseAgent` exists in `internal/ssh`, but the executor does not currently enable it from `auth_method: agent`). See the [Syntax Guide](../v1/usage/syntax/inventory.md#host-connection-types) for configuration examples.
 
 ### WinRM Connector
 

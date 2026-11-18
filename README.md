@@ -98,7 +98,7 @@ Modern infrastructure isn't just SSH access. Anthesis supports:
 ### Developer Experience
 We believe tooling should help you, not fight you.
 - **Rust-style Error Messages**: Clear, actionable errors with suggestions and documentation links.
-- **Typed Variables**: Invalid variable paths, missing tags, and non-boolean `changed_when` results produce explicit errors rather than silently passing. Note: an error while evaluating a step-level `when` condition currently causes that host to skip the step instead of failing.
+- **Typed Variables**: Invalid variable paths, missing tags, and non-boolean `changed_when` results produce explicit errors rather than silently passing. Step-level `when` evaluation errors mark the affected host as failed (dropping it from subsequent steps) and abort the playbook if no active hosts remain.
 
 ## Architecture
 

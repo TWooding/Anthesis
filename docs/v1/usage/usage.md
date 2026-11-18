@@ -76,7 +76,7 @@ See the [Syntax Guide](syntax/index.md) for detailed instructions on creating pl
 anthesis apply playbook.yaml --inventories inventory.yaml
 ```
 
-> **Tip:** You can combine the inventory and playbook into a single file using YAML document separators (`---`). See the [Syntax Guide](syntax/index.md#example-4-mixed-configuration-file) for details.
+> **Tip:** You can combine the inventory and playbook into a single file using YAML document separators (`---`). See the [Complete Examples](syntax/examples.md#example-4-mixed-configuration-file) for details.
 
 ## Command Reference
 
@@ -170,9 +170,9 @@ anthesis inventories list
 anthesis inventories list production
 ```
 
-#### `anthesis inventories groups [inventory-name]`
+#### `anthesis inventories groups <inventory-name>`
 
-List groups in a specific inventory.
+List groups in a specific inventory (`<inventory-name>` is required).
 
 **Examples:**
 ```bash
@@ -181,7 +181,7 @@ anthesis inventories groups production
 
 #### `anthesis inventories validate [inventory-name]`
 
-Parse an inventory (or all loaded inventories) and report validation errors and warnings, such as unused `except` keys in host ranges.
+Check that the specified inventory (or all loaded inventories) parsed cleanly and warn if an inventory contains zero hosts.
 
 **Examples:**
 ```bash
@@ -296,7 +296,7 @@ See the [Environment Variables Reference](environment-variables.md) for the full
 
 ## Examples
 
-For complete examples of web server setup, multi-environment deployment, and more, check the `examples/` directory in the repository or the [Syntax Guide](syntax/index.md#complete-examples).
+For complete examples of web server setup, multi-environment deployment, and more, check the `examples/` directory in the repository or [Complete Examples](syntax/examples.md).
 
 ## Troubleshooting
 
@@ -310,7 +310,7 @@ anthesis --verbose apply playbook.yaml
 
 Common issues:
 
-- **SSH Connection Failed** -- verify key permissions (`chmod 600`), test with `ssh user@host`, check that the SSH agent is running.
+- **SSH Connection Failed** -- verify key permissions (`chmod 600`), confirm `key_file` path, and test manually with `ssh -i <key_file> user@host`.
 - **Module Not Found** -- check spelling; available modules: debug, file, edit, copy, package, service, shell, transfer, user, group, cron, firewall, sysctl, hostname, reboot.
 - **Permission Denied** -- ensure the inventory user has the required access on the target host.
 - **Playbook Validation Errors** -- validate YAML syntax and required fields (`metadata.name`, `metadata.version`, non-empty `targets` and `steps`). `apiVersion` and `kind` are optional but must be `anthesis/v1` and `Playbook` when set; unknown fields are rejected.

@@ -24,7 +24,7 @@ These variables affect the general behavior of Anthesis.
 | `ANTHESIS_CONNECTION_SSH_TIMEOUT` | SSH connection timeout in seconds. | `30` |
 | `ANTHESIS_CONNECTION_SSH_KEEP_ALIVE` | Enable SSH keep-alive (boolean). | `false` |
 | `ANTHESIS_CONNECTION_SSH_KEEP_ALIVE_DURATION` | SSH keep-alive interval in seconds. | `300` |
-| `SSH_AUTH_SOCK` | Path to the SSH agent socket for authentication. | |
+| `SSH_AUTH_SOCK` | Path to the SSH agent socket (read by the SSH connector only when `UseAgent` is enabled programmatically; inventory `auth_method` does not currently activate it). | |
 
 ## Web & Security
 
@@ -34,12 +34,13 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 | :--- | :--- | :--- |
 | `ANTHESIS_WEB_PORT` | Port the web server listens on (overridden by `--port`). | `8080` |
 | `ANTHESIS_DB` | Path to the SQLite database file. | `~/.anthesis/anthesis.db` |
-| `ANTHESIS_WEB_SESSION_SECRET` | Secret key for session encryption. | (Auto-generated) |
-| `ANTHESIS_WEB_SESSION_TIMEOUT` | Session timeout in minutes. | `480` |
-| `ANTHESIS_WEB_INACTIVITY_TIMEOUT` | Inactivity timeout in minutes. | `30` |
-| `ANTHESIS_WEB_HEALTH_CHECK_INTERVAL`| Interval for background health checks in seconds. | `120` |
+| `ANTHESIS_WEB_SESSION_SECRET` | Secret key for session encryption (minimum 32 characters). | (Auto-generated in new config file) |
+| `ANTHESIS_CREDENTIAL_SECRET` / `ANTHESIS_SECURITY_CREDENTIAL_SECRET` | Secret key used to encrypt/decrypt stored host passwords in SQLite (minimum 32 characters). | (Auto-generated in new config file) |
+| `ANTHESIS_WEB_SESSION_TIMEOUT` | Session timeout in minutes (`0` = browser-session cookie). | `480` |
+| `ANTHESIS_WEB_INACTIVITY_TIMEOUT` | Inactivity timeout in minutes (`0` = disabled). | `30` |
+| `ANTHESIS_WEB_HEALTH_CHECK_INTERVAL`| Interval for background health checks in seconds (minimum `10`). | `120` |
 | `ANTHESIS_SECURITY_DISALLOW_LOCAL` | Deny connections to localhost and local interface addresses, regardless of connector type (boolean). | `false` |
-| `ANTHESIS_SECURITY_SECURE_COOKIES`| Set the Secure flag on session cookies (requires HTTPS).| `false` |
+| `ANTHESIS_SECURITY_SECURE_COOKIES`| Set the `Secure` flag on session cookies (requires HTTPS). | `true` in generated `anthesis.yaml` (`false` if key omitted) |
 
 ## Single Sign-On (OAuth2)
 
