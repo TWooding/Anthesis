@@ -2,7 +2,9 @@ package builtin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"slices"
@@ -113,14 +115,15 @@ func (m *EditModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 // editRun is what Plan and Apply share: the file as read and the content the
 // edits produce, so the plan is exactly what Apply writes.
 type editRun struct {
-	cfg     *EditConfig
-	conn    connector.Connection
-	esc     *connector.EscalationConfig
-	path    string // symlinks resolved, so the link itself is never replaced
-	exists  bool
-	old     string
-	new     string
-	changes []string
+	cfg          *EditConfig
+	conn         connector.Connection
+	esc          *connector.EscalationConfig
+	path         string // symlinks resolved, so the link itself is never replaced
+	exists       bool
+	expectedHash string // sha256 of the content as read; verified before the rename
+	old          string
+	new          string
+	changes      []string
 }
 
 func (r *editRun) willChange() bool {
@@ -201,7 +204,9 @@ func (r *editRun) read(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed to decode content of %s: %w", resolved, err)
 		}
+		sum := sha256.Sum256(data)
 		r.exists, r.old = true, string(data)
+		r.expectedHash = hex.EncodeToString(sum[:])
 		return nil
 	default:
 		return fmt.Errorf("failed to read %s: unexpected output %q", r.cfg.Path, res.Stdout)
@@ -244,6 +249,14 @@ func (r *editRun) write(ctx context.Context) error {
 		fmt.Fprintf(&b, "if ! ( %s ) >&2; then echo \"validate failed; $p left unchanged\" >&2; exit 1; fi\n", validate)
 	}
 	b.WriteString(`sync "$t" 2>/dev/null || sync` + "\n")
+	// Verify the file is unchanged since it was read so a concurrent writer is
+	// never clobbered: the rename is refused if the content no longer matches.
+	if r.exists {
+		fmt.Fprintf(&b, `h=$( { sha256sum "$p" 2>/dev/null || shasum -a 256 "$p" 2>/dev/null; } | cut -d' ' -f1); `+
+			`if [ "$h" != %s ]; then echo "file changed since it was read; $p left unchanged" >&2; exit 1; fi`+"\n", shellQuote(r.expectedHash))
+	} else {
+		b.WriteString(`if [ -e "$p" ]; then echo "file $p appeared since it was read; not creating" >&2; exit 1; fi` + "\n")
+	}
 	if r.cfg.Backup && r.exists {
 		fmt.Fprintf(&b, "cp -p \"$p\" \"$p.%s.bak\"\n", time.Now().UTC().Format("20060102T150405Z"))
 	}

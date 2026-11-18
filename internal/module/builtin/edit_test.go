@@ -2,7 +2,9 @@ package builtin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -230,6 +232,43 @@ func TestEditApplyWritesAtomically(t *testing.T) {
 		assert.Contains(t, write, step)
 	}
 	assert.Less(t, strings.Index(write, "sshd -t"), strings.Index(write, "mv -f"), "validate must run before the file is replaced")
+}
+
+func TestEditApplyVerifiesContentUnchanged(t *testing.T) {
+	content := "PermitRootLogin yes\n"
+	sum := sha256.Sum256([]byte(content))
+	expected := hex.EncodeToString(sum[:])
+
+	conn := &escalationRecordingConn{fakeConn: fakeConn{responses: []fakeResponse{
+		editReadResponse(content),
+	}}}
+	cfg := editConfig(map[string]any{"line": "PermitRootLogin no", "match": `^PermitRootLogin\b`})
+
+	res, err := NewEditModule(&fakeManager{conn: conn}, logger.New()).Apply(context.Background(), cfg)
+
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+	require.Len(t, conn.escalatedCommands, 2)
+	write := conn.escalatedCommands[1]
+	assert.Contains(t, write, "sha256sum", "write must re-hash the file before the rename")
+	assert.Contains(t, write, expected, "write must compare against the hash of the content it read")
+	assert.Less(t, strings.Index(write, "sha256sum"), strings.Index(write, `mv -f`), "verify must run before the rename")
+}
+
+func TestEditApplyCreateVerifiesFileAbsent(t *testing.T) {
+	conn := &escalationRecordingConn{fakeConn: fakeConn{responses: []fakeResponse{
+		{contains: "readlink -f", result: &connector.CommandResult{ExitCode: 0, Stdout: "missing\n/etc/new.conf\n"}},
+	}}}
+	cfg := editConfig(map[string]any{"line": "a=1"})
+	cfg["create"] = true
+
+	res, err := NewEditModule(&fakeManager{conn: conn}, logger.New()).Apply(context.Background(), cfg)
+
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+	require.Len(t, conn.escalatedCommands, 2)
+	write := conn.escalatedCommands[1]
+	assert.Contains(t, write, `[ -e "$p" ]`, "create must refuse if the file appeared since the read")
 }
 
 func TestEditApplyStagesLargeContentInChunks(t *testing.T) {

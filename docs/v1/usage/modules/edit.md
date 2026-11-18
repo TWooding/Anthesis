@@ -77,7 +77,8 @@ When the content changes, the file is replaced atomically:
 
 1. The new content is written to a temporary file in the same directory, starting from a copy of the original so mode, owner and group are kept.
 2. `validate` runs against the temporary file.
-3. The temporary file is flushed to disk, then renamed over the original.
+3. The original is re-hashed and compared against the content read at the start of the step. If it changed in the meantime, the write is refused and the original is left unchanged, so a concurrent writer is never clobbered. For `create: true`, the write is refused if the file appeared since it was read.
+4. The temporary file is flushed to disk, then renamed over the original.
 
 If any step fails, the temporary file is removed and the original is left as it was. A reader never sees a half-written file.
 
