@@ -1,15 +1,16 @@
 package winrm
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
+	"unicode/utf16"
 	"github.com/masterzen/winrm"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -231,13 +232,21 @@ func (cm *ConnectionManager) Type() connector.ConnectionType {
 
 // ExecuteCommand executes a command on the remote Windows host
 func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
+	startTime := time.Now()
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
 	c.logger.Debug("Executing WinRM command", "host", c.host, "command", command)
 
 	var stdOut, stdErr strings.Builder
-	exitCode, err := c.client.RunWithContext(ctx, command, &stdOut, &stdErr)
+	var exitCode int
+	var err error
+
+	if stdinBytes := connector.StdinFromContext(ctx); len(stdinBytes) > 0 {
+		exitCode, err = c.client.RunWithContextWithInput(ctx, command, &stdOut, &stdErr, bytes.NewReader(stdinBytes))
+	} else {
+		exitCode, err = c.client.RunWithContext(ctx, command, &stdOut, &stdErr)
+	}
 
 	if err != nil && exitCode == 0 {
 		return nil, fmt.Errorf("WinRM command execution failed: %w", err)
@@ -247,6 +256,7 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 		Stdout:   stdOut.String(),
 		Stderr:   stdErr.String(),
 		ExitCode: exitCode,
+		Duration: time.Since(startTime),
 	}, nil
 }
 
@@ -326,28 +336,137 @@ try {
 	return script, nil
 }
 
-// CopyFile copies a file to the remote Windows host
+// encodePowerShellScript encodes a PowerShell script as UTF-16LE base64 for
+// safe execution via `powershell -NoProfile -NonInteractive -EncodedCommand`
+// inside WinRM's cmd.exe shell.
+func encodePowerShellScript(script string) string {
+	wrapped := "$ProgressPreference = 'SilentlyContinue'; " + script
+	u16 := utf16.Encode([]rune(wrapped))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		buf[i*2] = byte(v)
+		buf[i*2+1] = byte(v >> 8)
+	}
+	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(buf)
+}
+
+const winrmUploadChunkBytes = 48 * 1024 // 48 KiB raw -> 64 KiB base64 per stdin payload
+
+// CopyFile copies a local file or directory to the remote Windows host directly
+// over the existing WinRM HTTP session (without requiring local pwsh/powershell).
 func (c *Connection) CopyFile(ctx context.Context, localPath, remotePath string, mode os.FileMode) error {
-	// Use PowerShell Copy-Item -ToSession as recommended
-	// We need to construct a PowerShell script to run locally that establishes a session
-	// and copies the file.
-
-	psScript, err := c.buildCopyFilePowerShellScript(localPath, remotePath)
+	info, err := os.Stat(localPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to stat local path %s: %w", localPath, err)
 	}
 
-	// Determine if we should use 'pwsh' (Core) or 'powershell' (Windows)
-	shellBin := "powershell"
-	if _, err := exec.LookPath("pwsh"); err == nil {
-		shellBin = "pwsh"
+	if info.IsDir() {
+		return c.copyDirOverWinRM(ctx, localPath, remotePath, mode)
+	}
+	return c.copySingleFileOverWinRM(ctx, localPath, remotePath)
+}
+
+func (c *Connection) copyDirOverWinRM(ctx context.Context, localDir, remoteDir string, mode os.FileMode) error {
+	winDir := strings.ReplaceAll(remoteDir, "/", `\`)
+	psDir := strings.ReplaceAll(winDir, "'", "''")
+	mkdirCmd := encodePowerShellScript(fmt.Sprintf(`$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path '%s' | Out-Null`, psDir))
+	if res, err := c.ExecuteCommand(connector.WithStdin(ctx, nil), mkdirCmd); err != nil || res.ExitCode != 0 {
+		return fmt.Errorf("failed to create remote directory %s: %v (%s)", remoteDir, err, getWinRMErr(res))
 	}
 
-	cmd := exec.CommandContext(ctx, shellBin, "-NoProfile", "-NonInteractive", "-Command", psScript)
-	output, err := cmd.CombinedOutput()
+	return filepath.WalkDir(localDir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(localDir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		target := strings.TrimRight(winDir, `\/`) + `\` + strings.ReplaceAll(rel, "/", `\`)
+		if d.IsDir() {
+			psSub := strings.ReplaceAll(target, "'", "''")
+			cmd := encodePowerShellScript(fmt.Sprintf(`$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path '%s' | Out-Null`, psSub))
+			if res, err := c.ExecuteCommand(connector.WithStdin(ctx, nil), cmd); err != nil || res.ExitCode != 0 {
+				return fmt.Errorf("failed to create remote subdirectory %s: %v (%s)", target, err, getWinRMErr(res))
+			}
+			return nil
+		}
+		return c.copySingleFileOverWinRM(ctx, path, target)
+	})
+}
+
+func (c *Connection) copySingleFileOverWinRM(ctx context.Context, localPath, remotePath string) error {
+	data, err := os.ReadFile(localPath)
 	if err != nil {
-		return fmt.Errorf("PowerShell transfer failed: %w. Output: %s", err, string(output))
+		return fmt.Errorf("failed to read local file %s: %w", localPath, err)
 	}
 
+	winDest := strings.ReplaceAll(remotePath, "/", `\`)
+	psDest := strings.ReplaceAll(winDest, "'", "''")
+
+	// Small/medium files (<= 48 KiB): write atomically in a single WinRM round trip via stdin base64
+	if len(data) <= winrmUploadChunkBytes {
+		b64 := base64.StdEncoding.EncodeToString(data)
+		script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$dest = '%s'
+$parent = Split-Path -Parent $dest
+if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+$b64 = [Console]::In.ReadToEnd().Trim()
+$bytes = if ($b64.Length -gt 0) { [Convert]::FromBase64String($b64) } else { [byte[]]@() }
+[System.IO.File]::WriteAllBytes($dest, $bytes)`, psDest)
+		res, err := c.ExecuteCommand(connector.WithStdin(ctx, []byte(b64)), encodePowerShellScript(script))
+		if err != nil || res.ExitCode != 0 {
+			return fmt.Errorf("WinRM file transfer to %s failed: %v (%s)", remotePath, err, getWinRMErr(res))
+		}
+		return nil
+	}
+
+	// Large files: stream chunks to a temporary file then move into place
+	tmpDest := winDest + fmt.Sprintf(".anthesis-tmp-%d", time.Now().UnixNano())
+	psTmp := strings.ReplaceAll(tmpDest, "'", "''")
+	initScript := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$dest = '%s'
+$parent = Split-Path -Parent $dest
+if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+[System.IO.File]::WriteAllBytes('%s', [byte[]]@())`, psDest, psTmp)
+	if res, err := c.ExecuteCommand(connector.WithStdin(ctx, nil), encodePowerShellScript(initScript)); err != nil || res.ExitCode != 0 {
+		return fmt.Errorf("WinRM transfer init for %s failed: %v (%s)", remotePath, err, getWinRMErr(res))
+	}
+
+	appendCmd := encodePowerShellScript(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$b64 = [Console]::In.ReadToEnd().Trim()
+if ($b64.Length -gt 0) {
+    $bytes = [Convert]::FromBase64String($b64)
+    $fs = [System.IO.File]::Open('%s', [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write)
+    try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
+}`, psTmp))
+
+	for offset := 0; offset < len(data); offset += winrmUploadChunkBytes {
+		end := min(offset+winrmUploadChunkBytes, len(data))
+		chunkB64 := base64.StdEncoding.EncodeToString(data[offset:end])
+		if res, err := c.ExecuteCommand(connector.WithStdin(ctx, []byte(chunkB64)), appendCmd); err != nil || res.ExitCode != 0 {
+			cleanup := encodePowerShellScript(fmt.Sprintf(`Remove-Item -LiteralPath '%s' -Force -ErrorAction SilentlyContinue`, psTmp))
+			_, _ = c.ExecuteCommand(connector.WithStdin(ctx, nil), cleanup)
+			return fmt.Errorf("WinRM chunk upload to %s failed: %v (%s)", remotePath, err, getWinRMErr(res))
+		}
+	}
+
+	finalizeCmd := encodePowerShellScript(fmt.Sprintf(`$ErrorActionPreference = 'Stop'; Move-Item -LiteralPath '%s' -Destination '%s' -Force`, psTmp, psDest))
+	if res, err := c.ExecuteCommand(connector.WithStdin(ctx, nil), finalizeCmd); err != nil || res.ExitCode != 0 {
+		cleanup := encodePowerShellScript(fmt.Sprintf(`Remove-Item -LiteralPath '%s' -Force -ErrorAction SilentlyContinue`, psTmp))
+		_, _ = c.ExecuteCommand(connector.WithStdin(ctx, nil), cleanup)
+		return fmt.Errorf("WinRM finalize move to %s failed: %v (%s)", remotePath, err, getWinRMErr(res))
+	}
 	return nil
+}
+
+func getWinRMErr(res *connector.CommandResult) string {
+	if res == nil {
+		return "no response"
+	}
+	msg := strings.TrimSpace(res.Stderr)
+	if msg == "" {
+		msg = strings.TrimSpace(res.Stdout)
+	}
+	return fmt.Sprintf("exit %d: %s", res.ExitCode, msg)
 }
