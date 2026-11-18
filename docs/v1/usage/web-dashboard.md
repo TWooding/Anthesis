@@ -28,11 +28,11 @@ Through the web dashboard, you can automate playbook executions leveraging **Cro
 The built-in SQLite database tracks user authentication and roles to ensure secure operations. Features include:
 - **User Management**: Add, remove, and manage valid user sessions.
 - **Roles & Permissions**: Fine-grained access control ensuring users only see/act on authorized segments.
-- **Shared Playbooks**: Playbooks can be marked `shared` so only selected users or roles can access them, while `global` playbooks remain available to all authenticated users.
-- **Authentication**: Supports session-based authentication that persists across logins, handling credentials securely. 
+- **Shared Playbooks**: Playbooks can be marked `private`, `shared` (visible in listings/detail views only to selected users or roles), or `global` (visible to all authenticated users). Note: direct `POST /api/v1/playbooks/:id/execute` and `/plan` calls currently block `private` playbooks owned by other users, while `shared` recipient filtering is enforced on playbook listing and detail endpoints.
+- **Authentication**: Supports session-based authentication (`anthesis-session`) with CSRF protection, account lockout, and optional OAuth2/SSO login.
 
-### 4. Credential Management (Vault Integration)
-Anthesis allows administrators to securely encrypt and decrypt connection credentials. Using an AES-based credential cipher, sensitive passwords, private SSH keys, and tokens are encrypted before saving, meaning raw secrets are never left exposed in the application database layer.
+### 4. Encrypted Host Credential Storage
+Anthesis encrypts stored host passwords at rest in SQLite using AES-256-GCM derived from `security.credential_secret` (`ANTHESIS_CREDENTIAL_SECRET`): SSH passwords (`ssh_password_enc`), sudo passwords (`sudo_password_enc`), and jump-host passwords inside `ssh_jump` are encrypted before saving and decrypted just-in-time when connecting. SSH private keys are referenced by filesystem path (`key_file`) rather than stored in the database.
 
 - **At configuration time** (API/UI host create/update), Anthesis returns an explicit warning for `auth_method: "password"` so users are aware of unsafe password mode.
 - This warning is shown where credentials are defined, not only at runtime behavior checks.

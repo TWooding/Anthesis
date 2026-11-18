@@ -2,9 +2,16 @@
 
 The Anthesis Web API follows RESTful conventions and uses JSON for request and response payloads. All endpoints are prefixed with `/api/v1`.
 
-## Authentication
+## Authentication & CSRF Protection
 
-Most API endpoints require authentication using session-based authentication. Users must first login through the web interface or the `/login` endpoint.
+Most API endpoints require session-based authentication (`anthesis-session` cookie), and **every state-changing request** (`POST`, `PUT`, `DELETE`) requires a valid CSRF token:
+
+- HTML form posts include `_csrf=<token>` (rendered as `<input type="hidden" name="_csrf" value="...">` on `/setup`, `/login`, and management pages).
+- JSON and multipart API calls send the token in the `X-CSRF-TOKEN` request header (or `?\_csrf=` query / `_csrf` form field). Missing or mismatched tokens fail with plain-text `400 Bad Request` (`CSRF token mismatch`).
+
+### Initial Setup
+
+No default user accounts exist on a fresh database (or after `/api/v1/database/reset`). Until at least one `admin` user exists, requests redirect to `GET /setup`. Submit `POST /setup` (`application/x-www-form-urlencoded` with `username`, `password`, `confirm_password`, and `_csrf`) to create the initial administrator account.
 
 ### Login
 
@@ -14,20 +21,16 @@ Most API endpoints require authentication using session-based authentication. Us
 
 **Request Body:**
 ```
-username=anthesis&password=anthesis
+username=<admin-user>&password=<password>&_csrf=<csrf-token>
 ```
 
-**Response:** Redirects to dashboard on success, returns to login page with error on failure.
-
-**Default Credentials:**
-- Username: `anthesis`
-- Password: `anthesis`
+**Response:** Redirects to `/` on success, or re-renders `/login` with an error message on failure. Rate-limited per IP (10 requests per 15 minutes) with progressive per-username+IP lockout.
 
 ### Logout
 
-**Endpoint:** `POST /logout`
+**Endpoint:** `POST /logout` (requires `_csrf` or `X-CSRF-TOKEN`)
 
-**Response:** Redirects to login page.
+**Response:** Clears the session and redirects to `/login`.
 
 ---
 
@@ -72,21 +75,21 @@ Retrieve system-wide statistics for the dashboard.
 ```json
 {
   "stats": {
-    "Playbooks": 5,
-    "Hosts": 12,
-    "Executions": 48,
-    "Jobs": 3,
-    "Health": "Good"
+    "playbooks": 5,
+    "hosts": 12,
+    "executions": 48,
+    "jobs": 3,
+    "health": "Good"
   }
 }
 ```
 
 **Fields:**
-- `Playbooks` (integer) - Total number of playbooks
-- `Hosts` (integer) - Total number of managed hosts (YAML + Database)
-- `Executions` (integer) - Total number of playbook executions
-- `Jobs` (integer) - Total number of scheduled jobs
-- `Health` (string) - System health status: "Good" or "Degraded"
+- `playbooks` (integer) - Total number of playbooks
+- `hosts` (integer) - Total number of managed hosts (YAML + Database)
+- `executions` (integer) - Total number of playbook executions
+- `jobs` (integer) - Total number of scheduled jobs
+- `health` (string) - System health status: `"Good"`, `"Degraded"`, `"Down"`, `"Checking..."`, `"No Hosts"`, `"Unknown"`, or `"Critical"`
 
 **Status Codes:**
 - `200 OK` - Statistics retrieved successfully
@@ -147,7 +150,7 @@ Retrieve a specific playbook by ID.
 **Response:**
 ```json
 {
-  "id": 1,
+  "id": "1",
   "name": "webserver-setup",
   "description": "Setup web servers with NGINX",
   "content": "apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: webserver-setup\n...",
@@ -164,6 +167,7 @@ Retrieve a specific playbook by ID.
 **Status Codes:**
 - `200 OK` - Playbook retrieved successfully
 - `401 Unauthorized` - Authentication required
+- `403 Forbidden` - Insufficient permissions or playbook is `private`/`shared` without access
 - `404 Not Found` - Playbook not found
 - `500 Internal Server Error` - Database error
 
@@ -215,6 +219,28 @@ Create a new playbook.
 - `400 Bad Request` - Invalid request body or YAML content
 - `401 Unauthorized` - Authentication required
 - `500 Internal Server Error` - Database error
+
+
+---
+
+### Import Playbook
+
+Import or update a playbook from an uploaded YAML file (up to 1 MB).
+
+**Endpoint:** `POST /api/v1/playbooks/import`
+
+**Authentication:** Required (`playbook.write`)
+
+**Content-Type:** `multipart/form-data`
+
+**Form Fields:**
+- `file` (required) - `.yaml` or `.yml` playbook file
+
+**Status Codes:**
+- `201 Created` - New playbook imported (`{"id": 3, "name": "...", "message": "Playbook imported successfully"}`)
+- `200 OK` - Existing playbook updated or already identical
+- `400 Bad Request` - Missing/invalid file, invalid playbook YAML, or unresolved targets
+- `403 Forbidden` - Existing playbook with the same name belongs to another user
 
 ---
 
@@ -319,18 +345,19 @@ Execute a playbook asynchronously.
 - `200 OK` - Playbook execution started
 - `400 Bad Request` - Invalid playbook content
 - `401 Unauthorized` - Authentication required
+- `403 Forbidden` - Private playbook owned by another user, or targets `local` connector without `playbook.local_exec`
 - `404 Not Found` - Playbook not found
 - `500 Internal Server Error` - Failed to start execution
 
-**Note:** This endpoint starts asynchronous execution. Use the `/api/v1/executions` endpoint to monitor execution status.
+**Note:** This endpoint starts asynchronous execution (and returns the existing `execution_id` with `"Playbook is already running"` if the playbook already has a running execution). Note that `ExecutePlaybook` and `PlanPlaybook` enforce `private` ownership checks, whereas `shared` recipient checks are currently enforced on `GET /api/v1/playbooks` and `GET /api/v1/playbooks/:id`.
 
 ### Plan Playbook
 
-Perform a dry-run (plan) of a playbook execution to see what changes would be made without actually applying them.
+Synchronously generate a dry-run execution plan for a playbook without applying changes.
 
 **Endpoint:** `POST /api/v1/playbooks/:id/plan`
 
-**Authentication:** Required
+**Authentication:** Required (`playbook.execute`; `playbook.local_exec` required if any target uses `local` connector)
 
 **URL Parameters:**
 - `id` (integer) - Playbook ID
@@ -338,18 +365,18 @@ Perform a dry-run (plan) of a playbook execution to see what changes would be ma
 **Response:**
 ```json
 {
-  "message": "Playbook plan started",
-  "playbook_id": "1",
-  "execution_id": 43
+  "message": "Plan generated successfully",
+  "plan": "Execution Plan for webserver-setup..."
 }
 ```
 
 **Status Codes:**
-- `200 OK` - Playbook plan started
-- `400 Bad Request` - Invalid playbook content
+- `200 OK` - Plan generated synchronously
+- `400 Bad Request` - Invalid playbook content or target resolution error
 - `401 Unauthorized` - Authentication required
+- `403 Forbidden` - Private playbook owned by another user, or unauthorized `local` target
 - `404 Not Found` - Playbook not found
-- `500 Internal Server Error` - Failed to start plan
+- `500 Internal Server Error` - Failed to generate plan
 
 ---
 
@@ -366,56 +393,77 @@ Retrieve the current inventory of hosts.
 **Authentication:** Required
 
 **Query Parameters:**
-- `selector` (string, optional) - Filter hosts using a selector expression. Format is
-  `key=value` or `key!=value`; supported keys include `id`, `address`, `user`,
-  `auth_method`, `group`, or any host metadata/tag. Whitespace is ignored and
-  comparisons are literal. Example: `role=web` or `env!=staging`. Only one
-  operator may appear per selector string. This matches the syntax used in the
-  inventory `groups.selector` field.
+- `selector` (string, optional) - Filter hosts using a selector expression (`key=value` or `key!=value`; keys: `id`, `address`, `user`, `auth_method`, `group`, or any host metadata/tag).
+- `group` (string, optional) - Filter items belonging to a specific group name.
+- `status` (string, optional) - Filter by reachability status (`reachable`, `unreachable`, `unknown`).
+- `source` (string, optional) - Filter by source (`yaml` or `database`).
 
 **Response:**
 ```json
 {
   "hosts": [
     {
+      "type": "host",
       "id": "web-01",
       "address": "192.168.1.10",
       "port": 22,
       "user": "admin",
       "key_file": "~/.ssh/id_rsa",
-      "auth_method": "key",
+      "auth_method": "ssh_key",
+      "has_password": false,
       "groups": "webservers,production",
       "metadata": "{\"role\":\"web\",\"tier\":\"frontend\"}",
-      "status": "unknown",
+      "tags": "{\"env\":\"prod\"}",
+      "connector_type": "ssh",
+      "ssh_jump": "",
+      "status": "reachable",
       "source": "yaml"
     },
     {
+      "type": "host",
       "id": "db-01",
       "address": "192.168.1.20",
       "port": 22,
       "user": "dbadmin",
       "key_file": "~/.ssh/db_rsa",
-      "auth_method": "key",
+      "auth_method": "ssh_key",
+      "has_password": false,
       "groups": "databases,production",
       "metadata": "{\"role\":\"database\",\"tier\":\"backend\"}",
-      "status": "active",
-      "source": "db"
+      "tags": "{}",
+      "connector_type": "ssh",
+      "ssh_jump": "",
+      "status": "unknown",
+      "source": "database"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "name": "webservers",
+      "host_count": 1,
+      "source": "database"
     }
   ]
 }
 ```
 
-**Fields:**
-- `id` (string) - Unique host identifier
-- `address` (string) - Host IP address or hostname
-- `port` (integer) - SSH port number
-- `user` (string) - SSH user for authentication
+**Host / Range Item Fields:**
+- `type` (string) - `"host"` or `"range"` (range items also include `prefix`, `start`, `end`, `step`, `padding`, `count`)
+- `id` (string) - Unique host identifier or range expression (e.g. `node-[01..05]`)
+- `address` (string) - Host IP/hostname or detected address pattern
+- `port` (integer) - Connection port number
+- `user` (string) - Connection username
 - `key_file` (string) - Path to SSH private key
-- `auth_method` (string) - Authentication method: "key" or "password"
+- `auth_method` (string) - Authentication method (`ssh_key`, `password`, etc.)
+- `has_password` (boolean) - Whether an encrypted password is stored for this host
 - `groups` (string) - Comma-separated list of groups
-- `metadata` (string) - JSON-encoded metadata
-- `status` (string) - Host status: "unknown", "active", etc.
-- `source` (string) - Data source: "yaml" or "db"
+- `metadata` (string) - JSON-encoded metadata map
+- `tags` (string) - JSON-encoded tags map
+- `connector_type` (string) - `"ssh"`, `"winrm"`, or `"local"`
+- `ssh_jump` (string) - Redacted JSON array of jump hosts (passwords stripped)
+- `status` (string) - Reachability status: `"reachable"`, `"unreachable"`, or `"unknown"`
+- `source` (string) - Data source: `"yaml"` or `"database"`
 
 **Status Codes:**
 - `200 OK` - Inventory retrieved successfully
@@ -461,8 +509,9 @@ Add a new host to the inventory.
 - `key_file` (string) - Path to SSH private key
 - `auth_method` (string) - Authentication method
 - `groups` (string) - Comma-separated groups
-- `metadata` (string) - JSON-encoded metadata
-- `connector_type` (string) - Protocol driver (e.g. `ssh`, `winrm`, `local`) (default: `ssh`)
+- `metadata` (string) - JSON-encoded metadata object
+- `tags` (string) - JSON-encoded tags object
+- `connector_type` (string) - Protocol driver (`ssh`, `winrm`, `local`) (default: `ssh`)
 - `ssh_jump` (string) - JSON-encoded array of jump host config objects
 
 **Response:**
@@ -474,92 +523,109 @@ Add a new host to the inventory.
 ```
 
 **Status Codes:**
-- `201 Created` - Host added successfully
+- `201 Created` - New database host added successfully
+- `200 OK` - Existing database host updated idempotently (`"Host updated successfully"`)
 - `400 Bad Request` - Invalid request body
 - `401 Unauthorized` - Authentication required
-- `500 Internal Server Error` - Database error (e.g., duplicate ID)
+- `409 Conflict` - Host ID already exists in a loaded YAML inventory file
+- `500 Internal Server Error` - Database error
 
 ### Import Inventory
 
-Import multiple hosts from a YAML file content.
+Import hosts and groups from an uploaded YAML inventory file into the database (up to 5 MB; `secrets_file` entries are rejected on upload).
 
 **Endpoint:** `POST /api/v1/inventory/import`
 
-**Authentication:** Required
+**Authentication:** Required (`inventory.write`)
 
-**Content-Type:** `application/json`
+**Content-Type:** `multipart/form-data`
 
-**Request Body:**
-```json
-{
-  "content": "apiVersion: anthesis/v1\nkind: Inventory\n..."
-}
-```
-
-**Required Fields:**
-- `content` (string) - YAML inventory content
+**Form Fields:**
+- `file` (required) - `.yaml` or `.yml` inventory file
 
 **Response:**
 ```json
 {
-  "message": "Inventory imported successfully"
+  "message": "Inventory import complete: 4 imported, 1 updated, 0 skipped",
+  "imported": 4,
+  "updated": 1,
+  "skipped": 0,
+  "credentials_cleared": []
 }
 ```
 
 **Status Codes:**
-- `201 Created` - Inventory imported successfully
-- `400 Bad Request` - Invalid YAML content or syntax
+- `200 OK` - Inventory imported/updated
+- `400 Bad Request` - Missing/unsupported file, invalid YAML inventory, or `secrets_file` present
 - `401 Unauthorized` - Authentication required
 - `500 Internal Server Error` - Database error
 
 ### Add Host Range
 
-Add a range of hosts using CIDR notation or sequential IDs.
+Create a numeric sequence of hosts in the database (up to 1,000 hosts per range).
 
 **Endpoint:** `POST /api/v1/inventory/range`
 
-**Authentication:** Required
+**Authentication:** Required (`inventory.write`)
 
 **Content-Type:** `application/json`
 
 **Request Body:**
 ```json
 {
-  "name": "staging-cluster",
-  "address_range": "192.168.10.0/24",
-  "id_pattern": "staging-server-{{.IP.Last}}",
+  "prefix": "staging-server-",
+  "start": "01",
+  "end": "10",
+  "step": 1,
   "port": 22,
   "user": "admin",
-  "auth_method": "key",
+  "auth_method": "ssh_key",
+  "key_file": "~/.ssh/id_rsa",
   "groups": "staging,linux",
   "connector_type": "ssh",
-  "ssh_jump": "[{\"host\": \"bastion.example.com\", \"user\": \"jumpuser\"}]"
+  "metadata": "{\"env\":\"staging\"}",
+  "tags": "{\"role\":\"app\"}"
 }
 ```
 
 **Required Fields:**
-- `name` (string) - Range identifier
-- `address_range` (string) - CIDR (e.g., 10.0.0.0/24) or hyphenated range (e.g., 10.0.0.1-10.0.0.50)
-- `id_pattern` (string) - Template for host IDs (uses Go template syntax)
+- `prefix` (string) - Host ID prefix before the numeric index
+- `start` (string) - Starting integer (leading zeros set zero-padding width)
+- `end` (string) - Ending integer (`>= start`)
 
 **Optional Fields:**
-- `port`, `user`, `password`, `key_file`, `auth_method`, `groups`, `connector_type`, `ssh_jump`
-- `metadata` (JSON object as string) – arbitrary key/value metadata for each host in the range
-- `tags` (JSON object as string) – free‑form tags that can be used for filtering/search
+- `step` (integer) - Increment step (default `1`)
+- `port`, `user`, `password`, `sudo_password`, `key_file`, `auth_method`, `groups`, `connector_type`
+- `metadata` (string) - JSON object string of key/value metadata
+- `tags` (string) - JSON object string of key/value tags
 
 **Response:**
 ```json
 {
-  "message": "Host range added successfully",
-  "id": 5
+  "message": "Host range created: 10 hosts added, 0 skipped (already exist)",
+  "created": 10,
+  "skipped": 0
 }
 ```
 
 **Status Codes:**
-- `201 Created` - Range added successfully
-- `400 Bad Request` - Invalid address range or template
+- `201 Created` - Range created
+- `400 Bad Request` - Invalid bounds, step, or range exceeds 1,000 hosts
 - `401 Unauthorized` - Authentication required
 - `500 Internal Server Error` - Database error
+
+### Update & Delete Host Range
+
+- `PUT /api/v1/inventory/range/:id` — Updates an existing range identified by its range expression (e.g. `staging-server-[01..10]`). Accepts optional `start`, `end`, `step` (prefix cannot change) plus host fields (`port`, `user`, `password`, `sudo_password`, `key_file`, `auth_method`, `groups`, `metadata`, `tags`, `connector_type`). Returns `200 OK` with `{"message": "...", "updated": N}`.
+- `DELETE /api/v1/inventory/range/:id` — Deletes all database hosts expanded from range `:id`. Returns `200 OK` with `{"message": "...", "deleted": N}`.
+
+### Inventory Groups
+
+Manage database-backed dynamic inventory groups (`inventory.write`):
+
+- `POST /api/v1/inventory/groups` — Body: `{"name": "web", "selector": "[\"role=web\"]", "vars": "{\"http_port\":80}"}`. Returns `200 OK` (`409 Conflict` if group name exists).
+- `PUT /api/v1/inventory/groups/:id` — Updates group `:id` with `name`, `selector`, `vars`. Returns `200 OK`.
+- `DELETE /api/v1/inventory/groups/:id` — Deletes group `:id`. Returns `200 OK`.
 
 ---
 
@@ -602,6 +668,9 @@ Update an existing host.
 - `auth_method` (string) - Authentication method
 - `groups` (string) - Comma-separated groups
 - `metadata` (string) - JSON-encoded metadata
+- `tags` (string) - JSON-encoded tags
+- `connector_type` (string) - `"ssh"`, `"winrm"`, or `"local"`
+- `ssh_jump` (string) - JSON-encoded jump host array
 - `status` (string) - Host status
 
 **Response:**
@@ -689,7 +758,7 @@ Retrieve playbook execution history.
 - `id` (integer) - Execution ID
 - `playbook_id` (integer) - Associated playbook ID
 - `playbook_name` (string) - Playbook name
-- `status` (string) - Execution status: "running", "completed", "failed"
+- `status` (string) - Execution status: `"running"`, `"completed"`, `"failed"`, or `"stopped"`
 - `started_at` (string) - Execution start timestamp
 - `finished_at` (string) - Execution finish timestamp
 - `results` (string) - JSON-encoded execution results
@@ -721,9 +790,9 @@ Stop a running playbook execution.
 
 **Status Codes:**
 - `200 OK` - Execution stopped successfully
-- `400 Bad Request` - Invalid execution ID or not running
+- `400 Bad Request` - Invalid (non-numeric) execution ID
 - `401 Unauthorized` - Authentication required
-- `404 Not Found` - Execution not found
+- `404 Not Found` - Execution not found or not currently running
 - `500 Internal Server Error` - Database error
 
 ---
@@ -896,9 +965,9 @@ Create a new scheduled job.
 
 **Status Codes:**
 - `201 Created` - Job created successfully
-- `400 Bad Request` - Invalid request body or cron expression
+- `400 Bad Request` - Invalid request body or playbook not found
 - `401 Unauthorized` - Authentication required
-- `500 Internal Server Error` - Database or scheduling error
+- `500 Internal Server Error` - Database or cron scheduling error (including invalid cron expressions)
 
 ---
 
@@ -954,10 +1023,10 @@ Update an existing scheduled job.
 
 **Status Codes:**
 - `200 OK` - Job updated successfully
-- `400 Bad Request` - Invalid request body or cron expression
+- `400 Bad Request` - Invalid job ID, request body, or playbook not found
 - `401 Unauthorized` - Authentication required
 - `404 Not Found` - Job not found
-- `500 Internal Server Error` - Database or scheduling error
+- `500 Internal Server Error` - Database or cron scheduling error (including invalid cron expressions)
 
 **Use Case: Toggle Enable/Disable**
 
@@ -1013,29 +1082,29 @@ Delete a scheduled job.
 ```json
 {
   "username": "newuser",
-  "password": "securepassword",
+  "password": "SecurePassword1!",
   "role": "operator"
 }
 ```
-*Note: `role` can be "admin", "operator", "viewer", or the name of a custom role.*
+*Note: `role` can be `"admin"`, `"operator"`, `"viewer"`, or the name of a custom role. Passwords must satisfy the password policy (at least 8 characters including uppercase, lowercase, digit, and special character).*
 
 **Status Codes:**
 - `201 Created` - User created successfully
-- `400 Bad Request` - Invalid input or user already exists
+- `400 Bad Request` - Invalid input or password policy violation
 - `403 Forbidden` - Insufficient permissions (`users.manage`)
+- `409 Conflict` - A user with that username already exists
 
 ### Update User
-`PUT /api/v1/users/:id` - Updates an existing user's details.
+`PUT /api/v1/users/:id` - Updates an existing user's password and/or role (`username` cannot be changed).
 
 **Request Body:**
 ```json
 {
-  "username": "updatedname",
-  "password": "newpassword",
+  "password": "NewSecurePassword1!",
   "role": "admin"
 }
 ```
-*Note: Fields are optional; only provided fields will be updated.*
+*Note: Both `password` and `role` are optional; at least one must be provided.*
 
 ### Delete User
 `DELETE /api/v1/users/:id` - Permanently removes a user account.
@@ -1050,8 +1119,8 @@ Delete a scheduled job.
 ### List Permissions
 `GET /api/v1/permissions` - Lists all available granular permissions that can be assigned to custom roles.
 
-### List Custom Roles
-`GET /api/v1/custom-roles` - Returns all user-defined custom roles.
+### List Roles With Metadata
+`GET /api/v1/custom-roles` - Returns all roles in the role store (built-in `admin`, `operator`, `viewer` first, followed by user-defined custom roles) with their descriptions and permission lists.
 
 ### Create Custom Role
 `POST /api/v1/custom-roles` - Creates a new custom role with specific permissions.
@@ -1068,28 +1137,40 @@ Delete a scheduled job.
 `PUT /api/v1/custom-roles/:id` - Updates the permissions assigned to a custom role.
 
 ### Delete Custom Role
-`DELETE /api/v1/custom-roles/:id` - Removes a custom role. Users assigned to this role will lose their associated permissions.
+`DELETE /api/v1/custom-roles/:id` - Removes a custom role. Fails with `400 Bad Request` if any users are still assigned to the role (reassign them first).
 
 ---
 
-## System Administration (Admin Only)
+## System Administration
 
-### Update Settings
-`POST /api/v1/settings` - Updates global system settings (e.g., sessions, logging).
+### Update Settings (Admin Only)
+`POST /api/v1/settings` - Updates global system configuration (`settings.manage`) and persists it to `anthesis.yaml`.
 
-**Request Body:**
+**Request Body** (binds directly to `config.Config` struct field names; always send full boolean/timeout state as omitted boolean/timeout fields bind as zero/`false`):
 ```json
 {
-  "session_timeout": 60,
-  "log_level": "debug"
+  "LogLevel": "debug",
+  "Verbose": true,
+  "MaxParallel": 10,
+  "SSHTimeout": 30,
+  "SSHKeepAlive": false,
+  "KeepAliveDuration": 300,
+  "HealthCheckInterval": 120,
+  "SessionTimeout": 480,
+  "InactivityTimeout": 30,
+  "SecureCookies": true,
+  "DisallowLocal": false
 }
 ```
 
-### Reset Database
-`POST /api/v1/database/reset` - **CRITICAL:** Wipes all data from the database and restores it to the default state (one admin user `anthesis:anthesis`). Use with extreme caution.
+### Discover OIDC / SSO Endpoints (Admin Only)
+`POST /api/v1/sso/discover` - Fetches `<issuer>/.well-known/openid-configuration` (or an explicit `url`) and returns `auth_url`, `token_url`, `userinfo_url`, and comma-separated `scopes` (`settings.manage`).
 
-### Get SSH Keys
-`GET /api/v1/ssh-keys` - Lists all configured SSH public keys.
+### Reset Database (Admin Only)
+`POST /api/v1/database/reset` - **CRITICAL:** Deletes and re-initializes the SQLite database (`database.reset`). Requires JSON body `{"confirmation": "RESET DATABASE"}`. No default users are created; subsequent requests redirect to `/setup` to create a new administrator account.
+
+### List Local SSH Private Keys (Admin + Operator)
+`GET /api/v1/ssh-keys` - Lists candidate SSH private key file paths in the server user's `~/.ssh` directory (excludes `.pub`, `known_hosts`, `config`, and `authorized_keys`). Requires `inventory.write` permission (granted to `admin` and `operator`).
 
 ---
 
@@ -1106,7 +1187,7 @@ Delete a scheduled job.
 
 ## Error Handling
 
-All error responses use a consistent format:
+Most JSON API errors return an `"error"` key containing either a message string or, for playbook/target validation failures, a structured diagnostic object:
 
 ```json
 {
@@ -1114,31 +1195,46 @@ All error responses use a consistent format:
 }
 ```
 
-Common status codes: `200` success, `201` created, `400` invalid request, `401` authentication required, `404` not found, `500` server error.
+CSRF validation failures return HTTP `400` with plain-text body `CSRF token mismatch`.
+
+Common status codes: `200` success, `201` created, `400` invalid request, `401` authentication required, `403` forbidden, `404` not found, `409` conflict, `500` server error.
 
 ---
 
 ## Usage Examples (cURL)
 
 ```bash
-# Login and save session cookie
-curl -c cookies.txt -X POST http://localhost:8080/login \
-  -d 'username=anthesis&password=anthesis'
+# 1. Fetch login page to obtain session cookie + CSRF token
+CSRF=$(curl -s -c cookies.txt http://localhost:8080/login \
+  | sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p')
 
-# List playbooks
+# 2. Authenticate with username, password, and _csrf
+curl -s -b cookies.txt -c cookies.txt -X POST http://localhost:8080/login \
+  --data-urlencode "username=admin" \
+  --data-urlencode "password=YourStrongPassword1!" \
+  --data-urlencode "_csrf=$CSRF"
+
+# 3. Refresh CSRF token from an authenticated page for API mutations
+API_CSRF=$(curl -s -b cookies.txt http://localhost:8080/ \
+  | sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p')
+
+# 4. List playbooks (GET does not require X-CSRF-TOKEN)
 curl -b cookies.txt http://localhost:8080/api/v1/playbooks
 
-# Create a playbook
+# 5. Create a playbook
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks \
   -H "Content-Type: application/json" \
+  -H "X-CSRF-TOKEN: $API_CSRF" \
   -d '{"name": "test", "content": "apiVersion: anthesis/v1\nkind: Playbook\n..."}'
 
-# Execute a playbook
-curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks/1/execute
+# 6. Execute a playbook
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/playbooks/1/execute \
+  -H "X-CSRF-TOKEN: $API_CSRF"
 
-# Create a scheduled job
+# 7. Create a scheduled job
 curl -b cookies.txt -X POST http://localhost:8080/api/v1/scheduled-jobs \
   -H "Content-Type: application/json" \
+  -H "X-CSRF-TOKEN: $API_CSRF" \
   -d '{"name": "Daily Backup", "playbook_id": 2, "cron_expr": "0 0 * * *"}'
 ```
 

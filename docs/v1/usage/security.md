@@ -14,7 +14,7 @@ The web interface includes several built-in security features to protect against
 - **Security Headers**: Standard headers are injected to mitigate XSS (`X-XSS-Protection`), clickjacking (`X-Frame-Options: DENY`), MIME sniffing (`X-Content-Type-Options: nosniff`), and missing HTTPS (`Strict-Transport-Security`). A strict `Content-Security-Policy` and `Permissions-Policy` are enforced.
 - **Role-Based Access Control (RBAC)**: All endpoints restrict actions based on user roles and specific permissions.
 - **Account Lockout**: Failed login attempts are tracked per username *and* client IP. Exceeding the maximum attempts (default: 5) locks that username from that address for 15 minutes, with progressive exponential backoff (up to 1 hour). Other addresses are unaffected, so an attacker cannot lock a real user out. Combined with the per-IP rate limiter this bounds guessing per address; attacks spread over many IPs are limited by bcrypt and password strength.
-- **Rate Limiting**: An IP-based sliding window rate limiter prevents API abuse.
+- **Login Rate Limiting**: An IP-based sliding window rate limiter (10 requests per 15 minutes) protects `POST /login` against brute-force login floods.
 - **Request Size Limiting**: Enforces a `MaxBodySize` to prevent denial-of-service (DoS) via excessively large payload submissions.
 - **Password Policy**: New passwords must be at least 8 characters long and contain at least one uppercase letter, one lowercase letter, one digit, and one special character.
 - **Cache Control**: Caching is strictly disabled (`no-store`, `no-cache`) on all authenticated pages to prevent sensitive data leakage.
