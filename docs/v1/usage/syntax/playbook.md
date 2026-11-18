@@ -62,7 +62,7 @@ macros:                              # Optional: Define reusable step templates 
           name: "{{ app_name }}"
           state: present
 
-parallel: 10                         # Optional: Max concurrent hosts (default: 0 = unlimited)
+parallel: 10                         # Optional: Max concurrent hosts (>0 overrides global max_parallel; 0/omitted uses global max_parallel, default 10)
 
 as:                                  # Optional: Playbook-wide privilege declaration
   user: deploy                       #   Inherited by steps without their own 'as'
@@ -95,9 +95,9 @@ Each step in a playbook follows this structure:
 
 ```yaml
 - name: descriptive-step-name        # Optional: For logging/debugging
-  module: module-name                # Required: debug, file, package, service, shell, transfer
+  module: module-name                # Required (unless 'playbook' or 'use' is set): see Modules Reference
   targets:
-    - specific-host-or-group     # Optional: Restrict step explicitly to a specific target within context
+    - specific-host-or-group         # Optional: Narrow this step to the intersection with playbook-level targets
   depends_on:                        # Optional: Dependencies
     - previous-step-name
     - another-step
@@ -118,7 +118,7 @@ Each step in a playbook follows this structure:
 - `name`: Human-readable identifier for the step
 - `module`: One of: [modules.md](../modules.md).
 - `playbook`: Path to a nested playbook or an object with `src` and optional `vars`.
-- `targets`: Optional explicit host/group for this step (overrides top-level targets for this step)
+- `targets`: Optional host/group filter for this step — intersected with the playbook's resolved targets (if the intersection is empty, the step is skipped)
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
@@ -155,8 +155,7 @@ steps:
 - `user`: Target identity. Anthesis picks the mechanism — `sudo -u <user>` on
   Unix-like systems; a no-op when the connection already runs as that user.
 - `escalate`: Boolean; the step needs elevation. Without `user` it targets `root`.
-- `method`: Escalation method. Only `sudo` is fully implemented today;
-  unsupported methods fail fast with a clear error.
+- `method`: Escalation method (`sudo`, `su`, `doas`, `runas`). On SSH and Unix local connectors, only `sudo` is implemented and other methods fail fast with an error; on WinRM and Windows local execution, commands run under the connected user's session privileges directly.
 - `mode`: `none` forbids privilege escalation — any module attempt to escalate
   fails with a clear error — or `inherit` defers to the next layer.
 
@@ -288,6 +287,7 @@ Rules for `playbook` steps:
 - `playbook` replaces `module` and `config` in that step.
 - A step must specify exactly one of `module` or `playbook`.
 - If `playbook` is an object, it must include `src` and may include `vars`.
+- Child playbooks may omit top-level `targets` to inherit the active target hosts from the calling step.
 - `vars` are merged into the child playbook's variable context.
 - Relative paths are resolved relative to the parent playbook file.
 - The parent step completes only after the nested playbook finishes.

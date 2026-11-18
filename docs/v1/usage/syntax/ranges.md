@@ -11,7 +11,8 @@ The basic range format wraps the varying numeric identifier in brackets `[` and 
 Ranges are strictly formatted:
 - Brackets strictly match the start and end of the varying number.
 - `..` must sit between a valid start index and an end index.
-- Padding width is only applied when the start or end token contains leading zeros.
+- Whenever either the start or end token has more than 1 character (for example `12` or `01`), generated numbers are zero-padded to the width of the longer token (`max(len(start), len(end))`). Single-digit bounds (`[1..9]`) are unpadded.
+- A single range expression can expand to at most `10000` hosts.
 
 ### Examples
 
@@ -26,17 +27,17 @@ This is a single block that automatically expands at runtime to an array of inde
 ...
 - `machine-09`
 
-**Implicit Zero-Padding:**
-If no leading zeros are present, the host names are generated without additional padding.
+**Automatic Width Padding:**
+Single-digit bounds produce unpadded hostnames, while multi-digit or leading-zero bounds zero-pad every generated index to the width of the widest bound:
+```yaml
+hostname: server-[1..9]
+```
+Returns `server-1`, `server-2`, ... `server-9`.
+
 ```yaml
 hostname: server-[1..12]
 ```
-Returns `server-1`, `server-2`, ... `server-12`.
-
-```yaml
-hostname: server-[01..12]
-```
-Returns `server-01`, `server-02`, ... `server-12`.
+Returns `server-01`, `server-02`, ... `server-12` (padded to width 2 because `12` has 2 digits).
 
 ```yaml
 hostname: server-[0001..0012]
@@ -50,13 +51,13 @@ hosts:
   - hostname: node-[1..10:2]
 ```
 This expands to:
-- `node-1`
-- `node-3`
-- `node-5`
-- `node-7`
-- `node-9`
+- `node-01`
+- `node-03`
+- `node-05`
+- `node-07`
+- `node-09`
 
-If you provide leading zeros, the padding is preserved:
+Explicit leading zeros use the same width rule:
 ```yaml
 hosts:
   - hostname: node-[01..10:2]

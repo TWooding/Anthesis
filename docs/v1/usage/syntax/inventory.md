@@ -26,12 +26,13 @@ hosts:
 - `hosts[].address`: IP address or hostname
 - `hosts[].user`: Optional SSH/WinRM username
 - `hosts[].connector_type`: ssh, winrm, or local (optional; defaults to `ssh` when omitted)
-- `hosts[].auth_method`: ssh_key, password, or agent
-- `hosts[].key_file`: Path to SSH key file (if ssh_key auth)
-- `hosts[].password`: Optional password for auth_method password
+- `hosts[].auth_method`: `ssh_key` or `password` (note: `agent` is accepted as a string value, but `SSH_AUTH_SOCK` agent forwarding is not currently wired by the executor and falls back to default SSH key lookup)
+- `hosts[].key_file`: Path to SSH key file (when not using `password` auth; defaults to standard `~/.ssh/` keys if omitted)
+- `hosts[].password`: Optional password for `auth_method: password` (or WinRM)
 - `hosts[].sudo_password`: Optional sudo elevation password
-- `hosts[].tags`: Optional key/value tags for selector matching; also available in playbooks as `facts.tags.<key>` (see [Host Tags](variables.md#host-tags))
-- `hosts[].metadata`: Optional custom host metadata
+- `hosts[].tags`: Optional string key/value tags for selector matching; also available in playbooks as `facts.tags.<key>` (see [Host Tags](variables.md#host-tags))
+- `hosts[].metadata`: Optional string key/value host metadata (`map[string]string` — non-string values are ignored; exposed in variables scope and selector matching)
+- `hosts[].vars`: Optional arbitrary host variables (`map[string]any` — supports numbers, booleans, lists, and nested maps; overrides group `vars` and host `metadata`)
 - `hosts[].groups`: Optional list of group names for explicit grouping
 
 ## Complete Inventory Structure
@@ -54,7 +55,7 @@ hosts:
     port: 22                         # SSH port (default: 22)
     user: admin                      # Username for connection
     connector_type: ssh              # ssh, winrm, or local
-    auth_method: ssh_key             # ssh_key, password, or agent
+    auth_method: ssh_key             # ssh_key or password
     key_file: ~/.ssh/id_rsa          # Path to SSH key
     password: supersecret            # Optional for password auth
     sudo_password: supersecret       # Optional sudo elevation
@@ -64,9 +65,11 @@ hosts:
     groups:                          # Optional: Host groups
       - webservers
       - production
-    metadata:                        # Optional: Custom data
+    metadata:                        # Optional: String key/value metadata
       datacenter: us-east-1
       role: web
+    vars:                            # Optional: Typed host variables
+      http_port: 8080
     secrets:                        # Optional: resolve to {{ secrets.<name> }};
       ghcr_pat: ghToken...          # masked in ALL plan/apply output — see
                                     # docs/v1/usage/security.md#secrets

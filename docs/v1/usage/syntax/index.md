@@ -11,7 +11,10 @@ This section covers the syntax requirements and capabilities for playbooks, inve
 *   [Selector Syntax](selectors.md) - Organize hosts dynamically.
 *   [Variables and Facts](variables.md) - Understanding runtime facts, register conditions, and conditional execution.
 *   [Examples](examples.md) - Ready-to-go snippets and examples spanning multi-server deployments and mixed environments.
-- `targets`: Optionally override the upper-level target allowing the step to execute only against that exact host or group name
+
+## Step Fields Summary
+
+- `targets`: Optionally narrow execution for a step to the intersection of the playbook's targets and the listed hosts or groups
 - `depends_on`: List of step names that must complete first
 - `when`: Condition string (e.g., `"facts.os == 'Linux'"`)
 - `register`: Variable name to store the step's result
@@ -71,15 +74,17 @@ hosts:
     password: Password123!           # SSH or WinRM Password
     sudo_password: adminpassword     # Password required for elevation
     connector_type: ssh              # ssh, winrm, or local
-    auth_method: ssh_key             # ssh_key, password, or agent
+    auth_method: ssh_key             # ssh_key or password
     key_file: ~/.ssh/id_rsa          # Path to SSH private key
     tags:                            # Tags array mostly used for selectors 
       role: web
     groups:                          # Optional: Host groups (static layout)
       - webservers
       - production
-    metadata:                        # Optional: Custom data for variables context
+    metadata:                        # Optional: Custom string key/value metadata
       datacenter: us-east-1
+    vars:                            # Optional: Host-level variables (any YAML type)
+      max_workers: 4
 
 groups:
   webservers:                        # Group name
@@ -88,11 +93,11 @@ groups:
     vars:                            # Group variables
       nginx_port: 80
       ssl_enabled: true
-    scaling:                         # Optional scaling settings (max/min size validation)
+    scaling:                         # Optional: Advisory scaling metadata (stored/displayed by CLI; not enforced at runtime)
       min: 1
       max: 10
       auto: true
-    constraints:                     # Array of conditions that must be fulfilled
+    constraints:                     # Optional: Advisory constraint annotations (stored/displayed by CLI; not evaluated at runtime)
       - "memory > 4gb"
 ```
 
@@ -125,17 +130,17 @@ Use `when` for branch selection:
 
 ### Variables
 
-Use `vars` at playbook-level, inventory-level, or host-level. User-defined variables are referenced as:
+Use `vars` at playbook-level, group-level (`groups.<name>.vars`), or host-level (`hosts[].vars`). Variables are referenced with `{{ ... }}` placeholders:
 
-```yaml
+```text
 {{ app_user }}
 {{ facts.os }}
 {{ step_var.stdout }}
+```
 
 ## See Also
 - [Selectors](selectors.md)
 - [Ranges](ranges.md)
-```
 
 ### Basics Checklist
 

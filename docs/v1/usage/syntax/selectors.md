@@ -17,7 +17,7 @@ Supported selector keys include:
   - `id` maps to the host's inventory `hostname` value
 - Group membership: `group`
 - Host tags: any arbitrary tag key defined under `tags`
-- Host metadata: any key defined under `metadata` (or `vars`)
+- Host metadata: any string key defined under `metadata` (note: host `vars` and group `vars` are not matched by selectors)
 
 ### Examples
 

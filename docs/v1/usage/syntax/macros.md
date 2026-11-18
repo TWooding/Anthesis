@@ -33,9 +33,9 @@ steps:
 
 ### Macro fields
 
-- `params`: Optional list of parameter names for the macro.
-- `steps`: Required list of normal playbook steps that make up the macro body.
-- `expose`: Optional list of variable names that can be mapped back to the caller scope (future enhancement).
+- `params`: Optional list of parameter names accepted by the macro. Passing an undeclared key in `args` fails expansion, and every declared parameter must be supplied by the caller unless referenced with `| default(...)` inside the macro body.
+- `steps`: Required list of playbook steps that make up the macro body (including nested `use` macro calls).
+- `expose`: Optional list of `register` variable names inside the macro to keep in the caller's variable scope. Any `register` name **not** listed in `expose` is automatically scoped to an internal `_macro_<name>_...` identifier to prevent collisions.
 
 ## Macro Invocation
 
@@ -89,13 +89,16 @@ Macro bodies use the normal step syntax. Each macro step may include:
 - `name`
 - `module`
 - `playbook`
+- `use` / `args` / `with_items` (nested macro calls, up to depth 16)
+- `loop`
+- `as`
 - `targets`
 - `depends_on`
 - `when`
 - `register`
 - `config`
 
-Invocation-level metadata such as `when`, `depends_on`, and `targets` on the macro call is merged into each expanded macro step.
+Invocation-level `when` conditions are AND-combined with each expanded step's `when`, `depends_on` entries are appended, and invocation `targets` are inherited by expanded steps that do not declare their own `targets`.
 
 ## Shared Macro Libraries (`import_macros`)
 
@@ -142,7 +145,7 @@ steps:
 - Keep macro bodies small and focused to maintain readability.
 - Use explicit `args:` fields and avoid relying on implicit module-specific shorthand.
 - Macros mapped in `import_macros` can be safely overwritten locally if the calling playbook defines a macro with the same name.
-- Recursive macro calls are not supported.
+- Nested macro calls are supported (up to a maximum depth of 16), while direct or indirect recursive macro cycles are rejected with an error.
 
 ## Example: Multi-step service setup
 

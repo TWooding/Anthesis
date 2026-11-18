@@ -53,23 +53,32 @@ steps:
 
 **Register Result Structure:**
 
-Registered variables contain the following fields:
-- `{{ variable.stdout }}` - Standard output from the command
-- `{{ variable.stderr }}` - Standard error output
-- `{{ variable.exit_code }}` - Command exit code (0 = success)
-- `{{ variable.success }}` - Boolean indicating if step succeeded
-- `{{ variable.changed }}` - Boolean indicating if step made changes
+Every registered step variable includes:
+- `{{ variable.changed }}` - Boolean indicating if the step made changes
+- `{{ variable.success }}` - Boolean (`true` when the step completed and was registered)
+
+In addition, all keys from the module's `Details` map are merged at the top level of the registered variable. For example, the `shell` module adds:
+- `{{ variable.stdout }}` - Standard output (`shell` module)
+- `{{ variable.stderr }}` - Standard error (`shell` module)
+- `{{ variable.exit_code }}` - Command exit code (`shell` module)
+- `{{ variable.command }}`, `{{ variable.duration }}`, `{{ variable.reported_change }}` (`shell` module)
+
+Other modules expose module-specific fields (such as `packages_status` on `package` or `is_active` on `service` — see each module's documentation).
 
 ## Using Variables
 
-Variables use `{{ variable_name }}` syntax and can come from:
+Variables use `{{ variable_name }}` syntax (with optional fallback filter `{{ variable_name | default('fallback') }}`).
+
+For host-scoped values, later sources override earlier ones in this order:
 1. Playbook `vars` section
-2. Inventory group variables
-3. Inventory host variables
-4. Registered step results
-5. System facts
-6. Inventory secrets — `{{ secrets.<name> }}`; masked at every output sink
-   (see [Secrets](../security.md#secrets))
+2. Inventory group `vars` (merged in the order the host lists its groups)
+3. Inventory host `metadata` (string key/values not starting with `_`)
+4. Inventory host `vars`
+
+Additional namespaces and dynamic values:
+- Registered step results (`register: <name>`)
+- System facts (`{{ facts.<field> }}`)
+- Inventory secrets — `{{ secrets.<name> }}`; masked at every output sink (see [Secrets](../security.md#secrets))
 
 ## System Facts
 
@@ -91,21 +100,22 @@ steps:
 ```
 
 **Available facts:**
-- `facts.hostname`: The system's hostname
-- `facts.os`: Operating system name (Linux, Windows, Darwin)
-- `facts.os_family`: OS family (Linux, Windows, Darwin, Unix)
+- `facts.hostname`: Target system's hostname (note: for non-Windows `local` connections / `localhost`, defaults to `"localhost"`)
+- `facts.os`: Operating system name (`Linux`, `Windows`, `Darwin`, or Go `GOOS` for local non-Windows targets)
+- `facts.os_family`: OS family (`Linux`, `Windows`, `Darwin`, `Unix`)
 - `facts.os_version`: OS version string
-- `facts.architecture`: System architecture (x86_64, arm64, etc.)
-- `facts.kernel`: Kernel version
-- `facts.distribution`: Linux distribution ID from `/etc/os-release` (lowercase: `ubuntu`, `debian`, `centos`, etc.)
-- `facts.distribution_version`: Distribution version
+- `facts.architecture`: System architecture (`x86_64`/`amd64`, `arm64`, etc.)
+- `facts.kernel`: Kernel version (collected on remote Linux and Windows targets)
+- `facts.distribution`: Linux distribution ID from `/etc/os-release` (lowercase: `ubuntu`, `debian`, `centos`, etc.; remote Linux only)
+- `facts.distribution_version`: Distribution version (remote Linux and Windows)
 - `facts.cpu_count`: Number of CPU cores
-- `facts.memory_total`: Total system memory
-- `facts.disk_total`: Total disk space on root filesystem
-- `facts.ip_address`: Primary IP address
+- `facts.memory_total`: Total system memory (remote Linux and Windows)
+- `facts.disk_total`: Total disk space on root/system drive (remote Linux and Windows)
+- `facts.ip_address`: Primary IP address (remote Linux and Windows)
+- `facts.mac_address`: Primary MAC address (remote Linux and Windows)
 - `facts.inventory_hostname`: Host ID from inventory
-- `facts.connection_type`: Connection protocol used (ssh, winrm, local)
-- `facts.user`: Username used for connection
+- `facts.connection_type`: Connection protocol used (`ssh`, `winrm`, `local`)
+- `facts.user`: Username configured for the connection
 - `facts.tags.<key>`: Value of the host's inventory tag `<key>` (see [Host Tags](#host-tags))
 
 ## Host Tags
@@ -142,7 +152,7 @@ steps:
       command: "echo hardening"
 ```
 
-Tag values are always strings. When applying, a host that does not have the tag fails that step with an error listing the tags it does have, rather than substituting an empty value; `plan` logs a warning and shows the `{{ }}` text unsubstituted. Tags remain available when a host's facts could not be collected.
+Tag values are always strings. When applying, a host that does not have the tag fails `{{ facts.tags.<key> }}` substitution with an error listing the available tags (in `when` expressions, a missing tag fails with a variable-not-found error), rather than substituting an empty value; `plan` logs a warning and shows the `{{ }}` text unsubstituted. Tags remain available when a host's facts could not be collected.
 
 ## Nested References
 
@@ -155,7 +165,7 @@ Use `when` to run steps conditionally.
 **Supported Operators:**
 - Comparison: `==`, `!=`, `>`, `<`, `>=`, `<=`
 - Strings: `contains` (e.g., `facts.os contains 'Lin'`)
-- Logic: `&&` or `and` (AND), `||` or `or` (OR)
+- Logic: `&&` or `and` (AND), `||` or `or` (OR), unary `!` or `not` (NOT)
 - Parentheses: `( ... )` for grouping
 
 ```yaml
