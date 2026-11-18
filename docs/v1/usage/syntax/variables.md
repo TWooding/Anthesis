@@ -68,6 +68,8 @@ Variables use `{{ variable_name }}` syntax and can come from:
 3. Inventory host variables
 4. Registered step results
 5. System facts
+6. Inventory secrets — `{{ secrets.<name> }}`; masked at every output sink
+   (see [Secrets](../security.md#secrets))
 
 ## System Facts
 

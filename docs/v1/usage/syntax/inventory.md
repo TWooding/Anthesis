@@ -67,6 +67,12 @@ hosts:
     metadata:                        # Optional: Custom data
       datacenter: us-east-1
       role: web
+    secrets:                        # Optional: resolve to {{ secrets.<name> }};
+      ghcr_pat: ghToken...          # masked in ALL plan/apply output — see
+                                    # docs/v1/usage/security.md#secrets
+    secrets_file: ~/secrets/web.env # Optional: env-format KEY=VALUE file
+                                    # (group file < group map < host file
+                                    # < host map precedence)
 
 groups:
   webservers:                        # Group name
@@ -75,7 +81,26 @@ groups:
     vars:                            # Group variables
       nginx_port: 80
       ssl_enabled: true
+    secrets:                        # Optional: shared by group members
+      ghcr_user: octocat
+    secrets_file: ~/secrets/shared.env # Optional: env-format file
 ```
+
+## Inventory Secrets
+
+Hosts and groups declare **secrets** — values that resolve into step configs
+via `{{ secrets.<name> }}` and are masked everywhere Anthesis prints or
+stores results. Declare them inline (`secrets:`) and/or in an env-format
+file (`secrets_file:`, `KEY=VALUE` lines, `#` comments, optional quotes).
+
+Merge order per host, later wins: each group's `secrets_file` → its
+`secrets:` map (in the order the host lists its groups) → the host's
+`secrets_file` → its `secrets:` map. A `~` prefix expands to the home
+directory; relative paths resolve against the working directory. Files load
+lazily — a missing or malformed file fails the `plan`/`apply` run that
+targets the host.
+
+Details and usage rules: [security.md](../security.md#secrets).
 
 ## Host Connection Types
 

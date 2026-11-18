@@ -56,3 +56,49 @@ Security caveat: this mode is still considered unsafe compared to SSH keys or ex
 2. **System Users**: Set shell to `/bin/false` or `/usr/sbin/nologin` for service users
 3. **Permissions**: Be careful with sudo/admin group membership
 4. **Force Delete**: Use caution with `force: true` when deleting users
+
+## Secrets
+
+Anthesis has a reserved `secrets` variable namespace. Values declared in an
+inventory (host or group `secrets:` maps, or `secrets_file:` env-format
+files — see [inventory syntax](syntax/inventory.md#inventory-secrets))
+resolve into step configs as `{{ secrets.<name> }}` and are masked
+everywhere else. The design goal: a secret's value reaches the process that
+needs it and nothing else — not plan output, not logs, not stored results.
+
+**Redaction is by construction, not discipline:**
+
+- `plan` resolves `{{ secrets.x }}` to `<redacted:x>` — plan output is safe
+  to paste anywhere, and a missing path still warns like any unknown
+  variable.
+- All modules, connectors and the executor log through a redacting wrapper
+  bound to the secret registry — no log call site can leak a value.
+- Module results are redacted before they are stored, serialized or
+  registered: messages, changes, diagnostics and details carry
+  `<redacted:name>` placeholders instead of values.
+
+**Transport on the target:** pass secrets to commands through the shell
+module's `environment:` config rather than inline substitution. The shell
+module delivers `environment:` values over **stdin** into the remote shell's
+`read`/`export` builtins (or `[Console]::In.ReadLine()` on Windows) rather
+than prepending `KEY=VALUE` to the shell command line, so secret values never
+appear in `/proc/<pid>/cmdline` or `ps` on the target host. Inline
+substitution (`command: "... {{ secrets.x }} ..."`) still works, but puts the
+value in the command string, which is visible to process listing on the target
+while the command runs.
+
+**Rules and guarantees:**
+
+- `{{ secrets }}` without a field is rejected.
+- Per-host isolation: each host's substitution scope binds only its own
+  merged `secrets` map (never falling back to another host's secrets), and
+  registered variables cannot shadow the `secrets` namespace.
+- Registered step results (`register:`) carry placeholders where a secret
+  value appeared. Pass secrets between steps via `{{ secrets.<name> }}`, not
+  via registered output.
+- Errors and rich diagnostics (`ErrorDiagnostic` / `PrintDiagnostic`) are
+  redacted before reaching the terminal, structured logs, or stored results.
+- On Unix systems, `secrets_file` paths must not be group- or
+  world-accessible (`mode & 0o077 == 0`, i.e. `chmod 0600`).
+- Web inventory uploads reject `secrets_file` entries so untrusted uploads
+  cannot probe paths on the Anthesis server filesystem.
