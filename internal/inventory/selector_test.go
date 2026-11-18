@@ -264,3 +264,54 @@ func TestApplySelectors(t *testing.T) {
 		t.Errorf("databases group hosts = %v, want [db-01]", dbGroup.Hosts)
 	}
 }
+
+func TestParseSelector_RejectsDoubleEqualsAndEmptyKey(t *testing.T) {
+	for _, bad := range []string{"role==web", "=web", "!=web", "a>=1"} {
+		if _, err := ParseSelector(bad); err == nil {
+			t.Errorf("expected ParseSelector(%q) to return an error", bad)
+		}
+	}
+}
+
+func TestScalarSelectorAndVarsForHost(t *testing.T) {
+	log := logger.New()
+	mgr := NewMultiInventoryManager(log)
+	yamlData := `apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: inv
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    groups: [static_and_sel]
+    tags:
+      role: web
+    metadata:
+      dc: eu-west
+      override_me: from_meta
+    vars:
+      override_me: from_host_var
+      host_port: 9090
+groups:
+  web:
+    selector: "role=web"
+    vars:
+      nginx_port: 80
+      override_me: from_group
+  static_and_sel:
+    selector: "role=db"
+    vars:
+      static_var: kept
+`
+	if err := mgr.LoadInventoriesFromBytes([]byte(yamlData), "test"); err != nil {
+		t.Fatalf("unexpected load error: %v", err)
+	}
+	h1, err := mgr.GetHost("h1")
+	if err != nil {
+		t.Fatalf("GetHost(h1): %v", err)
+	}
+	merged := mgr.VarsForHost(h1)
+	if merged["nginx_port"] != uint64(80) || merged["static_var"] != "kept" || merged["dc"] != "eu-west" || merged["override_me"] != "from_host_var" || merged["host_port"] != uint64(9090) {
+		t.Fatalf("unexpected merged host vars: %#v", merged)
+	}
+}

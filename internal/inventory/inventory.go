@@ -64,9 +64,9 @@ type Host struct {
 	SSHJump       []SSHHop          `json:"ssh_jump,omitempty" yaml:"ssh_jump,omitempty"`             // List of jump hosts to traverse
 	Groups        []string          `json:"groups" yaml:"groups"`
 	Metadata      map[string]string `json:"metadata" yaml:"metadata"`
+	Vars          map[string]any    `json:"vars,omitempty" yaml:"vars,omitempty"`
 	Tags          map[string]string `json:"tags" yaml:"tags"`
 	Except        []string          `json:"except,omitempty" yaml:"except,omitempty"`
-	// Secrets resolve into {{ secrets.<name> }} and are masked at every
 	// output sink. secrets_file is env-format (KEY=VALUE), read lazily.
 	Secrets     map[string]any `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	SecretsFile string         `json:"secrets_file,omitempty" yaml:"secrets_file,omitempty"`
@@ -272,6 +272,13 @@ func (h *Host) UnmarshalYAML(unmarshal func(any) error) error {
 		}
 	}
 
+	// Handle host-level vars
+	if varsRaw, ok := raw["vars"]; ok {
+		if v := normalizeMapInterface(varsRaw); v != nil {
+			h.Vars = v
+		}
+	}
+
 	// Handle secrets: inline map, an env-format file, or both.
 	if secretsRaw, ok := raw["secrets"]; ok {
 		if s := normalizeMapInterface(secretsRaw); s != nil {
@@ -324,6 +331,51 @@ type GroupConfig struct {
 	Vars        map[string]any `yaml:"vars,omitempty" json:"vars,omitempty"`
 	Secrets     map[string]any `yaml:"secrets,omitempty" json:"secrets,omitempty"`
 	SecretsFile string         `yaml:"secrets_file,omitempty" json:"secrets_file,omitempty"`
+}
+
+// UnmarshalYAML supports both a single selector string (`selector: "role=web"`)
+// and a list of selector strings (`selector: ["role=web"]`).
+func (gc *GroupConfig) UnmarshalYAML(unmarshal func(any) error) error {
+	var raw struct {
+		Selector    any            `yaml:"selector"`
+		Scaling     *ScalingConfig `yaml:"scaling,omitempty"`
+		Constraints []string       `yaml:"constraints,omitempty"`
+		Vars        map[string]any `yaml:"vars,omitempty"`
+		Secrets     map[string]any `yaml:"secrets,omitempty"`
+		SecretsFile string         `yaml:"secrets_file,omitempty"`
+	}
+	if err := unmarshal(&raw); err != nil {
+		return err
+	}
+	gc.Scaling = raw.Scaling
+	gc.Constraints = raw.Constraints
+	gc.Vars = raw.Vars
+	gc.Secrets = raw.Secrets
+	gc.SecretsFile = raw.SecretsFile
+
+	switch s := raw.Selector.(type) {
+	case nil:
+	case string:
+		if strings.TrimSpace(s) != "" {
+			gc.Selector = []string{s}
+		}
+	case []any:
+		gc.Selector = make([]string, 0, len(s))
+		for _, item := range s {
+			str, ok := item.(string)
+			if !ok {
+				return diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "group selector entries must be strings").
+					WithHelp("Provide selector as a string (selector: \"role=web\") or list of strings (selector: [\"role=web\"]).")
+			}
+			gc.Selector = append(gc.Selector, str)
+		}
+	case []string:
+		gc.Selector = s
+	default:
+		return diagnostic.NewError(diagnostic.ErrCodeInventoryParse, "invalid group selector format, expected string or list of strings").
+			WithHelp("Provide selector as a string (selector: \"role=web\") or list of strings (selector: [\"role=web\"]).")
+	}
+	return nil
 }
 
 // ScalingConfig represents scaling configuration for a group
@@ -456,6 +508,14 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(any) error) error {
 				}
 				newHost.Tags = newTags
 
+
+				if host.Vars != nil {
+					newVars := make(map[string]any, len(host.Vars))
+					for k, v := range host.Vars {
+						newVars[k] = v
+					}
+					newHost.Vars = newVars
+				}
 				if host.Secrets != nil {
 					newSecrets := make(map[string]any, len(host.Secrets))
 					for k, v := range host.Secrets {
@@ -624,30 +684,40 @@ func ParseSelector(selectorStr string) (*Selector, error) {
 			WithHelp("Provide a selector in 'key=value' or 'key!=value' format. Example: 'id=host1'")
 	}
 
-	// Support "=" and "!=" operators for now
+	// Reject multi-character comparison operators like "==", "!==", ">=", "<="
+	if strings.Contains(selectorStr, "==") || strings.Contains(selectorStr, ">=") || strings.Contains(selectorStr, "<=") {
+		return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("invalid selector format: %s (expected 'key=value' or 'key!=value')", selectorStr)).
+			WithHelp("Selectors use single '=' for equality or '!=' for inequality (not '=='). Example: 'role=web'")
+	}
+
+	// Support "=" and "!=" operators
 	if strings.Contains(selectorStr, "!=") {
 		parts := strings.SplitN(selectorStr, "!=", 2)
-		if len(parts) != 2 {
+		key := strings.TrimSpace(parts[0])
+		val := strings.TrimSpace(parts[1])
+		if key == "" || strings.ContainsAny(val, "=!") {
 			return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("invalid selector format: %s", selectorStr)).
-				WithHelp("Use 'key!=value' for inequality selectors.")
+				WithHelp("Use 'key!=value' for inequality selectors with a non-empty key.")
 		}
 		return &Selector{
-			Key:      strings.TrimSpace(parts[0]),
+			Key:      key,
 			Operator: "!=",
-			Value:    strings.TrimSpace(parts[1]),
+			Value:    val,
 		}, nil
 	}
 
 	if strings.Contains(selectorStr, "=") {
 		parts := strings.SplitN(selectorStr, "=", 2)
-		if len(parts) != 2 {
+		key := strings.TrimSpace(parts[0])
+		val := strings.TrimSpace(parts[1])
+		if key == "" || strings.Contains(val, "=") {
 			return nil, diagnostic.NewError(diagnostic.ErrCodeInventoryValidation, fmt.Sprintf("invalid selector format: %s", selectorStr)).
-				WithHelp("Use 'key=value' for equality selectors.")
+				WithHelp("Use 'key=value' for equality selectors with a non-empty key.")
 		}
 		return &Selector{
-			Key:      strings.TrimSpace(parts[0]),
+			Key:      key,
 			Operator: "=",
-			Value:    strings.TrimSpace(parts[1]),
+			Value:    val,
 		}, nil
 	}
 
@@ -833,15 +903,14 @@ func (i *Inventory) ApplySelectors() error {
 			continue
 		}
 
-		// Clear existing hosts (if any)
-		group.Hosts = []string{}
-
-		// Match hosts against any of the selectors
+		// Match hosts against any of the selectors while preserving static memberships
 		matchedHosts := 0
 		for hostID, host := range i.hosts {
 			for _, selector := range selectors {
 				if host.MatchesSelector(selector) {
-					group.Hosts = append(group.Hosts, hostID)
+					if !slices.Contains(group.Hosts, hostID) {
+						group.Hosts = append(group.Hosts, hostID)
+					}
 					if !slices.Contains(host.Groups, groupName) {
 						host.Groups = append(host.Groups, groupName)
 					}
@@ -1237,4 +1306,59 @@ func (m *MultiInventoryManager) ReplaceInventory(name string, inv *Inventory) {
 	m.inventories[name] = inv
 	m.rebuildIndexesLocked()
 	m.logger.Debug("Replaced inventory", "name", name)
+}
+
+// VarsForHost merges inventory variables declared for a host in precedence order
+// (later wins): group vars (in the order the host lists its groups) -> host metadata
+// (excluding internal keys starting with "_") -> host vars.
+func (m *MultiInventoryManager) VarsForHost(h *Host) map[string]any {
+	if h == nil {
+		return nil
+	}
+	merged := make(map[string]any)
+
+	if m != nil {
+		m.mutex.RLock()
+		invNames := make([]string, 0, len(m.inventories))
+		for name := range m.inventories {
+			invNames = append(invNames, name)
+		}
+		slices.Sort(invNames)
+
+		for _, invName := range invNames {
+			inv := m.inventories[invName]
+			inv.mutex.RLock()
+			_, owns := inv.hosts[h.ID]
+			if owns {
+				for _, groupName := range h.Groups {
+					if grp, ok := inv.groups[groupName]; ok && grp.Vars != nil {
+						for k, v := range grp.Vars {
+							if !strings.HasPrefix(k, "_") {
+								merged[k] = v
+							}
+						}
+					}
+				}
+			}
+			inv.mutex.RUnlock()
+			if owns {
+				break
+			}
+		}
+		m.mutex.RUnlock()
+	}
+
+	for k, v := range h.Metadata {
+		if !strings.HasPrefix(k, "_") {
+			merged[k] = v
+		}
+	}
+	for k, v := range h.Vars {
+		merged[k] = v
+	}
+
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
 }
