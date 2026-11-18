@@ -165,3 +165,61 @@ func TestVariableSubstitutor_NestedReferenceErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestVariableSubstitutor_RegisterSecretsResolvesAndRedacts(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{"ghcr_pat": "SUPERSECRET123"})
+
+	res, err := vs.Substitute(map[string]any{"cmd": "echo '{{ secrets.ghcr_pat }}'"})
+	require.NoError(t, err)
+	assert.Equal(t, "echo 'SUPERSECRET123'", res["cmd"])
+
+	assert.Equal(t, "echo '<redacted:ghcr_pat>'", vs.RedactString("echo 'SUPERSECRET123'"))
+	assert.Equal(t, "untouched", vs.RedactString("untouched"), "non-secret text must pass through")
+}
+
+func TestVariableSubstitutor_SecretsPlanModePlaceholder(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{"ghcr_pat": "SUPERSECRET123"})
+	vs.SetPlanMode(true)
+
+	res, err := vs.Substitute(map[string]any{"cmd": "login {{ secrets.ghcr_pat }}"})
+	require.NoError(t, err)
+	assert.Equal(t, "login <redacted:ghcr_pat>", res["cmd"])
+}
+
+func TestVariableSubstitutor_SecretsPlanModeStillValidatesPath(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{"ghcr_pat": "x"})
+	vs.SetPlanMode(true)
+
+	_, err := vs.Substitute(map[string]any{"cmd": "{{ secrets.ghcr_typo }}"})
+	require.Error(t, err, "plan mode must still fail on a missing secret so typos surface early")
+	assert.Contains(t, err.Error(), "ghcr_typo")
+}
+
+func TestVariableSubstitutor_SecretsWholeNamespaceRejected(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{"ghcr_pat": "x"})
+
+	_, err := vs.Substitute(map[string]any{"cmd": "{{ secrets }}"})
+	require.Error(t, err, "a bare {{ secrets }} would dump every secret at once")
+}
+
+func TestVariableSubstitutor_RedactStringLongestValueFirst(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{"short": "secret", "long": "supersecret"})
+
+	out := vs.RedactString("prefix supersecret suffix")
+	assert.Equal(t, "prefix <redacted:long> suffix", out)
+}
+
+func TestVariableSubstitutor_RegisterSecretsMerges(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{"a": "1"})
+	vs.RegisterSecrets(map[string]any{"b": "2"})
+
+	res, err := vs.Substitute(map[string]any{"v": "{{ secrets.a }}{{ secrets.b }}"})
+	require.NoError(t, err)
+	assert.Equal(t, "12", res["v"])
+}

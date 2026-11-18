@@ -90,12 +90,17 @@ func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error)
 		keepAliveDuration = time.Duration(cfg.KeepAliveDuration) * time.Second
 	}
 
+	// Modules, connectors and the executor log through a redacting wrapper
+	// bound to the executor's secret registry, so no log call site can leak
+	// a registered secret value.
+	redactingLogger := logger.NewRedactingLogger(c.logger)
+
 	// Initialize connector managers
 	connManagers := make(map[connector.ConnectionType]connector.Manager)
 
 	// SSH Manager
 	connManagers[connector.ConnectionTypeSSH] = ssh.NewConnectionManagerWithConfigAndInteractive(
-		c.logger,
+		redactingLogger,
 		sshTimeout,
 		keepAliveDuration,
 		interactive,
@@ -103,14 +108,14 @@ func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error)
 
 	// WinRM Manager
 	connManagers[connector.ConnectionTypeWinRM] = winrm.NewConnectionManagerWithConfig(
-		c.logger,
+		redactingLogger,
 		sshTimeout,
 		keepAliveDuration,
 	)
 
 	// Local Manager
 	if !cfg.DisallowLocal {
-		connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(c.logger)
+		connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(redactingLogger)
 	}
 
 	// Create composite manager for modules
@@ -122,21 +127,21 @@ func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error)
 		name string
 		mod  module.Module
 	}{
-		{"debug", builtin.NewDebugModule(compositeManager, c.logger)},
-		{"file", builtin.NewFileModule(compositeManager, c.logger)},
-		{"edit", builtin.NewEditModule(compositeManager, c.logger)},
-		{"copy", builtin.NewCopyModule(compositeManager, c.logger)},
-		{"package", builtin.NewPackageModule(compositeManager, c.logger)},
-		{"service", builtin.NewServiceModule(compositeManager, c.logger)},
-		{"shell", builtin.NewShellModule(compositeManager, c.logger)},
-		{"transfer", builtin.NewTransferModule(compositeManager, c.logger)},
-		{"user", builtin.NewUserModule(compositeManager, c.logger)},
-		{"group", builtin.NewGroupModule(compositeManager, c.logger)},
-		{"cron", builtin.NewCronModule(compositeManager, c.logger)},
-		{"firewall", builtin.NewFirewallModule(compositeManager, c.logger)},
-		{"sysctl", builtin.NewSysctlModule(compositeManager, c.logger)},
-		{"hostname", builtin.NewHostnameModule(compositeManager, c.logger)},
-		{"reboot", builtin.NewRebootModule(compositeManager, c.logger)},
+		{"debug", builtin.NewDebugModule(compositeManager, redactingLogger)},
+		{"file", builtin.NewFileModule(compositeManager, redactingLogger)},
+		{"edit", builtin.NewEditModule(compositeManager, redactingLogger)},
+		{"copy", builtin.NewCopyModule(compositeManager, redactingLogger)},
+		{"package", builtin.NewPackageModule(compositeManager, redactingLogger)},
+		{"service", builtin.NewServiceModule(compositeManager, redactingLogger)},
+		{"shell", builtin.NewShellModule(compositeManager, redactingLogger)},
+		{"transfer", builtin.NewTransferModule(compositeManager, redactingLogger)},
+		{"user", builtin.NewUserModule(compositeManager, redactingLogger)},
+		{"group", builtin.NewGroupModule(compositeManager, redactingLogger)},
+		{"cron", builtin.NewCronModule(compositeManager, redactingLogger)},
+		{"firewall", builtin.NewFirewallModule(compositeManager, redactingLogger)},
+		{"sysctl", builtin.NewSysctlModule(compositeManager, redactingLogger)},
+		{"hostname", builtin.NewHostnameModule(compositeManager, redactingLogger)},
+		{"reboot", builtin.NewRebootModule(compositeManager, redactingLogger)},
 	}
 	for _, m := range builtinModules {
 		if err := registry.Register(m.name, m.mod); err != nil {
@@ -144,14 +149,19 @@ func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error)
 		}
 	}
 
-	return executor.New(
-		c.logger,
+	exec := executor.New(
+		redactingLogger,
 		c.invMgr,
 		registry,
 		connManagers,
 		cfg.MaxParallel,
 		cfg.DisallowLocal,
-	), nil
+	)
+
+	// Bind log redaction to the executor's secret registry.
+	redactingLogger.SetRedactor(exec.RedactString)
+
+	return exec, nil
 }
 
 // Config returns the configuration service

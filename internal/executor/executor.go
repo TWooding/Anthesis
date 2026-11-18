@@ -51,6 +51,10 @@ type Executor struct {
 	disallowLocal       bool
 	defaultAsUser       string
 	defaultEscalate     bool
+	// Merged per-host secrets, updated by registerHostSecrets under
+	// hostSecretsMutex and read via getHostSecrets.
+	hostSecretsScope map[string]map[string]any
+	hostSecretsMutex sync.RWMutex
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -149,6 +153,191 @@ func (e *Executor) CloseConnection(hostID string) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// RedactString masks registered secret values. The container binds the
+// modules' RedactingLogger to this so every log line is safe by construction.
+func (e *Executor) RedactString(s string) string {
+	return e.variableSubstitutor.RedactString(s)
+}
+
+// redactModuleResultPresentation masks registered secret values in every
+// string a module result carries at rest — messages, error text, changes,
+// diagnostics and details — before the result is stored, serialized or
+// registered for later steps. Raw secret values live only inside the
+// in-flight module config; registered results therefore carry placeholders
+// for any secret they happen to contain.
+func (e *Executor) redactModuleResultPresentation(res ModuleResult) ModuleResult {
+	res.Message = e.variableSubstitutor.RedactString(res.Message)
+	res.ErrorMessage = e.variableSubstitutor.RedactString(res.ErrorMessage)
+	if res.Error != nil {
+		res.Error = redactError(e.variableSubstitutor, res.Error)
+	}
+	if res.Diagnostic != nil {
+		res.Diagnostic = redactDeep(e.variableSubstitutor, res.Diagnostic)
+	}
+	if res.Details != nil {
+		res.Details, _ = redactDeep(e.variableSubstitutor, res.Details).(map[string]any)
+	}
+	for _, hr := range res.HostResults {
+		if applyRes, ok := hr.(*module.ApplyResult); ok {
+			applyRes.Message = e.variableSubstitutor.RedactString(applyRes.Message)
+			if len(applyRes.Changes) > 0 {
+				applyRes.Changes = e.variableSubstitutor.RedactStrings(applyRes.Changes)
+			}
+			if applyRes.Details != nil {
+				applyRes.Details, _ = redactDeep(e.variableSubstitutor, applyRes.Details).(map[string]any)
+			}
+		}
+	}
+	return res
+}
+
+type redactedExecError struct {
+	inner error
+	msg   string
+}
+
+func (e redactedExecError) Error() string { return e.msg }
+func (e redactedExecError) Unwrap() error { return e.inner }
+
+// redactError masks secret values in an error and in any *diagnostic.Diagnostic
+// in its unwrap chain while preserving errors.Is / errors.As behavior.
+func redactError(vs *VariableSubstitutor, err error) error {
+	if err == nil {
+		return nil
+	}
+	var diag *diagnostic.Diagnostic
+	if errors.As(err, &diag) && diag != nil {
+		diag.Message = vs.RedactString(diag.Message)
+		diag.Help = vs.RedactString(diag.Help)
+		diag.Notes = vs.RedactStrings(diag.Notes)
+		diag.SuggestedFixes = vs.RedactStrings(diag.SuggestedFixes)
+		diag.SimilarIssues = vs.RedactStrings(diag.SimilarIssues)
+		for k, val := range diag.DebugInfo {
+			diag.DebugInfo[k] = vs.RedactString(val)
+		}
+	}
+	redactedMsg := vs.RedactString(err.Error())
+	if redactedMsg == err.Error() {
+		return err
+	}
+	return redactedExecError{inner: err, msg: redactedMsg}
+}
+
+// redactDeep walks strings, maps, slices and DiagnosticData structs and masks
+// every registered secret value it finds.
+func redactDeep(vs *VariableSubstitutor, v any) any {
+	switch t := v.(type) {
+	case string:
+		return vs.RedactString(t)
+	case []string:
+		return vs.RedactStrings(t)
+	case map[string]string:
+		for k, s := range t {
+			t[k] = vs.RedactString(s)
+		}
+		return t
+	case map[string]any:
+		for k, s := range t {
+			t[k] = redactDeep(vs, s)
+		}
+		return t
+	case []any:
+		for i, s := range t {
+			t[i] = redactDeep(vs, s)
+		}
+		return t
+	case diagnostic.DiagnosticData:
+		t.Message = vs.RedactString(t.Message)
+		t.Help = vs.RedactString(t.Help)
+		t.Notes = vs.RedactStrings(t.Notes)
+		t.SuggestedFixes = vs.RedactStrings(t.SuggestedFixes)
+		t.SimilarIssues = vs.RedactStrings(t.SimilarIssues)
+		t.SourceSnippet = vs.RedactString(t.SourceSnippet)
+		for k, val := range t.DebugInfo {
+			t.DebugInfo[k] = vs.RedactString(val)
+		}
+		return t
+	case *diagnostic.DiagnosticData:
+		if t != nil {
+			redacted := redactDeep(vs, *t).(diagnostic.DiagnosticData)
+			*t = redacted
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+// registerHostSecrets merges each targeted host's inventory secrets into the
+// substitutor: values land in that host's isolated substitution scope and in
+// the redaction registry so every output sink masks them. Updates per-host
+// entries under hostSecretsMutex without wiping other hosts, so nested
+// playbooks and concurrent runs stay isolated.
+func (e *Executor) registerHostSecrets(hosts []*inventory.Host) error {
+	var firstErr error
+	for _, h := range hosts {
+		secrets, err := e.invMgr.SecretsForHost(h)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if len(secrets) > 0 {
+			e.variableSubstitutor.RegisterSecrets(secrets)
+		}
+		e.setHostSecrets(h.ID, secrets)
+	}
+	return firstErr
+}
+
+func (e *Executor) setHostSecrets(hostID string, secrets map[string]any) {
+	copied := make(map[string]any, len(secrets))
+	for k, v := range secrets {
+		copied[k] = v
+	}
+	e.hostSecretsMutex.Lock()
+	if e.hostSecretsScope == nil {
+		e.hostSecretsScope = make(map[string]map[string]any)
+	}
+	e.hostSecretsScope[hostID] = copied
+	e.hostSecretsMutex.Unlock()
+}
+
+func (e *Executor) getHostSecrets(hostID string) map[string]any {
+	e.hostSecretsMutex.RLock()
+	secrets, ok := e.hostSecretsScope[hostID]
+	e.hostSecretsMutex.RUnlock()
+	if !ok || secrets == nil {
+		return map[string]any{}
+	}
+	return secrets
+}
+
+func (e *Executor) buildHostScope(hostID string) map[string]any {
+	hostScope := make(map[string]any)
+
+	factsVarName := fmt.Sprintf("host_%s_facts", hostID)
+	if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
+		hostScope["facts"] = facts
+	}
+
+	varsVarName := fmt.Sprintf("host_%s_vars", hostID)
+	if varsVal, ok := e.variableSubstitutor.GetVariable(varsVarName); ok {
+		if varsMap, ok := varsVal.(map[string]any); ok {
+			for k, v := range varsMap {
+				hostScope[k] = v
+			}
+		}
+	}
+
+	// Always bind the host's own secrets map (even when empty) so lookup
+	// never falls back to another host's secrets in the global map and no
+	// registered variable named "secrets" can shadow it.
+	hostScope[secretsNamespace] = e.getHostSecrets(hostID)
+	return hostScope
 }
 
 // hostSemaphore returns the semaphore bounding per-host concurrency for a
@@ -250,6 +439,13 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		return nil, err
 	}
 
+	// Register inventory secrets: values resolve into {{ secrets.<name> }}
+	// and are masked at every output sink. A broken secrets_file aborts.
+	if err := e.registerHostSecrets(hosts); err != nil {
+		e.logger.Error("Failed to load host secrets", "playbook", pb.Metadata.Name, "error", err)
+		return nil, err
+	}
+
 	// Collect system facts for hosts to resolve variables in plan
 	// We ignore the ModuleResult as we only want the side effect of registering facts
 	_, _ = e.collectFactsForHosts(ctx, pb, hosts)
@@ -299,14 +495,10 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 		for _, host := range hosts {
 			// Prepare host-specific variables
-			hostScope := make(map[string]any)
-			factsVarName := fmt.Sprintf("host_%s_facts", host.ID)
-			if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
-				hostScope["facts"] = facts
-			}
+			hostScope := e.buildHostScope(host.ID)
 
-			// Substitute variables in config using host scope
-			substitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
+			// Substitute variables in config using host scope in plan mode
+			substitutedConfig, err := e.variableSubstitutor.SubstituteWithScopeAndPlanMode(moduleConfig.Config, hostScope, true)
 			if err != nil {
 				// At plan time, register variables from previous steps may not
 				// be available yet (they're set during apply). Log a warning
@@ -344,7 +536,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			if err := mod.Validate(config); err != nil {
 				e.logger.Error("Failed to validate module configuration during planning", "module", moduleConfig.Module, "host", host.ID, "error", err)
 				hostPlans[host.ID] = HostPlan{
-					Error: err,
+					Error: redactError(e.variableSubstitutor, err),
 				}
 				continue
 			}
@@ -354,13 +546,13 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			if err != nil {
 				e.logger.Error("Failed to plan module", "module", moduleConfig.Module, "host", host.ID, "error", err)
 				hostPlans[host.ID] = HostPlan{
-					Error: err,
+					Error: redactError(e.variableSubstitutor, err),
 				}
 				continue
 			}
 
 			hostPlans[host.ID] = HostPlan{
-				Changes:    modulePlan.Changes,
+				Changes:    e.variableSubstitutor.RedactStrings(modulePlan.Changes),
 				WillChange: modulePlan.WillChange,
 			}
 		}
@@ -398,6 +590,13 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 			return result, err
 		}
 		e.logger.Error("Failed to resolve targets", "playbook", pb.Metadata.Name, "error", err)
+		return result, err
+	}
+
+	// Register inventory secrets: values resolve into {{ secrets.<name> }}
+	// and are masked at every output sink. A broken secrets_file aborts.
+	if err := e.registerHostSecrets(hosts); err != nil {
+		e.logger.Error("Failed to load host secrets", "playbook", pb.Metadata.Name, "error", err)
 		return result, err
 	}
 
@@ -1088,7 +1287,7 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 			hostsForStep = filteredHosts
 		}
 
-		moduleResult := e.executeModule(ctx, pb, step, hostsForStep)
+		moduleResult := e.redactModuleResultPresentation(e.executeModule(ctx, pb, step, hostsForStep))
 		result.Results = append(result.Results, moduleResult)
 
 		// Filter out failed hosts
@@ -1270,8 +1469,9 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 
 	// Special case for localhost debug modules - run without SSH
 	if len(hosts) == 1 && hosts[0].ID == "localhost" && moduleConfig.Module == "debug" {
-		// Substitute variables for localhost
-		substitutedConfig, err := e.variableSubstitutor.Substitute(moduleConfig.Config)
+		// Substitute variables for localhost using its isolated host scope
+		hostScope := e.buildHostScope(hosts[0].ID)
+		substitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
 		if err != nil {
 			e.logger.Error("Variable substitution failed for localhost", "step", stepName, "error", err)
 			diag, ok := diagnostic.As(err)
@@ -1385,23 +1585,7 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 			}
 
 			// Prepare host-specific variables
-			hostScope := make(map[string]any)
-
-			// Look for this host's facts in global variables
-			factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
-			if facts, ok := e.variableSubstitutor.GetVariable(factsVarName); ok {
-				hostScope["facts"] = facts
-			}
-
-			// Inject host-specific vars into substitution scope
-			varsVarName := fmt.Sprintf("host_%s_vars", h.ID)
-			if varsVal, ok := e.variableSubstitutor.GetVariable(varsVarName); ok {
-				if varsMap, ok := varsVal.(map[string]any); ok {
-					for k, v := range varsMap {
-						hostScope[k] = v
-					}
-				}
-			}
+			hostScope := e.buildHostScope(h.ID)
 
 			// Substitute variables in config using host scope
 			hostSubstitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)

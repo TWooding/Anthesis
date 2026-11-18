@@ -81,6 +81,19 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 		}
 	}
 
+	if err := e.registerHostSecrets(childHosts); err != nil {
+		e.logger.Error("Failed to load host secrets for nested playbook", "step", stepName, "playbook", childPb.Metadata.Name, "error", err)
+		return ModuleResult{
+			StepName:     stepName,
+			ModuleName:   "playbook",
+			Success:      false,
+			Error:        err,
+			ErrorMessage: err.Error(),
+			Message:      fmt.Sprintf("Failed to load host secrets for nested playbook: %v", err),
+			Duration:     time.Since(startTime),
+		}
+	}
+
 	// Collect facts since targets might be entirely different from the parent
 	successfulChildHosts, factsResult := e.collectFactsForHosts(ctx, childPb, childHosts)
 	if len(factsResult.FailedHosts) > 0 {
