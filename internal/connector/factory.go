@@ -168,7 +168,7 @@ func (c *LocalConnection) copyDir(ctx context.Context, src, dest string, mode os
 
 // ExecuteCommand executes a command locally
 func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*CommandResult, error) {
-	return c.executeWithStdin(ctx, command, nil)
+	return c.executeWithStdin(ctx, command, StdinFromContext(ctx))
 }
 
 func (c *LocalConnection) executeWithStdin(ctx context.Context, command string, stdin []byte) (*CommandResult, error) {
@@ -240,8 +240,10 @@ func (c *LocalConnection) ExecuteEscalatedCommand(ctx context.Context, command s
 		if config.Password != "" {
 			// Password goes over stdin, never into argv: the command line of
 			// `sh -c` is readable by every local user via /proc/<pid>/cmdline
-			// and ps, and it would also land in the debug log.
-			return c.executeWithStdin(ctx, "sudo -S -p '' "+command, []byte(config.Password+"\n"))
+			// and ps, and it would also land in the debug log. Any command
+			// stdin payload follows the password line.
+			stdin := append([]byte(config.Password+"\n"), StdinFromContext(ctx)...)
+			return c.executeWithStdin(ctx, "sudo -S -p '' "+command, stdin)
 		}
 		escalatedCommand = fmt.Sprintf("sudo %s", command)
 	case "su":

@@ -19,12 +19,16 @@ type recordingConn struct {
 	commands    []string
 	escCommands []string
 	escalated   []connector.EscalationConfig
+	lastStdin   []byte
 }
 
 func (c *recordingConn) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.commands = append(c.commands, command)
+	if stdin := connector.StdinFromContext(ctx); len(stdin) > 0 {
+		c.lastStdin = append([]byte(nil), stdin...)
+	}
 	if command == "uname -s" {
 		return &connector.CommandResult{ExitCode: 0, Stdout: "Linux"}, nil
 	}
@@ -127,4 +131,42 @@ func TestShellApply_ForbiddenRunsPlain(t *testing.T) {
 
 	assert.Empty(t, conn.escalated, "as: none must not escalate")
 	assert.NotEmpty(t, conn.commands)
+}
+
+func TestShellApply_EnvironmentDeliveredViaStdinNotArgv(t *testing.T) {
+	s, conn := newShellTestModule(t)
+
+	res, err := s.Apply(context.Background(), map[string]any{
+		"_host":           "web1",
+		"_host_os_family": "Linux",
+		"command":         `printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin`,
+		"environment": map[string]any{
+			"GHCR_PAT":  "SUPERSECRET123",
+			"GHCR_USER": "dockeruser",
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+
+	require.Len(t, conn.commands, 1)
+	executedCmd := conn.commands[0]
+	// Secret values must NEVER appear in the command string (argv / ps).
+	assert.NotContains(t, executedCmd, "SUPERSECRET123")
+	assert.NotContains(t, executedCmd, "dockeruser")
+	assert.Contains(t, executedCmd, "IFS= read -r GHCR_PAT && export GHCR_PAT && IFS= read -r GHCR_USER && export GHCR_USER")
+	assert.Equal(t, "SUPERSECRET123\ndockeruser\n", string(conn.lastStdin))
+}
+
+func TestShellValidate_RejectsInvalidEnvironmentKey(t *testing.T) {
+	s, _ := newShellTestModule(t)
+
+	err := s.Validate(map[string]any{
+		"_host":   "web1",
+		"command": "echo hi",
+		"environment": map[string]any{
+			"BAD-KEY; rm -rf /": "val",
+		},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid environment variable name")
 }

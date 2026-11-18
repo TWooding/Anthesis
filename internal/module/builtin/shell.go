@@ -5,13 +5,13 @@ import (
 
 	"context"
 	"fmt"
-	"sort"
-	"strings"
-
 	"github.com/twooding/anthesis/internal/condition"
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/diagnostic"
 	"github.com/twooding/anthesis/internal/logger"
+	"runtime"
+	"sort"
+	"strings"
 )
 
 // ShellModule handles shell command execution on remote hosts
@@ -87,6 +87,15 @@ func (s *ShellModule) Validate(config any) error {
 		}
 	}
 
+	if envMap, err := module.ParseOptionalStringMapField("shell", cfg, "environment"); err != nil {
+		return err
+	} else {
+		for k := range envMap {
+			if !isValidEnvKey(k) {
+				return diagnostic.ModuleValidationError("shell", fmt.Sprintf("invalid environment variable name %q", k))
+			}
+		}
+	}
 	return nil
 }
 
@@ -112,9 +121,14 @@ func (s *ShellModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 		changes = append(changes, fmt.Sprintf("Report changed when: %s", cfg.ChangedWhen))
 	}
 	if len(cfg.Environment) > 0 {
-		envStrs := make([]string, 0, len(cfg.Environment))
-		for k, v := range cfg.Environment {
-			envStrs = append(envStrs, fmt.Sprintf("%s=%s", k, v))
+		envKeys := make([]string, 0, len(cfg.Environment))
+		for k := range cfg.Environment {
+			envKeys = append(envKeys, k)
+		}
+		sort.Strings(envKeys)
+		envStrs := make([]string, 0, len(envKeys))
+		for _, k := range envKeys {
+			envStrs = append(envStrs, fmt.Sprintf("%s=%s", k, cfg.Environment[k]))
 		}
 		changes = append(changes, fmt.Sprintf("Environment: %s", strings.Join(envStrs, ", ")))
 	}
@@ -147,22 +161,47 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 
 	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostCtx.HostID)
 
-	// First, attach environment variables to the core command
+	// Handle directory changes first, then prepend the stdin-backed
+	// environment reader so secret values travel over stdin rather than
+	// appearing in the remote shell's argv (/proc/<pid>/cmdline and ps).
 	cmd := cfg.Command
-	if len(cfg.Environment) > 0 {
-		envParts := make([]string, 0, len(cfg.Environment))
-		for k, v := range cfg.Environment {
-			envParts = append(envParts, fmt.Sprintf("%s=%s", k, shellQuote(v)))
-		}
-		envStr := strings.Join(envParts, " ")
-		cmd = fmt.Sprintf("%s %s", envStr, cmd)
-	}
-
-	// Then, handle directory changes
 	if cfg.Chdir != "" {
 		cmd = fmt.Sprintf("cd %s && %s", shellQuote(cfg.Chdir), cmd)
 	} else if targetUser != "" {
-		cmd = fmt.Sprintf("cd ~%s 2>/dev/null || cd && %s", targetUser, cmd)
+		cmd = fmt.Sprintf("(cd ~%s 2>/dev/null || cd) && %s", targetUser, cmd)
+	}
+
+	execCtx := ctx
+	if len(cfg.Environment) > 0 {
+		envKeys := make([]string, 0, len(cfg.Environment))
+		for k := range cfg.Environment {
+			envKeys = append(envKeys, k)
+		}
+		sort.Strings(envKeys)
+
+		var stdinBuf strings.Builder
+		if isWindowsShellTarget(config, hostCtx.Connection) {
+			readParts := make([]string, 0, len(envKeys))
+			for _, k := range envKeys {
+				v := strings.ReplaceAll(cfg.Environment[k], "\r", "")
+				v = strings.ReplaceAll(v, "\n", "")
+				stdinBuf.WriteString(v)
+				stdinBuf.WriteByte('\n')
+				readParts = append(readParts, fmt.Sprintf("$env:%s = [Console]::In.ReadLine()", k))
+			}
+			cmd = fmt.Sprintf("%s; %s", strings.Join(readParts, "; "), cmd)
+		} else {
+			readParts := make([]string, 0, len(envKeys))
+			for _, k := range envKeys {
+				v := strings.ReplaceAll(cfg.Environment[k], "\r", "")
+				v = strings.ReplaceAll(v, "\n", "")
+				stdinBuf.WriteString(v)
+				stdinBuf.WriteByte('\n')
+				readParts = append(readParts, fmt.Sprintf("IFS= read -r %s && export %s", k, k))
+			}
+			cmd = fmt.Sprintf("%s && %s", strings.Join(readParts, " && "), cmd)
+		}
+		execCtx = connector.WithStdin(ctx, []byte(stdinBuf.String()))
 	}
 
 	// Execute the command using the connection
@@ -197,7 +236,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		escalationCfg.User = targetUser
 
 		s.logger.Debug("Executing command with escalation", "command", logCommand, "user", targetUser)
-		result, err = hostCtx.Connection.ExecuteEscalatedCommand(ctx, cmd, escalationCfg)
+		result, err = hostCtx.Connection.ExecuteEscalatedCommand(execCtx, cmd, escalationCfg)
 	} else {
 		if cfg.Shell != "" {
 			escapedCmd := strings.ReplaceAll(cmd, "'", "'\\''")
@@ -206,7 +245,7 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		}
 
 		s.logger.Debug("Executing command", "command", logCommand)
-		result, err = hostCtx.Connection.ExecuteCommand(ctx, cmd)
+		result, err = hostCtx.Connection.ExecuteCommand(execCtx, cmd)
 	}
 	if err != nil {
 		s.logger.Error("Command execution failed", "command", logCommand, "error", err)
@@ -300,10 +339,44 @@ func (s *ShellModule) parseConfig(config any) (*ShellConfig, error) {
 		return nil, err
 	}
 
-
 	if cfg.Environment, err = module.ParseOptionalStringMapField("shell", cfgMap, "environment"); err != nil {
 		return nil, err
 	}
+	for k := range cfg.Environment {
+		if !isValidEnvKey(k) {
+			return nil, diagnostic.ModuleValidationError("shell", fmt.Sprintf("invalid environment variable name %q", k))
+		}
+	}
 
 	return cfg, nil
+}
+
+func isValidEnvKey(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i, r := range k {
+		if i == 0 {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && r != '_' {
+				return false
+			}
+		} else {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isWindowsShellTarget(config any, conn connector.Connection) bool {
+	if cfgMap, ok := config.(map[string]any); ok {
+		if osFamily, ok := cfgMap["_host_os_family"].(string); ok && osFamily != "" {
+			return strings.EqualFold(osFamily, "windows")
+		}
+	}
+	if _, isLocal := conn.(*connector.LocalConnection); isLocal && runtime.GOOS == "windows" {
+		return true
+	}
+	return false
 }

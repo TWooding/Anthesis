@@ -341,7 +341,7 @@ func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *
 
 // ExecuteCommand executes a command on the remote host
 func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*connector.CommandResult, error) {
-	return c.executeCommandWithStdin(ctx, command, nil)
+	return c.executeCommandWithStdin(ctx, command, connector.StdinFromContext(ctx))
 }
 
 func (c *Connection) executeCommandWithStdin(ctx context.Context, command string, stdin []byte) (*connector.CommandResult, error) {
@@ -573,7 +573,8 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 			c.mutex.Unlock()
 			if config.Password != "" {
 				escalatedCmd := fmt.Sprintf("%s -S -p '' %s", sudoCmd, command)
-				return c.executeCommandWithStdin(ctx, escalatedCmd, []byte(config.Password+"\n"))
+				stdin := append([]byte(config.Password+"\n"), connector.StdinFromContext(ctx)...)
+				return c.executeCommandWithStdin(ctx, escalatedCmd, stdin)
 			}
 		}
 
@@ -581,7 +582,7 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 	}
 
 	if !checked {
-		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		checkCtx, cancel := context.WithTimeout(connector.WithStdin(ctx, nil), 10*time.Second)
 		// Run check
 		res, err := c.ExecuteCommand(checkCtx, fmt.Sprintf("%s -n true 2>/dev/null && echo 'capable' || echo 'incapable'", sudoCmd))
 		cancel()
@@ -607,8 +608,9 @@ func (c *Connection) ExecuteEscalatedCommand(ctx context.Context, command string
 
 	escalatedCmd := fmt.Sprintf("%s -S -p '' %s", sudoCmd, command)
 
-	// Execute with password provided via stdin
-	return c.executeCommandWithStdin(ctx, escalatedCmd, []byte(config.Password+"\n"))
+	// Execute with password (and any command stdin payload) provided via stdin
+	stdin := append([]byte(config.Password+"\n"), connector.StdinFromContext(ctx)...)
+	return c.executeCommandWithStdin(ctx, escalatedCmd, stdin)
 }
 
 func requiresSudoPassword(res *connector.CommandResult) bool {

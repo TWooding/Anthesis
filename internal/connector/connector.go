@@ -80,6 +80,28 @@ func checkEscalationForbidden(ctx context.Context) error {
 	return nil
 }
 
+type stdinContextKey struct{}
+
+// WithStdin attaches stdin bytes to ctx for the next ExecuteCommand or
+// ExecuteEscalatedCommand call. Used to deliver secrets (such as shell
+// environment variables) over stdin rather than argv so they never appear in
+// /proc/<pid>/cmdline or ps on the target host.
+func WithStdin(ctx context.Context, stdin []byte) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, stdinContextKey{}, stdin)
+}
+
+// StdinFromContext returns any stdin payload attached to ctx by WithStdin.
+func StdinFromContext(ctx context.Context) []byte {
+	if ctx == nil {
+		return nil
+	}
+	b, _ := ctx.Value(stdinContextKey{}).([]byte)
+	return b
+}
+
 // Connection represents a connection to a remote host
 // This interface abstracts away the underlying protocol (SSH, WinRM, etc.)
 type Connection interface {
