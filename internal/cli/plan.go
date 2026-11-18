@@ -51,5 +51,21 @@ func runPlan(ctx context.Context, playbookPath string) error {
 	// Output plan to stdout strictly
 	fmt.Println(plan.String())
 
+	var planFailures int
+	var firstPlanErr error
+	for _, mod := range plan.Modules {
+		for hostID, hp := range mod.HostPlans {
+			if hp.Error != nil {
+				planFailures++
+				if firstPlanErr == nil {
+					firstPlanErr = fmt.Errorf("step '%s' on host '%s': %w", mod.Name, hostID, hp.Error)
+				}
+			}
+		}
+	}
+	if planFailures > 0 {
+		return fmt.Errorf("execution plan failed with %d host error(s): %w", planFailures, firstPlanErr)
+	}
+
 	return nil
 }

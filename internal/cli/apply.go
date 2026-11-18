@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/spf13/cobra"
 )
@@ -51,6 +52,11 @@ func runApply(ctx context.Context, playbookPath string) error {
 	if err != nil {
 		log.Error("Playbook execution failed", "error", err, "changed", result.Changed, "failed", result.Failed)
 		return err
+	}
+	if !result.Success || result.Failed > 0 {
+		applyErr := fmt.Errorf("playbook '%s' failed on %d host(s) (ok=%d, changed=%d, failed=%d)", pb.Metadata.Name, result.Failed, result.OK, result.Changed, result.Failed)
+		log.Error("Playbook execution failed", "ok", result.OK, "changed", result.Changed, "failed", result.Failed, "duration", result.Duration)
+		return applyErr
 	}
 	log.Info("Playbook applied successfully", "ok", result.OK, "changed", result.Changed, "failed", result.Failed, "duration", result.Duration)
 

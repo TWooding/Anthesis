@@ -76,8 +76,17 @@ func runInventoriesValidate(cmd *cobra.Command, inventoryName string) error {
 
 	names := invMgr.ListInventories()
 	if len(names) == 0 {
+		if inventoryName != "" {
+			return diagnostic.InventoryNotFoundError(inventoryName)
+		}
 		fmt.Println("No inventories loaded.")
 		return nil
+	}
+
+	if inventoryName != "" {
+		if _, exists := invMgr.GetInventory(inventoryName); !exists {
+			return diagnostic.InventoryNotFoundError(inventoryName)
+		}
 	}
 
 	foundErr := false

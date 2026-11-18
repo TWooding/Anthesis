@@ -62,12 +62,13 @@ func (c *Container) Initialize(cfgFile string, verbose bool, inventoriesFile str
 		if err := c.invMgr.LoadInventoriesFromFile(cfg.InventoriesFile); err != nil {
 			if diag, ok := diagnostic.As(err); ok {
 				c.logger.PrintDiagnostic(diag)
+				return diag
 			}
-			c.logger.Warn("Failed to load inventories file", "file", cfg.InventoriesFile, "error", err)
-		} else {
-			inventoryNames := c.invMgr.ListInventories()
-			c.logger.Debug("Loaded inventories", "count", len(inventoryNames), "inventories", inventoryNames)
+			c.logger.Error("Failed to load inventories file", "file", cfg.InventoriesFile, "error", err)
+			return err
 		}
+		inventoryNames := c.invMgr.ListInventories()
+		c.logger.Debug("Loaded inventories", "count", len(inventoryNames), "inventories", inventoryNames)
 	}
 
 	// Initialize default executor (interactive for CLI)
