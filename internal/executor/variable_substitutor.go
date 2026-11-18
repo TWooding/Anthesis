@@ -88,23 +88,57 @@ func (vs *VariableSubstitutor) RegisterSecrets(secrets map[string]any) {
 	sort.Strings(names)
 
 	for _, name := range names {
-		value := secrets[name]
-		s := fmt.Sprintf("%v", value)
-		// Never add empty or whitespace-only values to the redaction set:
-		// replacing " " or "\n" would corrupt every log line.
-		if strings.TrimSpace(s) == "" {
-			continue
-		}
-		if len(s) < 6 {
-			vs.logger.Warn("Registered secret value is very short and may cause collateral substring redaction in logs", "name", name, "length", len(s))
-		}
-		redactions[s] = name
+		vs.collectSecretRedactions(redactions, name, secrets[name])
 	}
 	vs.secretStrings.Store(redactions)
 	vs.mutex.Unlock()
 
 	for _, name := range names {
 		vs.logger.Debug("Registered secret", "name", name)
+	}
+}
+
+// collectSecretRedactions recursively registers leaf secret values (including
+// nested maps and slices) under their dotted path so `{{ secrets.a.b }}` is
+// masked everywhere.
+func (vs *VariableSubstitutor) collectSecretRedactions(redactions map[string]string, path string, value any) {
+	if value == nil {
+		return
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			vs.collectSecretRedactions(redactions, path+"."+k, v[k])
+		}
+	case map[string]string:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			vs.collectSecretRedactions(redactions, path+"."+k, v[k])
+		}
+	case []any:
+		for i, item := range v {
+			vs.collectSecretRedactions(redactions, fmt.Sprintf("%s[%d]", path, i), item)
+		}
+	default:
+		s := fmt.Sprintf("%v", v)
+		// Never add empty or whitespace-only values to the redaction set:
+		// replacing " " or "\n" would corrupt every log line.
+		if strings.TrimSpace(s) == "" {
+			return
+		}
+		if len(s) < 6 {
+			vs.logger.Warn("Registered secret value is very short and may cause collateral substring redaction in logs", "name", path, "length", len(s))
+		}
+		redactions[s] = path
 	}
 }
 
@@ -181,6 +215,21 @@ func (vs *VariableSubstitutor) SubstituteWithScopeAndPlanMode(config map[string]
 	return vs.substituteWithMaps(config, vs.getSnapshot(), scope, planMode || vs.planMode.Load())
 }
 
+// SubstituteAny substitutes variables in an arbitrary value (string, map, or slice),
+// preserving native types for standalone "{{ expr }}" expressions.
+func (vs *VariableSubstitutor) SubstituteAny(value any, scope map[string]any, planMode bool) (any, error) {
+	return vs.substituteValue(value, vs.getSnapshot(), scope, planMode || vs.planMode.Load())
+}
+
+// SubstituteText substitutes variables in a string and coerces the result to string.
+func (vs *VariableSubstitutor) SubstituteText(s string, scope map[string]any, planMode bool) (string, error) {
+	val, err := vs.substituteValue(s, vs.getSnapshot(), scope, planMode || vs.planMode.Load())
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%v", val), nil
+}
+
 func (vs *VariableSubstitutor) getSnapshot() map[string]any {
 	v, _ := vs.snapshot.Load().(map[string]any)
 	if v == nil {
@@ -188,7 +237,6 @@ func (vs *VariableSubstitutor) getSnapshot() map[string]any {
 	}
 	return v
 }
-
 // substituteWithMaps substitutes variables using global variables and optional scoped overrides.
 func (vs *VariableSubstitutor) substituteWithMaps(config map[string]any, globals map[string]any, scope map[string]any, planMode bool) (map[string]any, error) {
 	result := make(map[string]any, len(config))
@@ -206,6 +254,9 @@ func (vs *VariableSubstitutor) substituteWithMaps(config map[string]any, globals
 func (vs *VariableSubstitutor) substituteValue(value any, globals map[string]any, scope map[string]any, planMode bool) (any, error) {
 	switch v := value.(type) {
 	case string:
+		if exactExpr, ok := extractExactPlaceholder(v); ok {
+			return vs.resolveVariableAny(exactExpr, globals, scope, planMode)
+		}
 		return vs.substituteString(v, globals, scope, planMode)
 	case map[string]any:
 		substituted, err := vs.substituteWithMaps(v, globals, scope, planMode)
@@ -285,41 +336,131 @@ func (vs *VariableSubstitutor) substituteString(s string, globals map[string]any
 	return b.String(), nil
 }
 
-// resolveVariable resolves a variable reference such as "var", "var.field" or a
-// nested path like "facts.tags.env". The reserved "secrets" namespace rejects
-// whole-namespace references and, in plan mode, resolves to placeholders.
+// extractExactPlaceholder returns (expr, true) when s is a standalone "{{ expr }}"
+// with no surrounding text or additional "{{ ... }}" blocks.
+func extractExactPlaceholder(s string) (string, bool) {
+	if !strings.HasPrefix(s, "{{") || !strings.HasSuffix(s, "}}") {
+		return "", false
+	}
+	inner := s[2 : len(s)-2]
+	if strings.Contains(inner, "{{") || strings.Contains(inner, "}}") {
+		return "", false
+	}
+	return strings.TrimSpace(inner), true
+}
+
+// ParseDefaultFilter splits "var.path | default('fallback')" into (varPath, fallback, hasDefault, err).
+func ParseDefaultFilter(expr string) (string, any, bool, error) {
+	idx := strings.Index(expr, "|")
+	if idx == -1 {
+		return strings.TrimSpace(expr), nil, false, nil
+	}
+	varPart := strings.TrimSpace(expr[:idx])
+	filterPart := strings.TrimSpace(expr[idx+1:])
+	if varPart == "" {
+		return "", nil, false, diagnostic.VariableReferenceInvalidError(expr)
+	}
+	if !strings.HasPrefix(filterPart, "default(") || !strings.HasSuffix(filterPart, ")") {
+		return "", nil, false, diagnostic.NewError(diagnostic.ErrCodeExecutionVariable, fmt.Sprintf("unsupported template filter in '{{ %s }}'", expr)).
+			WithHelp("Only the '| default(...)' filter is supported (e.g. \"{{ state | default('present') }}\").")
+	}
+	argStr := strings.TrimSpace(filterPart[len("default(") : len(filterPart)-1])
+	if len(argStr) >= 2 && ((argStr[0] == '\'' && argStr[len(argStr)-1] == '\'') || (argStr[0] == '"' && argStr[len(argStr)-1] == '"')) {
+		return varPart, argStr[1 : len(argStr)-1], true, nil
+	}
+	switch argStr {
+	case "true":
+		return varPart, true, true, nil
+	case "false":
+		return varPart, false, true, nil
+	case "null", "nil", "":
+		return varPart, "", true, nil
+	}
+	// Check integer / float fallback
+	if argStr != "" {
+		var intVal int
+		if _, err := fmt.Sscanf(argStr, "%d", &intVal); err == nil && fmt.Sprintf("%d", intVal) == argStr {
+			return varPart, intVal, true, nil
+		}
+	}
+	return varPart, argStr, true, nil
+}
+
+// resolveVariable resolves a variable reference to a string for interpolation inside larger strings.
 func (vs *VariableSubstitutor) resolveVariable(varRef string, globals map[string]any, scope map[string]any, planMode bool) (string, error) {
+	val, err := vs.resolveVariableAny(varRef, globals, scope, planMode)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%v", val), nil
+}
+
+// resolveVariableAny resolves a variable reference (optionally with `| default(...)`)
+// and preserves its underlying Go type.
+func (vs *VariableSubstitutor) resolveVariableAny(rawExpr string, globals map[string]any, scope map[string]any, planMode bool) (any, error) {
+	varRef, defaultVal, hasDefault, err := ParseDefaultFilter(rawExpr)
+	if err != nil {
+		return nil, err
+	}
+	if varRef == "" {
+		return nil, diagnostic.VariableReferenceInvalidError(rawExpr)
+	}
+
 	varName, path, hasField := strings.Cut(varRef, ".")
+	if varName == "" {
+		return nil, diagnostic.VariableReferenceInvalidError(varRef)
+	}
 
 	if varName == secretsNamespace {
 		// A bare {{ secrets }} would dump every secret at once.
 		if !hasField {
-			return "", diagnostic.VariableReferenceInvalidError(varRef)
+			return nil, diagnostic.VariableReferenceInvalidError(varRef)
+		}
+		val, lookupErr := vs.lookupNested(secretsNamespace, path, globals, scope)
+		if lookupErr != nil {
+			if hasDefault {
+				return defaultVal, nil
+			}
+			return nil, lookupErr
+		}
+		// Reject resolving an entire nested map of secrets at once.
+		if _, isMap := val.(map[string]any); isMap {
+			return nil, diagnostic.VariableReferenceInvalidError(varRef)
 		}
 		if planMode {
-			// The path must still exist so typos fail in plan mode, but
-			// the value never leaves this process.
-			if _, err := vs.lookupNested(secretsNamespace, path, globals, scope); err != nil {
-				return "", err
-			}
 			return "<redacted:" + path + ">", nil
 		}
+		return val, nil
 	}
 
 	if !hasField {
 		val, exists := vs.lookupValue(varName, globals, scope)
-		if !exists {
-			return "", diagnostic.VariableNotFoundError(varRef, "variable substitution")
+		if !exists || val == nil {
+			if hasDefault {
+				return defaultVal, nil
+			}
+			return nil, diagnostic.VariableNotFoundError(varRef, "variable substitution")
 		}
-		return fmt.Sprintf("%v", val), nil
+		if strVal, ok := val.(string); ok && strVal == "" && hasDefault {
+			return defaultVal, nil
+		}
+		return val, nil
 	}
 
 	current, err := vs.lookupNested(varName, path, globals, scope)
 	if err != nil {
-		return "", err
+		if hasDefault {
+			if diag, diagOk := diagnostic.As(err); diagOk && diag.Code == diagnostic.ErrCodeVariableNotFound {
+				return defaultVal, nil
+			}
+		}
+		return nil, err
+	}
+	if current == nil && hasDefault {
+		return defaultVal, nil
 	}
 
-	return fmt.Sprintf("%v", current), nil
+	return current, nil
 }
 
 // lookupNested walks a dotted path from a root variable and returns the

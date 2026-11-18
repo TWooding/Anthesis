@@ -2,15 +2,18 @@ package executor
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"runtime"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/winrm"
 )
 
 // FactsCollector collects system information from hosts
@@ -246,31 +249,50 @@ cat /etc/os-release 2>/dev/null
 }
 
 // collectWindowsFacts gathers facts specific to Windows systems
-func (fc *FactsCollector) collectWindowsFacts(ctx context.Context, facts *SystemFacts, conn connector.Connection) (*SystemFacts, error) {
-	script := `
-$os = "Windows"
-$osVersionInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-if ($osVersionInfo) {
-    if ($osVersionInfo.Caption) { $os = ($osVersionInfo.Caption -replace 'Microsoft ','') }
-} else {
-    $osVersionInfo = ver
+func encodeFactsPowerShell(script string) string {
+	wrapped := "$ProgressPreference = 'SilentlyContinue'; " + script
+	u16 := utf16.Encode([]rune(wrapped))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		buf[i*2] = byte(v)
+		buf[i*2+1] = byte(v >> 8)
+	}
+	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(buf)
 }
+
+// collectWindowsFacts gathers facts specific to Windows systems.
+// Notice `facts.OS` is standardized to `"Windows"` (matching documented
+// `when: "facts.os == 'Windows'"` just like `"Linux"` and `"Darwin"`), while
+// the full OS edition/caption is stored in `facts.OSVersion`.
+func (fc *FactsCollector) collectWindowsFacts(ctx context.Context, facts *SystemFacts, conn connector.Connection) (*SystemFacts, error) {
+	facts.OS = "Windows"
+	facts.OSFamily = "Windows"
+
+	script := `
+$osVersionInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
 $hostname = hostname
-$osVersion = if ($osVersionInfo.Caption) { $osVersionInfo.Caption } else { $osVersionInfo }
+$osVersion = if ($osVersionInfo -and $osVersionInfo.Caption) { [string]$osVersionInfo.Caption } else { [string](cmd /c ver) }
 $arch = $env:PROCESSOR_ARCHITECTURE
 $nproc = $env:NUMBER_OF_PROCESSORS
-$mem = [Math]::Round((Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2).ToString() + ' GB'
-$disk = [Math]::Round(((Get-PSDrive C).Used + (Get-PSDrive C).Free) / 1GB, 2).ToString() + ' GB'
+$mem = [Math]::Round((Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2).ToString() + ' GB'
+$disk = [Math]::Round(((Get-PSDrive C -ErrorAction SilentlyContinue).Used + (Get-PSDrive C -ErrorAction SilentlyContinue).Free) / 1GB, 2).ToString() + ' GB'
+$ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1 -ExpandProperty IPAddress)
 
-Write-Output "OS=$os"
-Write-Output "HOSTNAME=$hostname"
-Write-Output "OS_VERSION=$osVersion"
+Write-Output "OS=Windows"
+Write-Output "HOSTNAME=$($hostname.Trim())"
+Write-Output "OS_VERSION=$($osVersion.Trim())"
 Write-Output "ARCH=$arch"
 Write-Output "NPROC=$nproc"
 Write-Output "MEM=$mem"
 Write-Output "DISK=$disk"
+Write-Output "IP=$ip"
 `
-	result, err := conn.ExecuteCommand(ctx, script)
+	cmdToRun := script
+	if _, isWinRM := conn.(*winrm.Connection); isWinRM {
+		cmdToRun = encodeFactsPowerShell(script)
+	}
+
+	result, err := conn.ExecuteCommand(ctx, cmdToRun)
 	if err == nil && result.ExitCode == 0 {
 		out := result.Stdout
 		lines := strings.Split(out, "\n")
@@ -278,10 +300,12 @@ Write-Output "DISK=$disk"
 			line = strings.TrimSpace(line)
 			parts := strings.SplitN(line, "=", 2)
 			if len(parts) == 2 {
-				key, val := parts[0], parts[1]
+				key, val := parts[0], strings.TrimSpace(parts[1])
 				switch key {
 				case "OS":
-					facts.OS = val
+					if val != "" {
+						facts.OS = val
+					}
 				case "HOSTNAME":
 					facts.Hostname = val
 				case "OS_VERSION":
@@ -296,17 +320,24 @@ Write-Output "DISK=$disk"
 					facts.MemoryTotal = val
 				case "DISK":
 					facts.DiskTotal = val
+				case "IP":
+					if val != "" {
+						facts.IPAddress = val
+					}
 				}
 			}
 		}
 	} else {
-		// Fallback to simple commands if powershell script fails
-		if result, err := conn.ExecuteCommand(ctx, "hostname"); err == nil {
-			facts.Hostname = strings.TrimSpace(result.Stdout)
+		// Fallback to pure cmd.exe commands if PowerShell fails
+		if res, hErr := conn.ExecuteCommand(ctx, "hostname"); hErr == nil && res.ExitCode == 0 {
+			facts.Hostname = strings.TrimSpace(res.Stdout)
+		}
+		if res, vErr := conn.ExecuteCommand(ctx, "ver"); vErr == nil && res.ExitCode == 0 {
+			facts.OSVersion = strings.TrimSpace(res.Stdout)
 		}
 	}
 
-	fc.logger.Debug("Collected Windows system facts", "hostname", facts.Hostname, "os_version", facts.OSVersion)
+	fc.logger.Debug("Collected Windows system facts", "hostname", facts.Hostname, "os", facts.OS, "os_version", facts.OSVersion)
 	return facts, nil
 }
 

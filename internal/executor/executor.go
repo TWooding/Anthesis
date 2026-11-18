@@ -324,6 +324,15 @@ func (e *Executor) buildHostScope(hostID string) map[string]any {
 		hostScope["facts"] = facts
 	}
 
+	invVarsName := fmt.Sprintf("host_%s_inv_vars", hostID)
+	if invVal, ok := e.variableSubstitutor.GetVariable(invVarsName); ok {
+		if invMap, ok := invVal.(map[string]any); ok {
+			for k, v := range invMap {
+				hostScope[k] = v
+			}
+		}
+	}
+
 	varsVarName := fmt.Sprintf("host_%s_vars", hostID)
 	if varsVal, ok := e.variableSubstitutor.GetVariable(varsVarName); ok {
 		if varsMap, ok := varsVal.(map[string]any); ok {
@@ -338,6 +347,105 @@ func (e *Executor) buildHostScope(hostID string) map[string]any {
 	// registered variable named "secrets" can shadow it.
 	hostScope[secretsNamespace] = e.getHostSecrets(hostID)
 	return hostScope
+}
+
+// buildConditionVariables constructs a completely isolated variable map for
+// evaluating a `when` condition on a single host, preventing cross-host register leaks.
+func (e *Executor) buildConditionVariables(hostID string) map[string]any {
+	vars := make(map[string]any)
+	for k, v := range e.variableSubstitutor.getSnapshot() {
+		if strings.HasPrefix(k, "host_") || k == secretsNamespace {
+			continue
+		}
+		vars[k] = v
+	}
+	vars["facts"] = map[string]any{}
+	for k, v := range e.buildHostScope(hostID) {
+		vars[k] = v
+	}
+	return vars
+}
+
+// registerInventoryHostVars registers group vars, host metadata, and host vars
+// for each targeted host so `{{ var }}` and `when` conditions can resolve them.
+func (e *Executor) registerInventoryHostVars(hosts []*inventory.Host) {
+	if e.invMgr == nil || len(hosts) == 0 {
+		return
+	}
+	batch := make(map[string]any, len(hosts))
+	for _, h := range hosts {
+		if h == nil {
+			continue
+		}
+		if merged := e.invMgr.VarsForHost(h); len(merged) > 0 {
+			batch[fmt.Sprintf("host_%s_inv_vars", h.ID)] = merged
+		}
+	}
+	if len(batch) > 0 {
+		e.variableSubstitutor.RegisterVariables(batch)
+	}
+}
+
+// resolveStepTargets resolves step-level `targets` (supporting `{{ var }}` templating)
+// and intersects them with candidateHosts. Invalid targets fail fast instead of
+// falling back to all parent hosts.
+func (e *Executor) resolveStepTargets(stepTargets []string, candidateHosts []*inventory.Host, planMode bool) ([]*inventory.Host, error) {
+	if len(stepTargets) == 0 {
+		return candidateHosts, nil
+	}
+	var evalScope map[string]any
+	if len(candidateHosts) > 0 {
+		evalScope = e.buildHostScope(candidateHosts[0].ID)
+	}
+	expandedTargets := make([]string, 0, len(stepTargets))
+	for _, rawTarget := range stepTargets {
+		t, err := e.variableSubstitutor.SubstituteText(rawTarget, evalScope, planMode)
+		if err != nil {
+			return nil, err
+		}
+		expandedTargets = append(expandedTargets, t)
+	}
+	resolvedHosts, err := e.targetResolver.Resolve(&playbook.Playbook{Targets: expandedTargets})
+	if err != nil {
+		return nil, err
+	}
+	stepHostsMap := make(map[string]bool, len(resolvedHosts))
+	for _, rh := range resolvedHosts {
+		stepHostsMap[rh.ID] = true
+	}
+	intersected := make([]*inventory.Host, 0, len(candidateHosts))
+	for _, ch := range candidateHosts {
+		if stepHostsMap[ch.ID] {
+			intersected = append(intersected, ch)
+		}
+	}
+	return intersected, nil
+}
+
+// resolveStepAsForHost resolves a step's privilege declaration and expands any
+// `{{ var }}` expression in `as.user` against the host's variable scope.
+func (e *Executor) resolveStepAsForHost(pb *playbook.Playbook, step *playbook.Step, hostScope map[string]any, planMode bool) (playbook.ResolvedAs, error) {
+	resolvedAs, err := playbook.ResolveStepAs(pb, step, e.defaultAsUser, e.defaultEscalate)
+	if err != nil {
+		return playbook.ResolvedAs{}, err
+	}
+	if strings.Contains(resolvedAs.User, "{{") {
+		subUser, sErr := e.variableSubstitutor.SubstituteText(resolvedAs.User, hostScope, planMode)
+		if sErr != nil {
+			if planMode {
+				if diag, ok := diagnostic.As(sErr); ok && diag.Code == diagnostic.ErrCodeVariableNotFound {
+					resolvedAs.User = "root"
+					return resolvedAs, nil
+				}
+			}
+			return playbook.ResolvedAs{}, fmt.Errorf("failed to substitute 'as' user %q: %w", resolvedAs.User, sErr)
+		}
+		resolvedAs.User = strings.TrimSpace(subUser)
+		if resolvedAs.User != "" && !planMode && !playbook.IsValidTargetUser(resolvedAs.User) {
+			return playbook.ResolvedAs{}, fmt.Errorf("invalid resolved 'as' target user %q", resolvedAs.User)
+		}
+	}
+	return resolvedAs, nil
 }
 
 // hostSemaphore returns the semaphore bounding per-host concurrency for a
@@ -445,10 +553,18 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		e.logger.Error("Failed to load host secrets", "playbook", pb.Metadata.Name, "error", err)
 		return nil, err
 	}
+	e.registerInventoryHostVars(hosts)
 
 	// Collect system facts for hosts to resolve variables in plan
-	// We ignore the ModuleResult as we only want the side effect of registering facts
 	_, _ = e.collectFactsForHosts(ctx, pb, hosts)
+
+	// Track names of steps defined in this playbook that might register variables later
+	definedRegisters := make(map[string]bool)
+	for _, st := range pb.Steps {
+		if st.Register != "" {
+			definedRegisters[st.Register] = true
+		}
+	}
 
 	steps, cyclic := orderStepsByDependency(pb.Steps)
 	if cyclic {
@@ -461,9 +577,60 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			stepName = moduleConfig.Module
 		}
 
+		stepHosts, targetErr := e.resolveStepTargets(moduleConfig.Targets, hosts, true)
+		if targetErr != nil {
+			e.logger.Error("Failed to resolve step targets for plan", "step", stepName, "error", targetErr)
+			return nil, targetErr
+		}
+
+		// Filter stepHosts by `when` condition during planning when variables are known
+		if strings.TrimSpace(moduleConfig.When) != "" {
+			filtered := make([]*inventory.Host, 0, len(stepHosts))
+			for _, h := range stepHosts {
+				condScope := e.buildConditionVariables(h.ID)
+				whenExpr := moduleConfig.When
+				if strings.Contains(whenExpr, "{{") {
+					if sub, sErr := e.variableSubstitutor.SubstituteText(whenExpr, e.buildHostScope(h.ID), true); sErr == nil {
+						whenExpr = sub
+					}
+				}
+				if err := condition.Validate(whenExpr); err != nil {
+					return nil, err
+				}
+				met, evalErr := condition.EvaluateWithVariables(whenExpr, condScope)
+				if evalErr != nil {
+					// If the condition references a register from an earlier step not yet executed,
+					// conservatively include the host in the plan; otherwise fail the plan!
+					if diag, ok := diagnostic.As(evalErr); ok && diag.Code == diagnostic.ErrCodeVariableNotFound {
+						referencedRegistered := false
+						for regName := range definedRegisters {
+							if strings.Contains(whenExpr, regName) {
+								referencedRegistered = true
+								break
+							}
+						}
+						if referencedRegistered {
+							e.logger.Warn("Condition references registered variable not yet available during planning; assuming true for plan", "step", stepName, "host", h.ID, "condition", moduleConfig.When)
+							filtered = append(filtered, h)
+							continue
+						}
+					}
+					return nil, evalErr
+				}
+				if met {
+					filtered = append(filtered, h)
+				}
+			}
+			stepHosts = filtered
+		}
+
+		if len(stepHosts) == 0 {
+			continue
+		}
+
 		// If this is a nested playbook step instead of a module:
 		if moduleConfig.Playbook != nil && moduleConfig.Module == "" {
-			nestedPlan, err := e.planPlaybookStep(ctx, moduleConfig, hosts, pb.Filename)
+			nestedPlan, err := e.planPlaybookStep(ctx, moduleConfig, stepHosts, pb.Filename)
 			if err != nil {
 				e.logger.Error("Failed to plan nested playbook", "step", stepName, "error", err)
 				return nil, err
@@ -484,27 +651,29 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			return nil, diag
 		}
 
-		// Resolve the step's privilege declaration (step > playbook > CLI).
-		resolvedAs, resolveErr := playbook.ResolveStepAs(pb, &moduleConfig, e.defaultAsUser, e.defaultEscalate)
-		if resolveErr != nil {
+		// Validate static `as` syntax early
+		if _, resolveErr := playbook.ResolveStepAs(pb, &moduleConfig, e.defaultAsUser, e.defaultEscalate); resolveErr != nil {
 			return nil, diagnostic.PlaybookValidationError(pb.Filename, resolveErr.Error(), "")
 		}
 
-		// Calculate plan for each host
+		// Calculate plan for each targeted & condition-matched host
 		hostPlans := make(map[string]HostPlan)
 
-		for _, host := range hosts {
+		for _, host := range stepHosts {
 			// Prepare host-specific variables
 			hostScope := e.buildHostScope(host.ID)
+
+			resolvedAs, asErr := e.resolveStepAsForHost(pb, &moduleConfig, hostScope, true)
+			if asErr != nil {
+				hostPlans[host.ID] = HostPlan{
+					Error: redactError(e.variableSubstitutor, asErr),
+				}
+				continue
+			}
 
 			// Substitute variables in config using host scope in plan mode
 			substitutedConfig, err := e.variableSubstitutor.SubstituteWithScopeAndPlanMode(moduleConfig.Config, hostScope, true)
 			if err != nil {
-				// At plan time, register variables from previous steps may not
-				// be available yet (they're set during apply). Log a warning
-				// and fall back to the original config — but surface the error
-				// clearly so the user knows the plan may show unsubstituted
-				// template text like {{ var.stdout }}.
 				if diag, ok := diagnostic.As(err); ok && diag.Code == diagnostic.ErrCodeVariableNotFound {
 					e.logger.Warn("Variable not available during planning (will resolve at apply time)", "module", moduleConfig.Module, "host", host.ID, "variable", diag.Message)
 				} else {
@@ -556,7 +725,6 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 				WillChange: modulePlan.WillChange,
 			}
 		}
-
 		planned := PlannedModule{
 			Name:      stepName,
 			Type:      moduleConfig.Module,
@@ -599,6 +767,8 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 		e.logger.Error("Failed to load host secrets", "playbook", pb.Metadata.Name, "error", err)
 		return result, err
 	}
+
+	e.registerInventoryHostVars(hosts)
 
 	// Collect system facts for all hosts
 	successfulHosts, factsResult := e.collectFactsForHosts(ctx, pb, hosts)
@@ -900,61 +1070,14 @@ func (e *Executor) getConnectionManagerAndConfig(ctx context.Context, host *inve
 	e.resolvedAddrMutex.RUnlock()
 
 	if !hasCached {
-		// If it's a local connector, no need to resolve addresses or test connectivity
 		if connType == connector.ConnectionTypeLocal {
 			targetHost = "localhost"
-		} else {
+		} else if host.Address != "" {
+			// Prefer the explicitly configured `address` directly instead of stalling
+			// on DNS/TCP probes against logical inventory host IDs (e.g. "windows-local").
 			targetHost = host.Address
-			if host.Address == "" {
-				targetHost = host.ID
-			} else {
-				// Try hostname first if different from address
-				if host.ID != host.Address {
-					// Quick check if hostname works
-					testConfig := connector.ConnectionConfig{
-						HostID:        host.ID,
-						Host:          host.ID,
-						Port:          host.Port,
-						User:          host.User,
-						Password:      decryptedPassword,
-						Timeout:       5 * time.Second, // Short timeout
-						ConnectorType: connType,
-					}
-
-					if host.Metadata != nil {
-						if strings.ToLower(host.Metadata["insecure"]) == "true" || strings.ToLower(host.Metadata["winrm_insecure"]) == "true" {
-							testConfig.Insecure = true
-						}
-						if strings.ToLower(host.Metadata["winrm_use_https"]) == "true" {
-							testConfig.UseHTTPS = true
-						}
-					}
-
-					if connType == connector.ConnectionTypeSSH {
-						if host.KeyFile != "" {
-							expanded := host.KeyFile
-							if strings.HasPrefix(host.KeyFile, "~") {
-								if exp, err := expandTilde(host.KeyFile); err == nil {
-									expanded = exp
-								}
-							}
-							testConfig.PrivateKeyPath = expanded
-						}
-					}
-
-					// Bound the hostname probe by the caller's context so it cannot
-					// outlive the operation that requested it.
-					probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					if _, err := connManager.Connect(probeCtx, testConfig); err == nil {
-						// We successfully connected to hostname. Keep connection in pool (do not close).
-						cancel()
-						targetHost = host.ID
-					} else {
-						cancel()
-						targetHost = host.Address
-					}
-				}
-			}
+		} else {
+			targetHost = host.ID
 		}
 		e.resolvedAddrMutex.Lock()
 		e.resolvedAddresses[host.ID] = targetHost
@@ -1090,11 +1213,136 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		}
 
 		// Handle Playbook call inline
+		hostsForStep := activeHosts
+		if len(step.Targets) > 0 {
+			resolvedStepHosts, err := e.resolveStepTargets(step.Targets, activeHosts, false)
+			if err != nil {
+				if diag, ok := diagnostic.As(err); ok {
+					e.logger.ErrorDiagnostic(diag)
+					return diag
+				}
+				e.logger.Error("Failed to resolve step targets", "step", step.Name, "targets", step.Targets, "error", err)
+				return err
+			}
+			hostsForStep = resolvedStepHosts
+			if len(hostsForStep) == 0 {
+				stepName := step.Name
+				if stepName == "" {
+					stepName = step.Module
+					if stepName == "" {
+						stepName = "playbook"
+					}
+				}
+				e.logger.Info("Skipping step (no active hosts match step targets)", "step", stepName, "targets", step.Targets)
+				result.Skipped += len(activeHosts)
+				result.Results = append(result.Results, ModuleResult{
+					StepName:   stepName,
+					ModuleName: step.Module,
+					Skipped:    true,
+					Success:    true,
+					Message:    fmt.Sprintf("Skipping step: %s (unmatched targets: %v)", stepName, step.Targets),
+				})
+				continue
+			}
+		}
+
+		// Check `when` condition against `hostsForStep` (preserving any step-level target filtering)
+		if strings.TrimSpace(step.When) != "" {
+			filteredHosts := make([]*inventory.Host, 0, len(hostsForStep))
+			var condErrors []error
+			var failedCondHosts []string
+
+			for _, h := range hostsForStep {
+				condScope := e.buildConditionVariables(h.ID)
+				whenExpr := step.When
+				if strings.Contains(whenExpr, "{{") {
+					sub, sErr := e.variableSubstitutor.SubstituteText(whenExpr, e.buildHostScope(h.ID), false)
+					if sErr != nil {
+						e.logger.Error("Failed to substitute variables in 'when' condition", "host", h.ID, "condition", step.When, "error", sErr)
+						condErrors = append(condErrors, sErr)
+						failedCondHosts = append(failedCondHosts, h.ID)
+						continue
+					}
+					whenExpr = sub
+				}
+
+				conditionMet, err := condition.EvaluateWithVariables(whenExpr, condScope)
+				if err != nil {
+					e.logger.Error("Condition evaluation failed for host", "host", h.ID, "condition", step.When, "error", err)
+					condErrors = append(condErrors, err)
+					failedCondHosts = append(failedCondHosts, h.ID)
+					continue
+				}
+
+				if conditionMet {
+					filteredHosts = append(filteredHosts, h)
+				}
+			}
+
+			if len(failedCondHosts) > 0 {
+				stepName := step.Name
+				if stepName == "" {
+					stepName = step.Module
+					if stepName == "" {
+						stepName = "playbook"
+					}
+				}
+				joinedErr := errors.Join(condErrors...)
+				result.Results = append(result.Results, ModuleResult{
+					StepName:     stepName,
+					ModuleName:   step.Module,
+					Success:      len(filteredHosts) > 0,
+					Error:        joinedErr,
+					ErrorMessage: joinedErr.Error(),
+					FailedHosts:  failedCondHosts,
+				})
+				failedSet := make(map[string]bool, len(failedCondHosts))
+				for _, fid := range failedCondHosts {
+					failedSet[fid] = true
+					failedHostIDs[fid] = true
+				}
+				nextActive := make([]*inventory.Host, 0, len(activeHosts))
+				for _, ah := range activeHosts {
+					if !failedSet[ah.ID] {
+						nextActive = append(nextActive, ah)
+					}
+				}
+				activeHosts = nextActive
+				if len(filteredHosts) == 0 {
+					diag := diagnostic.ExecutionFailedError(stepName, failedCondHosts[0], condErrors[0])
+					e.logger.ErrorDiagnostic(diag)
+					return diag
+				}
+			}
+
+			if len(filteredHosts) == 0 {
+				stepName := step.Name
+				if stepName == "" {
+					stepName = step.Module
+					if stepName == "" {
+						stepName = "playbook"
+					}
+				}
+				e.logger.Info("Skipping step (all hosts filtered by condition)", "step", stepName, "module", step.Module, "condition", step.When)
+				result.Skipped += len(hostsForStep)
+				result.Results = append(result.Results, ModuleResult{
+					StepName:   stepName,
+					ModuleName: step.Module,
+					Skipped:    true,
+					Success:    true,
+					Message:    fmt.Sprintf("Skipping step: %s (condition: %s)", stepName, step.When),
+				})
+				continue
+			}
+
+			hostsForStep = filteredHosts
+		}
+
+		// Handle Playbook call inline (now honoring step-level targets and when!)
 		if step.Playbook != nil {
-			moduleResult := e.executePlaybookStep(ctx, step, activeHosts, pb.Filename)
+			moduleResult := e.executePlaybookStep(ctx, step, hostsForStep, pb.Filename)
 			result.Results = append(result.Results, moduleResult)
 
-			// Mark failed users
 			if len(moduleResult.FailedHosts) > 0 {
 				newActiveHosts := make([]*inventory.Host, 0, len(activeHosts))
 				for _, h := range activeHosts {
@@ -1120,8 +1368,8 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					hostID = moduleResult.FailedHost.ID
 				} else if len(moduleResult.FailedHosts) > 0 {
 					hostID = moduleResult.FailedHosts[0]
-				} else if len(activeHosts) > 0 {
-					hostID = activeHosts[0].ID
+				} else if len(hostsForStep) > 0 {
+					hostID = hostsForStep[0].ID
 				}
 
 				moduleName := moduleResult.ModuleName
@@ -1132,161 +1380,13 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 					}
 				}
 
-				var diag *diagnostic.Diagnostic
-				if step.Playbook != nil {
-					diag = diagnostic.PlaybookExecutionFailedError(moduleName, hostID, moduleResult.Error)
-				} else {
-					diag = diagnostic.ExecutionFailedError(moduleName, hostID, moduleResult.Error)
-				}
-
+				diag := diagnostic.PlaybookExecutionFailedError(moduleName, hostID, moduleResult.Error)
 				e.logger.ErrorDiagnostic(diag)
 				return diag
 			}
 
 			continue
 		}
-
-		hostsForStep := activeHosts
-		if len(step.Targets) > 0 {
-			resolvedHosts, err := e.targetResolver.Resolve(&playbook.Playbook{Targets: step.Targets})
-			if err != nil {
-				e.logger.Warn("Failed to resolve step targets, fallback to parent targets", "step", step.Name, "targets", step.Targets, "error", err)
-			} else {
-				stepHostsMap := make(map[string]bool)
-				for _, rh := range resolvedHosts {
-					stepHostsMap[rh.ID] = true
-				}
-				var intersectedHosts []*inventory.Host
-				for _, ah := range activeHosts {
-					if stepHostsMap[ah.ID] {
-						intersectedHosts = append(intersectedHosts, ah)
-					}
-				}
-				hostsForStep = intersectedHosts
-				if len(hostsForStep) == 0 {
-					stepName := step.Name
-					if stepName == "" {
-						stepName = step.Module
-					}
-					e.logger.Info("Skipping step (no active hosts match step targets)", "step", stepName, "targets", step.Targets)
-					result.Skipped += len(activeHosts)
-					result.Results = append(result.Results, ModuleResult{
-						StepName:   stepName,
-						ModuleName: step.Module,
-						Skipped:    true,
-						Success:    true,
-						Message:    fmt.Sprintf("Skipping step: %s (unmatched targets: %v)", stepName, step.Targets),
-					})
-					continue
-				}
-			}
-		}
-
-		// Check condition
-		if step.When != "" {
-			// To check the condition, we need context.
-			// The condition might refer to "facts", which is host-specific.
-			// Ideally, we should check the condition PER HOST.
-			// However, the current architecture seems to run steps sequentially for a batch of hosts.
-
-			// If the condition uses "facts", we can't really evaluate it globally without picking a host.
-			// This is a limitation of the current "linear" strategy if we try to evaluate "When" once for all hosts.
-
-			// Strategy:
-			// 1. If condition does NOT use "facts" (or host-specific vars), evaluate it once.
-			// 2. If it DOES use "facts", we must evaluate it per host inside the loop.
-
-			// For now, let's try to evaluate it. If it fails due to missing "facts",
-			// we assume it is host-specific and proceed to evaluate it per host later?
-			// But executeModule takes a list of hosts. It doesn't seem to support per-host conditions deeply yet without refactoring.
-
-			// Let's look if we can access the variables.
-			// e.conditionEvaluator has variables. But "host_X_facts" are registered, not "facts".
-
-			// Hack/Fix:
-			// If we are here, we are about to execute a step for a group of hosts.
-			// If the condition is simple (e.g. env var), it works.
-			// If it depends on facts, we need to know WHICH host.
-
-			// Since we have `activeHosts`, let's try to evaluate the condition against the FIRST active host
-			// just to see if the step should run at all?
-			// NO, that's dangerous. One host might be Linux, another Windows.
-
-			// CORRECT APPROACH:
-			// We must filter `hostsForStep` based on the condition.
-
-			filteredHosts := make([]*inventory.Host, 0)
-			skippingStepGlobally := true
-
-			for _, h := range activeHosts {
-				// Inject host-specific facts into the evaluator for this check
-				factsVarName := fmt.Sprintf("host_%s_facts", h.ID)
-
-				// We need to temporarily verify if we can alias "facts" to this host's facts
-				// or if the variable substitution handles "facts" -> "host_X_facts" mapping?
-				// Looking at collectFactsForHosts, we registered "host_%s_facts".
-
-				// The condition evaluator likely doesn't know about the magic "facts" variable unless we set it.
-				// We need to inject "facts" = variable["host_X_facts"] into the scope temporarily.
-
-				// Warning: accessing the raw map of variables from evaluator might be needed, or just re-register "facts".
-
-				// Retrieve the facts for this host
-				factsVal, exists := e.conditionEvaluator.GetVariable(factsVarName)
-				if exists {
-					e.conditionEvaluator.RegisterVariable("facts", factsVal)
-				} else {
-					// Fallback or empty if not found
-					e.conditionEvaluator.RegisterVariable("facts", map[string]any{})
-				}
-
-				// Inject host-specific vars for condition
-				varsVarName := fmt.Sprintf("host_%s_vars", h.ID)
-				if varsVal, exists := e.conditionEvaluator.GetVariable(varsVarName); exists {
-					if varsMap, ok := varsVal.(map[string]any); ok {
-						for k, v := range varsMap {
-							e.conditionEvaluator.RegisterVariable(k, v)
-						}
-					}
-				}
-
-				conditionMet, err := e.conditionEvaluator.Evaluate(step.When)
-				if err != nil {
-					// Logic to handle error - maybe log valid warning only if strict
-					// For now, treat error as false? Or fail? The error log shows it failed hard.
-					// e.logger.Warn("Condition evaluation failed for host", "host", h.ID, "condition", step.When, "error", err)
-					// If it fails, we assume it's NOT met for this host.
-					conditionMet = false
-				}
-
-				if conditionMet {
-					filteredHosts = append(filteredHosts, h)
-					skippingStepGlobally = false
-				}
-			}
-
-			if skippingStepGlobally {
-				stepName := step.Name
-				if stepName == "" {
-					stepName = step.Module
-				}
-				e.logger.Info("Skipping step (all hosts filtered by condition)", "step", stepName, "module", step.Module, "condition", step.When)
-				// Increment skipped count by number of active hosts
-				result.Skipped += len(activeHosts)
-				result.Results = append(result.Results, ModuleResult{
-					StepName:   stepName,
-					ModuleName: step.Module,
-					Skipped:    true,
-					Success:    true,
-					Message:    fmt.Sprintf("Skipping step: %s (condition: %s)", stepName, step.When),
-				})
-				continue
-			}
-
-			// Use the filtered list
-			hostsForStep = filteredHosts
-		}
-
 		moduleResult := e.redactModuleResultPresentation(e.executeModule(ctx, pb, step, hostsForStep))
 		result.Results = append(result.Results, moduleResult)
 
@@ -1378,25 +1478,7 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 				}
 				e.variableSubstitutor.RegisterVariables(hostVarsBatch)
 			}
-
-			details := moduleResult.Details
-			if details == nil {
-				details = make(map[string]any)
-			}
-			// Deep copy the details map to prevent aliasing: moduleResult.Details
-			// is shared with moduleResult.HostResults[lastHost].Details. Without
-			// copying, mutations below would corrupt the host result, and any
-			// later module reusing the same ApplyResult would see stale fields.
-			detailsCopy := make(map[string]any, len(details)+2)
-			for k, v := range details {
-				detailsCopy[k] = v
-			}
-			detailsCopy["changed"] = moduleResult.Changed
-			detailsCopy["success"] = moduleResult.Success
-
-			e.conditionEvaluator.RegisterVariable(step.Register, detailsCopy)
-			e.variableSubstitutor.RegisterVariable(step.Register, detailsCopy)
-			e.logger.Debug("Registered result variable", "name", step.Register)
+			e.logger.Debug("Registered result variable per host", "name", step.Register, "hosts", len(moduleResult.HostResults))
 		}
 	}
 
@@ -1433,9 +1515,8 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 		}
 	}
 
-	// Resolve the step's privilege declaration (step > playbook > CLI).
-	resolvedAs, err := playbook.ResolveStepAs(pb, &moduleConfig, e.defaultAsUser, e.defaultEscalate)
-	if err != nil {
+	// Validate static `as` declaration early; per-host templating is resolved below.
+	if _, err := playbook.ResolveStepAs(pb, &moduleConfig, e.defaultAsUser, e.defaultEscalate); err != nil {
 		filename := "playbook.yaml"
 		if pb != nil && pb.Filename != "" {
 			filename = pb.Filename
@@ -1452,7 +1533,6 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 			Duration:     time.Since(startTime),
 		}
 	}
-
 	// Substitute variables in config - GLOBAL level
 	// This only works for non-host-specific variables.
 	// Host-specific variables like "facts" must be substituted per host.
@@ -1471,6 +1551,24 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 	if len(hosts) == 1 && hosts[0].ID == "localhost" && moduleConfig.Module == "debug" {
 		// Substitute variables for localhost using its isolated host scope
 		hostScope := e.buildHostScope(hosts[0].ID)
+		if subName, nErr := e.variableSubstitutor.SubstituteText(stepName, hostScope, false); nErr == nil {
+			stepName = subName
+		}
+		resolvedAs, asErr := e.resolveStepAsForHost(pb, &moduleConfig, hostScope, false)
+		if asErr != nil {
+			diag := diagnostic.ExecutionFailedError(moduleConfig.Module, hosts[0].ID, asErr)
+			return ModuleResult{
+				StepName:     stepName,
+				ModuleName:   moduleConfig.Module,
+				Success:      false,
+				Error:        asErr,
+				ErrorMessage: asErr.Error(),
+				Diagnostic:   diag.ToStructuredData(),
+				Duration:     time.Since(startTime),
+				FailedHost:   hosts[0],
+				FailedHosts:  []string{hosts[0].ID},
+			}
+		}
 		substitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
 		if err != nil {
 			e.logger.Error("Variable substitution failed for localhost", "step", stepName, "error", err)
@@ -1563,15 +1661,13 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 				e.logger.Error("Failed to get connection config", "host", h.ID, "error", err)
 				mutex.Lock()
 				failedHosts = append(failedHosts, h.ID)
+				hostErrors[h.ID] = err
 				mutex.Unlock()
 				return
 			}
 
 			// Establish connection (or verify existing one)
-			// This ensures the connection is in the pool for the module to use
-			// We do NOT close it here, allowing it to be reused
 			if _, err := connManager.Connect(ctx, config); err != nil {
-				// Wrap in diagnostic for better error messages
 				if config.ConnectorType == connector.ConnectionTypeSSH {
 					diag := sshConnectFailureDiagnostic(h.ID, string(config.AuthMethod), err)
 					e.logger.ErrorDiagnostic(diag)
@@ -1580,6 +1676,7 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 				}
 				mutex.Lock()
 				failedHosts = append(failedHosts, h.ID)
+				hostErrors[h.ID] = err
 				mutex.Unlock()
 				return
 			}
@@ -1587,19 +1684,29 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 			// Prepare host-specific variables
 			hostScope := e.buildHostScope(h.ID)
 
+			resolvedAs, asErr := e.resolveStepAsForHost(pb, &moduleConfig, hostScope, false)
+			if asErr != nil {
+				e.logger.Error("Privilege declaration resolution failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", asErr)
+				mutex.Lock()
+				failedHosts = append(failedHosts, h.ID)
+				hostErrors[h.ID] = asErr
+				mutex.Unlock()
+				return
+			}
+
 			// Substitute variables in config using host scope
 			hostSubstitutedConfig, err := e.variableSubstitutor.SubstituteWithScope(moduleConfig.Config, hostScope)
 			if err != nil {
 				e.logger.Error("Variable substitution failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
 				mutex.Lock()
 				failedHosts = append(failedHosts, h.ID)
+				hostErrors[h.ID] = err
 				mutex.Unlock()
 				return
 			}
 
 			// Create a copy of the substituted config map with host information
 			configMapCopy := make(map[string]any)
-			// Copy the substituted config
 			for k, v := range hostSubstitutedConfig {
 				configMapCopy[k] = v
 			}
@@ -1616,21 +1723,18 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 				}
 			}
 
-			// Resolve the step's privilege declaration and attach it to the
-			// context. The sudo password travels via ctx only — it is never
-			// injected into the module config map.
 			sudoPass := e.hostEscalationPassword(h)
 			stepCtx := connector.WithEscalation(ctx, escalationContextConfig(resolvedAs, sudoPass))
 
-			// Validate module configuration (optional but good practice)
+			// Validate module configuration
 			if err := mod.Validate(configMapCopy); err != nil {
 				e.logger.Error("Configuration validation failed", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "error", err)
 				mutex.Lock()
 				failedHosts = append(failedHosts, h.ID)
+				hostErrors[h.ID] = err
 				mutex.Unlock()
 				return
 			}
-
 			// Apply the module with the updated config
 			e.logger.Debug("Applying module", "module", moduleConfig.Module, "host", h.ID)
 			res, err := mod.Apply(stepCtx, configMapCopy)

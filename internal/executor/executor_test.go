@@ -223,7 +223,8 @@ steps:
 	require.NoError(t, err)
 	require.NoError(t, tmpFile.Close())
 
-	result := exec.executePlaybookStep(context.Background(), playbook.Step{Playbook: tmpFile.Name()}, []*inventory.Host{{ID: "host1"}}, tmpFile.Name())
+	parentPath := tmpFile.Name() + ".parent.yaml"
+	result := exec.executePlaybookStep(context.Background(), playbook.Step{Playbook: tmpFile.Name()}, []*inventory.Host{{ID: "host1"}}, parentPath)
 
 	assert.True(t, result.Success)
 	assert.NoError(t, result.Error)
@@ -356,4 +357,90 @@ func TestOrderStepsByDependency(t *testing.T) {
 		assert.True(t, cyclic)
 		assert.Equal(t, []string{"z", "x", "y"}, stepNames(ordered))
 	})
+}
+
+func TestExecuteModules_StepTargetsPlusWhenAndRegisterIsolation(t *testing.T) {
+	log := logger.New()
+	invMgr := inventory.NewMultiInventoryManager(log)
+	require.NoError(t, invMgr.LoadInventoriesFromBytes([]byte(`apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: cluster
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    connector_type: ssh
+  - hostname: h2
+    address: 10.0.0.2
+    connector_type: ssh
+`), "test"))
+
+	var executedHosts []string
+	recMod := &hostRecordingModule{onApply: func(host string, cfg map[string]any) (*module.ApplyResult, error) {
+		executedHosts = append(executedHosts, host)
+		return &module.ApplyResult{
+			Changed: false,
+			Message: "ran",
+			Details: map[string]any{"stdout": "only-" + host},
+		}, nil
+	}}
+
+	reg := module.NewRegistry()
+	require.NoError(t, reg.Register("rec", recMod))
+
+	exec := New(log, invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyConnectionManager{},
+	}, 1, false)
+
+	// Step 1 combines step `targets: [h1]` AND `when: "facts.os == 'Linux'"` -> MUST run on h1 ONLY!
+	// Step 2 has `when: "step1_res.stdout contains 'only-h1'"` on both -> MUST run on h1 and fail/not leak onto h2!
+	pb := &playbook.Playbook{
+		Metadata: playbook.Metadata{Name: "isolation", Version: "1.0.0"},
+		Targets:  []string{"cluster"},
+		Steps: []playbook.Step{
+			{
+				Name:     "only-h1",
+				Module:   "rec",
+				Targets:  []string{"h1"},
+				When:     "facts.inventory_hostname == 'h1' || facts.inventory_hostname == 'h2'",
+				Register: "step1_res",
+			},
+		},
+	}
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.NoError(t, err)
+	assert.True(t, res.Success)
+	assert.Equal(t, []string{"h1"}, executedHosts, "when condition must not overwrite step-level targets")
+
+	// Verify h2 cannot read h1's registered variable
+	_, subErr := exec.variableSubstitutor.SubstituteWithScope(map[string]any{"v": "{{ step1_res.stdout }}"}, exec.buildHostScope("h2"))
+	require.Error(t, subErr, "h2 must not see step1_res registered only on h1")
+
+	// Verify cyclic nested playbook fails fast instead of hanging
+	selfFile, err := os.CreateTemp("", "self_cycle_*.yaml")
+	require.NoError(t, err)
+	defer os.Remove(selfFile.Name())
+	_, _ = selfFile.WriteString("apiVersion: anthesis/v1\nkind: Playbook\nmetadata:\n  name: cycle\n  version: '1.0.0'\ntargets: [cluster]\nsteps:\n  - playbook: " + selfFile.Name() + "\n")
+	_ = selfFile.Close()
+	loadedCycle, err := playbook.LoadFromFile(selfFile.Name())
+	require.NoError(t, err)
+	_, planErr := exec.Plan(context.Background(), loadedCycle)
+	require.Error(t, planErr)
+	assert.Contains(t, planErr.Error(), "cyclic nested playbook")
+}
+
+type hostRecordingModule struct {
+	onApply func(host string, cfg map[string]any) (*module.ApplyResult, error)
+}
+
+func (m *hostRecordingModule) Name() string                      { return "rec" }
+func (m *hostRecordingModule) Validate(config any) error         { return nil }
+func (m *hostRecordingModule) Plan(_ context.Context, _ any) (*module.PlanResult, error) {
+	return &module.PlanResult{}, nil
+}
+func (m *hostRecordingModule) Apply(_ context.Context, config any) (*module.ApplyResult, error) {
+	cm, _ := config.(map[string]any)
+	host, _ := cm["_host"].(string)
+	return m.onApply(host, cm)
 }

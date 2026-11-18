@@ -87,6 +87,8 @@ func ParseOptionalIntField(moduleName string, config map[string]any, fieldName s
 		intValue = v
 	case int64:
 		intValue = int(v)
+	case uint64:
+		intValue = int(v)
 	case float64:
 		intValue = int(v)
 	default:
@@ -107,6 +109,8 @@ func ParseOptionalInt64Field(moduleName string, config map[string]any, fieldName
 		intValue = int64(v)
 	case int64:
 		intValue = v
+	case uint64:
+		intValue = int64(v)
 	case float64:
 		intValue = int64(v)
 	default:

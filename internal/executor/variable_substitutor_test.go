@@ -56,7 +56,7 @@ func TestVariableSubstitutor_SubstituteNestedStructure(t *testing.T) {
 	assert.Equal(t, "svc-web-01", result["name"])
 	nested, ok := result["nested"].(map[string]interface{})
 	require.True(t, ok)
-	assert.Equal(t, "8080", nested["listen"])
+	assert.Equal(t, 8080, nested["listen"])
 
 	list, ok := result["list"].([]interface{})
 	require.True(t, ok)
@@ -222,4 +222,29 @@ func TestVariableSubstitutor_RegisterSecretsMerges(t *testing.T) {
 	res, err := vs.Substitute(map[string]any{"v": "{{ secrets.a }}{{ secrets.b }}"})
 	require.NoError(t, err)
 	assert.Equal(t, "12", res["v"])
+}
+
+func TestVariableSubstitutor_NestedSecretsRedactedAndTypedValuesPreserved(t *testing.T) {
+	vs := NewVariableSubstitutor(logger.New())
+	vs.RegisterSecrets(map[string]any{
+		"nested": map[string]any{
+			"token": "TOP_SECRET_NESTED_999",
+		},
+	})
+	vs.RegisterVariable("flag", true)
+	vs.RegisterVariable("items", []any{"a", "b"})
+
+	res, err := vs.Substitute(map[string]any{
+		"sec":      "Bearer {{ secrets.nested.token }}",
+		"bool_val": "{{ flag }}",
+		"list_val": "{{ items }}",
+		"def_val":  "{{ missing_opt | default('fallback') }}",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer TOP_SECRET_NESTED_999", res["sec"])
+	assert.Equal(t, true, res["bool_val"])
+	assert.Equal(t, []any{"a", "b"}, res["list_val"])
+	assert.Equal(t, "fallback", res["def_val"])
+
+	assert.Equal(t, "Bearer <redacted:nested.token>", vs.RedactString("Bearer TOP_SECRET_NESTED_999"))
 }

@@ -10,22 +10,76 @@ import (
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
-// loadNestedPlaybook loads a nested playbook referenced by a step, resolving its
-// path against the parent file and inheriting parent targets if it omits its own.
-func (e *Executor) loadNestedPlaybook(step playbook.Step, parentFile string, activeParentHosts []*inventory.Host) (*playbook.Playbook, error) {
-	ref, err := step.ParsePlaybookRef()
+type nestedPlaybookChainKey struct{}
+
+const maxNestedPlaybookDepth = 16
+
+// checkAndPushPlaybookChain prevents self-referential or cyclic nested playbook
+// inclusions from infinitely recursing.
+func checkAndPushPlaybookChain(ctx context.Context, parentFile, childPath string) (context.Context, string, error) {
+	absChild, err := filepath.Abs(childPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse playbook reference: %w", err)
+		absChild = filepath.Clean(childPath)
 	}
 
-	path := ref.Src
+	var chain []string
+	if existing, ok := ctx.Value(nestedPlaybookChainKey{}).([]string); ok {
+		chain = append(chain, existing...)
+	} else if parentFile != "" {
+		if absParent, pErr := filepath.Abs(parentFile); pErr == nil {
+			chain = append(chain, absParent)
+		} else {
+			chain = append(chain, filepath.Clean(parentFile))
+		}
+	}
+
+	if len(chain) >= maxNestedPlaybookDepth {
+		return ctx, absChild, fmt.Errorf("nested playbook inclusion exceeded maximum depth of %d", maxNestedPlaybookDepth)
+	}
+
+	for _, visited := range chain {
+		if visited == absChild {
+			return ctx, absChild, fmt.Errorf("cyclic nested playbook reference detected: %s -> %s", visited, absChild)
+		}
+	}
+
+	nextChain := append(chain, absChild)
+	return context.WithValue(ctx, nestedPlaybookChainKey{}, nextChain), absChild, nil
+}
+
+// loadNestedPlaybook loads a nested playbook referenced by a step, resolving its
+// path against the parent file, checking for cycles, and evaluating templated vars.
+func (e *Executor) loadNestedPlaybook(ctx context.Context, step playbook.Step, parentFile string, activeParentHosts []*inventory.Host, planMode bool) (context.Context, *playbook.Playbook, error) {
+	ref, err := step.ParsePlaybookRef()
+	if err != nil {
+		return ctx, nil, fmt.Errorf("failed to parse playbook reference: %w", err)
+	}
+
+	var evalScope map[string]any
+	if len(activeParentHosts) > 0 {
+		evalScope = e.buildHostScope(activeParentHosts[0].ID)
+	}
+
+	srcPath := ref.Src
+	if substitutedSrc, sErr := e.variableSubstitutor.SubstituteText(srcPath, evalScope, planMode); sErr == nil {
+		srcPath = substitutedSrc
+	} else {
+		return ctx, nil, fmt.Errorf("failed to substitute nested playbook src: %w", sErr)
+	}
+
+	path := srcPath
 	if !filepath.IsAbs(path) && parentFile != "" {
 		path = filepath.Join(filepath.Dir(parentFile), path)
 	}
 
-	childPb, err := playbook.LoadFromFileAllowMissingTargets(path)
+	nextCtx, absChild, err := checkAndPushPlaybookChain(ctx, parentFile, path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load nested playbook: %w", err)
+		return ctx, nil, err
+	}
+
+	childPb, err := playbook.LoadFromFileAllowMissingTargets(absChild)
+	if err != nil {
+		return nextCtx, nil, fmt.Errorf("failed to load nested playbook: %w", err)
 	}
 
 	if childPb.Vars == nil {
@@ -35,19 +89,30 @@ func (e *Executor) loadNestedPlaybook(step playbook.Step, parentFile string, act
 	// If the child playbook omitted targets entirely, inherit the active parent hosts.
 	if len(childPb.Targets) == 0 && childPb.Targets == nil {
 		if len(activeParentHosts) == 0 {
-			return nil, fmt.Errorf("nested playbook omitted targets and no parent targets are available to inherit")
+			return nextCtx, nil, fmt.Errorf("nested playbook omitted targets and no parent targets are available to inherit")
 		}
 		childPb.Targets = make([]string, len(activeParentHosts))
 		for i, host := range activeParentHosts {
 			childPb.Targets[i] = host.ID
 		}
 	}
-	for k, v := range ref.Vars {
-		childPb.Vars[k] = v
-	}
-	return childPb, nil
-}
 
+	if len(ref.Vars) > 0 {
+		resolvedVars, vErr := e.variableSubstitutor.SubstituteWithScopeAndPlanMode(ref.Vars, evalScope, planMode)
+		if vErr != nil {
+			if planMode {
+				e.logger.Warn("Variable not available while planning nested playbook vars", "playbook", childPb.Metadata.Name, "error", vErr)
+				resolvedVars = ref.Vars
+			} else {
+				return nextCtx, nil, fmt.Errorf("failed to resolve nested playbook vars: %w", vErr)
+			}
+		}
+		for k, v := range resolvedVars {
+			childPb.Vars[k] = v
+		}
+	}
+	return nextCtx, childPb, nil
+}
 // executePlaybookStep executes a nested playbook reference
 func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) ModuleResult {
 	startTime := time.Now()
@@ -58,7 +123,7 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 
 	e.logger.Info("Executing playbook step", "step", stepName)
 
-	childPb, err := e.loadNestedPlaybook(step, parentFile, activeParentHosts)
+	nextCtx, childPb, err := e.loadNestedPlaybook(ctx, step, parentFile, activeParentHosts, false)
 	if err != nil {
 		return ModuleResult{
 			StepName:   stepName,
@@ -94,8 +159,10 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 		}
 	}
 
+	e.registerInventoryHostVars(childHosts)
+
 	// Collect facts since targets might be entirely different from the parent
-	successfulChildHosts, factsResult := e.collectFactsForHosts(ctx, childPb, childHosts)
+	successfulChildHosts, factsResult := e.collectFactsForHosts(nextCtx, childPb, childHosts)
 	if len(factsResult.FailedHosts) > 0 {
 		// Just fail the active parent hosts so they don't continue if the playbook execution fails on its targets
 		var failedParentIDs []string
@@ -128,8 +195,7 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 		Results: make([]ModuleResult, 0, len(childPb.Steps)),
 	}
 
-	err = e.executeModules(ctx, childPb, childResult, successfulChildHosts)
-
+	err = e.executeModules(nextCtx, childPb, childResult, successfulChildHosts)
 	// Combine results
 	childFailed := err != nil || len(childResult.Results) > 0 && !childResult.Results[len(childResult.Results)-1].Success
 	success := !childFailed
@@ -172,10 +238,10 @@ func (e *Executor) executePlaybookStep(ctx context.Context, step playbook.Step, 
 
 // planPlaybookStep generates a plan for a nested playbook reference
 func (e *Executor) planPlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) (*Plan, error) {
-	childPb, err := e.loadNestedPlaybook(step, parentFile, activeParentHosts)
+	nextCtx, childPb, err := e.loadNestedPlaybook(ctx, step, parentFile, activeParentHosts, true)
 	if err != nil {
 		return nil, err
 	}
 
-	return e.Plan(ctx, childPb)
+	return e.Plan(nextCtx, childPb)
 }
