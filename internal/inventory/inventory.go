@@ -66,6 +66,10 @@ type Host struct {
 	Metadata      map[string]string `json:"metadata" yaml:"metadata"`
 	Tags          map[string]string `json:"tags" yaml:"tags"`
 	Except        []string          `json:"except,omitempty" yaml:"except,omitempty"`
+	// Secrets resolve into {{ secrets.<name> }} and are masked at every
+	// output sink. secrets_file is env-format (KEY=VALUE), read lazily.
+	Secrets     map[string]any `json:"secrets,omitempty" yaml:"secrets,omitempty"`
+	SecretsFile string         `json:"secrets_file,omitempty" yaml:"secrets_file,omitempty"`
 	// Internal fields
 	CredentialKey string `json:"-" yaml:"-"` // Used for Just-In-Time decryption
 }
@@ -268,6 +272,16 @@ func (h *Host) UnmarshalYAML(unmarshal func(any) error) error {
 		}
 	}
 
+	// Handle secrets: inline map, an env-format file, or both.
+	if secretsRaw, ok := raw["secrets"]; ok {
+		if s := normalizeMapInterface(secretsRaw); s != nil {
+			h.Secrets = s
+		}
+	}
+	if secretsFile, ok := raw["secrets_file"].(string); ok {
+		h.SecretsFile = secretsFile
+	}
+
 	// Handle except list for ranged host definitions
 	if exceptRaw, ok := raw["except"]; ok {
 		switch e := exceptRaw.(type) {
@@ -308,6 +322,8 @@ type GroupConfig struct {
 	Scaling     *ScalingConfig `yaml:"scaling,omitempty" json:"scaling,omitempty"`
 	Constraints []string       `yaml:"constraints,omitempty" json:"constraints,omitempty"`
 	Vars        map[string]any `yaml:"vars,omitempty" json:"vars,omitempty"`
+	Secrets     map[string]any `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	SecretsFile string         `yaml:"secrets_file,omitempty" json:"secrets_file,omitempty"`
 }
 
 // ScalingConfig represents scaling configuration for a group
@@ -440,6 +456,13 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(any) error) error {
 				}
 				newHost.Tags = newTags
 
+				if host.Secrets != nil {
+					newSecrets := make(map[string]any, len(host.Secrets))
+					for k, v := range host.Secrets {
+						newSecrets[k] = v
+					}
+					newHost.Secrets = newSecrets
+				}
 				// Deep copy slices
 				if host.Groups != nil {
 					newGroups := make([]string, len(host.Groups))

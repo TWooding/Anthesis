@@ -1041,6 +1041,18 @@ func (s *Server) ImportInventory(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Inventory metadata.name is required"})
 			return
 		}
+		for _, h := range config.Hosts {
+			if strings.TrimSpace(h.SecretsFile) != "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Host '%s' specifies secrets_file, which is not permitted in web-uploaded inventories", h.ID)})
+				return
+			}
+		}
+		for gName, g := range config.Groups {
+			if strings.TrimSpace(g.SecretsFile) != "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Group '%s' specifies secrets_file, which is not permitted in web-uploaded inventories", gName)})
+				return
+			}
+		}
 		configs = append(configs, config)
 	}
 
