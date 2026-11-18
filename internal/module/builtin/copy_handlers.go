@@ -120,10 +120,7 @@ type windowsCopyHandler struct {
 }
 
 func (h *windowsCopyHandler) execute(ctx context.Context, conn connector.Connection, cmd string) (*connector.CommandResult, error) {
-	if h.escConfig != nil {
-		return conn.ExecuteEscalatedCommand(ctx, cmd, *h.escConfig)
-	}
-	return conn.ExecuteCommand(ctx, cmd)
+	return executePowerShell(ctx, conn, cmd, h.escConfig)
 }
 
 func (h *windowsCopyHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
@@ -131,33 +128,35 @@ func (h *windowsCopyHandler) resolveGlobs(ctx context.Context, conn connector.Co
 }
 
 func (h *windowsCopyHandler) fileExists(ctx context.Context, conn connector.Connection, path string) (bool, error) {
-	cmd := fmt.Sprintf("Test-Path -Path %s", psQuote(path))
+	cmd := fmt.Sprintf("Test-Path -LiteralPath %s", psQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return false, err
+	}
+	if res.ExitCode != 0 {
+		return false, fmt.Errorf("Test-Path failed: %s", getErrorMsg(res, nil))
 	}
 	return strings.TrimSpace(res.Stdout) == "True", nil
 }
 
 func (h *windowsCopyHandler) copyFile(ctx context.Context, conn connector.Connection, src, dest string, recursive, force bool) (bool, error) {
-	flags := []string{"-Path", fmt.Sprintf("'%s'", src), "-Destination", fmt.Sprintf("'%s'", dest)}
+	flags := []string{"-LiteralPath", psQuote(src), "-Destination", psQuote(dest)}
 	if recursive {
 		flags = append(flags, "-Recurse")
 	}
 	if force {
 		flags = append(flags, "-Force")
 	}
-	cmd := fmt.Sprintf("Copy-Item %s", strings.Join(flags, " "))
+	cmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; Copy-Item %s", strings.Join(flags, " "))
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil {
 		return false, err
 	}
 	if res.ExitCode != 0 {
-		return false, fmt.Errorf("Copy-Item failed: %s", strings.TrimSpace(res.Stderr))
+		return false, fmt.Errorf("Copy-Item failed: %s", getErrorMsg(res, nil))
 	}
 	return true, nil
 }
-
 func (h *windowsCopyHandler) setPermissions(ctx context.Context, conn connector.Connection, dest, mode string, recursive bool) (bool, error) {
 	// Windows uses icacls for ACL management; mode is not directly applicable.
 	// This is a no-op on Windows — permissions are managed via owner/group ACLs.
@@ -165,33 +164,44 @@ func (h *windowsCopyHandler) setPermissions(ctx context.Context, conn connector.
 }
 
 func (h *windowsCopyHandler) setOwnership(ctx context.Context, conn connector.Connection, dest, owner, group string, recursive bool) (bool, error) {
+	destArg, err := cmdQuote(dest)
+	if err != nil {
+		return false, err
+	}
+	ownerArg, err := cmdQuote(owner)
+	if err != nil {
+		return false, err
+	}
 	flags := ""
 	if recursive {
 		flags = " /T"
 	}
-	cmd := fmt.Sprintf("icacls '%s'%s /setowner %s", dest, flags, owner)
-	res, err := h.execute(ctx, conn, cmd)
+	cmd := fmt.Sprintf("icacls %s%s /setowner %s", destArg, flags, ownerArg)
+	var res *connector.CommandResult
+	if h.escConfig != nil {
+		res, err = conn.ExecuteEscalatedCommand(ctx, cmd, *h.escConfig)
+	} else {
+		res, err = conn.ExecuteCommand(ctx, cmd)
+	}
 	if err != nil {
 		return false, err
 	}
 	if res.ExitCode != 0 {
-		return false, fmt.Errorf("icacls failed: %s", strings.TrimSpace(res.Stderr))
+		return false, fmt.Errorf("icacls failed: %s", getErrorMsg(res, nil))
 	}
 	return true, nil
 }
 
 func (h *windowsCopyHandler) getCurrentMode(ctx context.Context, conn connector.Connection, path string) (string, error) {
-	// Windows doesn't have Unix-style mode bits
 	return "", nil
 }
 
 func (h *windowsCopyHandler) getCurrentOwner(ctx context.Context, conn connector.Connection, path string) (string, string, error) {
-	cmd := fmt.Sprintf("(Get-Acl %s).Owner", psQuote(path))
+	cmd := fmt.Sprintf("(Get-Acl -LiteralPath %s).Owner", psQuote(path))
 	res, err := h.execute(ctx, conn, cmd)
-	if err != nil {
+	if err != nil || res.ExitCode != 0 {
 		return "", "", err
 	}
 	owner := strings.TrimSpace(res.Stdout)
-	// Windows doesn't have a separate group concept in the same way
 	return owner, "", nil
 }

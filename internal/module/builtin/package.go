@@ -46,6 +46,60 @@ func isValidPackageManager(pm string) bool {
 	return slices.Contains(validPackageManagers, pm)
 }
 
+// isSafeShellToken rejects whitespace, control characters, and shell metacharacters
+// in package names and CLI option tokens so unquoted template commands cannot be injected.
+func isSafeShellToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	for _, r := range token {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+		switch r {
+		case ';', '&', '|', '`', '$', '(', ')', '<', '>', '\'', '"', '\\', '#', '*', '?', '[', ']', '{', '}', '!':
+			return false
+		}
+	}
+	return true
+}
+
+// extractPackagesList normalizes either `packages: [...]` or the single-package
+// shorthand `name: <pkg>` (with optional `state`, `version`, `options`) into a
+// uniform slice of package maps.
+func extractPackagesList(configMap map[string]any) ([]any, error) {
+	packages, hasPackages := configMap["packages"]
+	_, hasSingleName := configMap["name"]
+	if hasPackages && hasSingleName {
+		return nil, diagnostic.ModuleValidationError("package", "cannot specify both 'packages' and top-level 'name'")
+	}
+	if hasPackages {
+		packagesList, ok := packages.([]any)
+		if !ok {
+			return nil, fmt.Errorf("packages must be a list")
+		}
+		if len(packagesList) == 0 {
+			return nil, fmt.Errorf("packages list cannot be empty")
+		}
+		return packagesList, nil
+	}
+	if hasSingleName {
+		single := map[string]any{
+			"name": configMap["name"],
+		}
+		if st, ok := configMap["state"]; ok {
+			single["state"] = st
+		}
+		if ver, ok := configMap["version"]; ok {
+			single["version"] = ver
+		}
+		if opts, ok := configMap["options"]; ok {
+			single["options"] = opts
+		}
+		return []any{single}, nil
+	}
+	return nil, diagnostic.ModuleValidationError("package", "either 'packages' (list) or 'name' (string) is required")
+}
 // NewPackageModule creates a new package module
 func NewPackageModule(connManager connector.Manager, logger logger.Logger) *PackageModule {
 	logger.Debug("Creating package module", "connAvailable", connManager != nil)
@@ -74,7 +128,7 @@ var packageCommandTemplates = map[string]pkgCmds{
 	"zypper":     {check: "rpm -q %s", install: "zypper install -y %s", remove: "zypper remove -y %s", upgrade: "zypper update -y %s", cacheRefresh: "zypper --non-interactive refresh"},
 	"brew":       {check: "brew list %s", install: "brew install %s", remove: "brew uninstall %s", upgrade: "brew upgrade %s", cacheRefresh: "brew update"},
 	"chocolatey": {check: "choco list --local-only %s", install: "choco install %s -y --no-progress", remove: "choco uninstall %s -y --no-progress", upgrade: "choco upgrade %s -y"},
-	"winget":     {check: "winget list %s", install: "winget install %s --silent --accept-package-agreements --accept-source-agreements", remove: "winget uninstall %s --silent", upgrade: "winget upgrade %s", cacheRefresh: "winget source update"},
+	"winget":     {check: "winget list --exact -q %s --accept-source-agreements", install: "winget install --exact %s --silent --accept-package-agreements --accept-source-agreements", remove: "winget uninstall --exact %s --silent --accept-source-agreements", upgrade: "winget upgrade --exact %s --silent --accept-package-agreements --accept-source-agreements", cacheRefresh: "winget source update"},
 }
 
 // getPackageCommand returns a formatted command for the given package manager and action.
@@ -124,20 +178,10 @@ func (p *PackageModule) Validate(config any) error {
 		return err
 	}
 
-	packages, exists := configMap["packages"]
-	if !exists {
-		return diagnostic.ModuleValidationError("package", "packages field is required (must be a list)")
+	packagesList, err := extractPackagesList(configMap)
+	if err != nil {
+		return err
 	}
-
-	packagesList, ok := packages.([]any)
-	if !ok {
-		return fmt.Errorf("packages must be a list")
-	}
-
-	if len(packagesList) == 0 {
-		return fmt.Errorf("packages list cannot be empty")
-	}
-
 	// Read top-level state default so per-package state can be optional
 	defaultState, _ := configMap["state"].(string)
 
@@ -169,13 +213,47 @@ func (p *PackageModule) Validate(config any) error {
 			return fmt.Errorf("top-level state must be one of: %s", strings.Join(validStates, ", "))
 		}
 	}
+	if optsVal, exists := configMap["options"]; exists {
+		if err := validatePackageOptions(optsVal); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
 
+func validatePackageOptions(optionsVal any) error {
+	switch opts := optionsVal.(type) {
+	case []any:
+		for _, item := range opts {
+			s, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("options must be a list of strings")
+			}
+			if !isSafeShellToken(s) {
+				return diagnostic.ModuleValidationError("package", fmt.Sprintf("invalid package option %q: contains whitespace or unsafe shell characters", s))
+			}
+		}
+		return nil
+	case []string:
+		for _, s := range opts {
+			if !isSafeShellToken(s) {
+				return diagnostic.ModuleValidationError("package", fmt.Sprintf("invalid package option %q: contains whitespace or unsafe shell characters", s))
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("options must be a list of strings")
+	}
+}
+
 func (p *PackageModule) validateSinglePackage(pkgMap map[string]any, defaultState string) error {
-	if _, err := module.ParseRequiredStringField("package", pkgMap, "name"); err != nil {
+	name, err := module.ParseRequiredStringField("package", pkgMap, "name")
+	if err != nil {
 		return err
+	}
+	if !isSafeShellToken(name) {
+		return diagnostic.ModuleValidationError("package", fmt.Sprintf("invalid package name %q: contains whitespace or unsafe shell characters", name))
 	}
 
 	// Per-package state is optional when a top-level default exists.
@@ -198,11 +276,8 @@ func (p *PackageModule) validateSinglePackage(pkgMap map[string]any, defaultStat
 	}
 
 	if optionsVal, exists := pkgMap["options"]; exists {
-		switch optionsVal.(type) {
-		case []any, []string:
-			return nil
-		default:
-			return fmt.Errorf("options must be a list of strings")
+		if err := validatePackageOptions(optionsVal); err != nil {
+			return err
 		}
 	}
 
@@ -241,9 +316,9 @@ func (p *PackageModule) Plan(ctx context.Context, config any) (*module.PlanResul
 	changes := []string{}
 	willChange := false
 
-	packagesList, ok := configMap["packages"].([]any)
-	if !ok {
-		return nil, fmt.Errorf("packages must be a list")
+	packagesList, err := extractPackagesList(configMap)
+	if err != nil {
+		return nil, err
 	}
 
 	// Read top-level state default
@@ -389,9 +464,9 @@ func (p *PackageModule) Apply(ctx context.Context, config any) (*module.ApplyRes
 		}
 	}
 	// Handle packages
-	packagesList, ok := configMap["packages"].([]any)
-	if !ok {
-		return nil, fmt.Errorf("packages must be a list")
+	packagesList, err := extractPackagesList(configMap)
+	if err != nil {
+		return nil, err
 	}
 
 	// Batch path: group by state, run one check + one action per group
@@ -593,15 +668,22 @@ func (p *PackageModule) resolvePackageManager(ctx context.Context, conn connecto
 // detectPackageManager detects package manager on the target
 func (p *PackageModule) detectPackageManager(ctx context.Context, conn connector.Connection, targetOS string) (string, error) {
 	// If targetOS is Windows, only check Windows PMs
-	if strings.EqualFold(targetOS, "windows") {
-		winCmd := "if (Get-Command winget -ErrorAction SilentlyContinue) { 'winget' } elseif (Get-Command choco -ErrorAction SilentlyContinue) { 'chocolatey' } else { 'unknown' }"
-		res, err := conn.ExecuteCommand(ctx, winCmd)
-		if err == nil && res.ExitCode == 0 {
+	if strings.EqualFold(targetOS, "windows") || isWinRMConn(conn) {
+		winScript := "if (Get-Command winget -ErrorAction SilentlyContinue) { 'winget' } elseif (Get-Command choco -ErrorAction SilentlyContinue) { 'chocolatey' } else { 'unknown' }"
+		res, err := executePowerShell(ctx, conn, winScript, nil)
+		if err == nil && res != nil && res.ExitCode == 0 {
 			pm := strings.TrimSpace(res.Stdout)
 			if isValidPackageManager(pm) {
 				return pm, nil
 			}
 			return detectPackageManagerFromOutput(res.Stdout), nil
+		}
+		// Fallback to cmd.exe `where` if PowerShell fails
+		if wRes, wErr := conn.ExecuteCommand(ctx, "where winget 2>nul && echo winget || (where choco 2>nul && echo chocolatey || echo unknown)"); wErr == nil && wRes != nil && wRes.ExitCode == 0 {
+			pm := detectPackageManagerFromOutput(wRes.Stdout)
+			if isValidPackageManager(pm) {
+				return pm, nil
+			}
 		}
 		return "unknown", nil
 	}

@@ -161,17 +161,105 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 
 	s.logger.Debug("Applying shell command", "command", cfg.Command, "host", hostCtx.HostID)
 
-	// Handle directory changes first, then prepend the stdin-backed
-	// environment reader so secret values travel over stdin rather than
-	// appearing in the remote shell's argv (/proc/<pid>/cmdline and ps).
+	windowsTarget := isWindowsShellTarget(config, hostCtx.Connection)
+	winrmTarget := isWinRMConn(hostCtx.Connection)
+	lowerShell := strings.ToLower(strings.TrimSpace(cfg.Shell))
+	wantsPowerShell := lowerShell == "powershell" || lowerShell == "powershell.exe" || lowerShell == "pwsh" || lowerShell == "pwsh.exe"
+
 	cmd := cfg.Command
+	execCtx := ctx
+
+	if windowsTarget {
+		if targetUser != "" && !strings.EqualFold(strings.TrimSpace(targetUser), strings.TrimSpace(hostCtx.Connection.User())) {
+			return nil, fmt.Errorf("user switching via 'as' is not supported on Windows hosts")
+		}
+
+		if winrmTarget && !wantsPowerShell && len(cfg.Environment) == 0 {
+			// Pure WinRM cmd.exe execution (supports %ENV% syntax and cd /d)
+			if cfg.Chdir != "" {
+				chdirArg, qErr := cmdQuote(strings.ReplaceAll(cfg.Chdir, "/", `\`))
+				if qErr != nil {
+					return nil, qErr
+				}
+				cmd = fmt.Sprintf("cd /d %s && %s", chdirArg, cmd)
+			}
+			if cfg.Shell != "" && lowerShell != "cmd" && lowerShell != "cmd.exe" {
+				cmdArg, qErr := cmdQuote(cmd)
+				if qErr != nil {
+					return nil, qErr
+				}
+				cmd = fmt.Sprintf("%s /c %s", cfg.Shell, cmdArg)
+			}
+		} else {
+			// PowerShell execution (either LocalConnection on Windows, explicit shell: powershell/pwsh,
+			// or stdin-backed environment variable delivery over WinRM).
+			var psParts []string
+			if len(cfg.Environment) > 0 {
+				envKeys := make([]string, 0, len(cfg.Environment))
+				for k := range cfg.Environment {
+					envKeys = append(envKeys, k)
+				}
+				sort.Strings(envKeys)
+
+				var stdinBuf strings.Builder
+				for _, k := range envKeys {
+					v := strings.ReplaceAll(cfg.Environment[k], "\r", "")
+					v = strings.ReplaceAll(v, "\n", "")
+					stdinBuf.WriteString(v)
+					stdinBuf.WriteByte('\n')
+					psParts = append(psParts, fmt.Sprintf("$env:%s = [Console]::In.ReadLine()", k))
+				}
+				execCtx = connector.WithStdin(ctx, []byte(stdinBuf.String()))
+			}
+			if cfg.Chdir != "" {
+				psParts = append(psParts, fmt.Sprintf("Set-Location -LiteralPath %s", psQuote(cfg.Chdir)))
+			}
+			if winrmTarget && !wantsPowerShell {
+				// User didn't request PowerShell (e.g. wrote `echo %MY_VAR%`), so after setting
+				// $env:* via stdin in PowerShell, invoke cmd.exe /c so cmd syntax still works!
+				psParts = append(psParts, fmt.Sprintf("& cmd.exe /c %s", psQuote(cmd)))
+			} else {
+				psParts = append(psParts, cmd)
+			}
+			psScript := strings.Join(psParts, "; ")
+			if winrmTarget {
+				psBin := "powershell"
+				if strings.HasPrefix(lowerShell, "pwsh") {
+					psBin = "pwsh"
+				}
+				encoded := encodePowerShellCommand(psScript)
+				if psBin == "pwsh" {
+					encoded = strings.Replace(encoded, "powershell ", "pwsh ", 1)
+				}
+				cmd = encoded
+			} else if strings.HasPrefix(lowerShell, "pwsh") {
+				encoded := strings.Replace(encodePowerShellCommand(psScript), "powershell ", "pwsh ", 1)
+				cmd = encoded
+			} else {
+				cmd = psScript
+			}
+		}
+
+		s.logger.Debug("Executing Windows shell command", "command", cmd)
+		var execErr error
+		result, execErr := hostCtx.Connection.ExecuteCommand(execCtx, cmd)
+		if execErr != nil {
+			s.logger.Error("Command execution failed", "command", cmd, "error", execErr)
+			return nil, fmt.Errorf("failed to execute command: %w", execErr)
+		}
+		return s.finalizeShellResult(cfg, result)
+	}
+
+	// POSIX execution path
 	if cfg.Chdir != "" {
 		cmd = fmt.Sprintf("cd %s && %s", shellQuote(cfg.Chdir), cmd)
 	} else if targetUser != "" {
+		if strings.ContainsAny(targetUser, " \t\r\n;|&`$()<>'\"\\#*?[]{}") || strings.HasPrefix(targetUser, "-") {
+			return nil, fmt.Errorf("invalid escalation target user %q", targetUser)
+		}
 		cmd = fmt.Sprintf("(cd ~%s 2>/dev/null || cd) && %s", targetUser, cmd)
 	}
 
-	execCtx := ctx
 	if len(cfg.Environment) > 0 {
 		envKeys := make([]string, 0, len(cfg.Environment))
 		for k := range cfg.Environment {
@@ -180,37 +268,22 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		sort.Strings(envKeys)
 
 		var stdinBuf strings.Builder
-		if isWindowsShellTarget(config, hostCtx.Connection) {
-			readParts := make([]string, 0, len(envKeys))
-			for _, k := range envKeys {
-				v := strings.ReplaceAll(cfg.Environment[k], "\r", "")
-				v = strings.ReplaceAll(v, "\n", "")
-				stdinBuf.WriteString(v)
-				stdinBuf.WriteByte('\n')
-				readParts = append(readParts, fmt.Sprintf("$env:%s = [Console]::In.ReadLine()", k))
-			}
-			cmd = fmt.Sprintf("%s; %s", strings.Join(readParts, "; "), cmd)
-		} else {
-			readParts := make([]string, 0, len(envKeys))
-			for _, k := range envKeys {
-				v := strings.ReplaceAll(cfg.Environment[k], "\r", "")
-				v = strings.ReplaceAll(v, "\n", "")
-				stdinBuf.WriteString(v)
-				stdinBuf.WriteByte('\n')
-				readParts = append(readParts, fmt.Sprintf("IFS= read -r %s && export %s", k, k))
-			}
-			cmd = fmt.Sprintf("%s && %s", strings.Join(readParts, " && "), cmd)
+		readParts := make([]string, 0, len(envKeys))
+		for _, k := range envKeys {
+			v := strings.ReplaceAll(cfg.Environment[k], "\r", "")
+			v = strings.ReplaceAll(v, "\n", "")
+			stdinBuf.WriteString(v)
+			stdinBuf.WriteByte('\n')
+			readParts = append(readParts, fmt.Sprintf("IFS= read -r %s && export %s", k, k))
 		}
+		cmd = fmt.Sprintf("%s && %s", strings.Join(readParts, " && "), cmd)
 		execCtx = connector.WithStdin(ctx, []byte(stdinBuf.String()))
 	}
 
-	// Execute the command using the connection
 	logCommand := cmd
 	var result *connector.CommandResult
 
-	// Handle user switching (as.user) and optional shell wrapping
 	if targetUser != "" {
-		// Detect OS to handle cross-platform user switching
 		osCheckCmd := "uname -s"
 		osResult, err := hostCtx.Connection.ExecuteCommand(ctx, osCheckCmd)
 		if err != nil {
@@ -220,7 +293,6 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		osName := strings.TrimSpace(osResult.Stdout)
 
 		if strings.Contains(osName, "MINGW") || strings.Contains(osName, "CYGWIN") || strings.Contains(osName, "MSYS") || strings.Contains(strings.ToLower(osName), "windows") {
-			// Windows - user switching is not supported via this module yet
 			return nil, fmt.Errorf("user switching via 'as' is not supported on Windows hosts")
 		}
 
@@ -251,6 +323,11 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 		s.logger.Error("Command execution failed", "command", logCommand, "error", err)
 		return nil, fmt.Errorf("failed to execute command: %w", err)
 	}
+
+	return s.finalizeShellResult(cfg, result)
+}
+
+func (s *ShellModule) finalizeShellResult(cfg *ShellConfig, result *connector.CommandResult) (*module.ApplyResult, error) {
 
 	message := fmt.Sprintf("Command executed: %s", cfg.Command)
 	changed, err := s.evaluateChangedWhen(cfg.ChangedWhen, result)
@@ -370,6 +447,9 @@ func isValidEnvKey(k string) bool {
 }
 
 func isWindowsShellTarget(config any, conn connector.Connection) bool {
+	if isWinRMConn(conn) {
+		return true
+	}
 	if cfgMap, ok := config.(map[string]any); ok {
 		if osFamily, ok := cfgMap["_host_os_family"].(string); ok && osFamily != "" {
 			return strings.EqualFold(osFamily, "windows")

@@ -335,14 +335,32 @@ func (g *GroupModule) checkRemoteGroupState(ctx context.Context, conn connector.
 }
 
 func (g *GroupModule) checkRemoteWindowsGroupState(ctx context.Context, conn connector.Connection, name string) (bool, int, []string, error) {
-	// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
-	cmdStr := fmt.Sprintf("cmd /C net localgroup \"%s\"", name)
+	nameArg, qErr := cmdQuote(name)
+	if qErr != nil {
+		return false, 0, nil, qErr
+	}
+	cmdStr := fmt.Sprintf("cmd /C net localgroup %s", nameArg)
 	result, err := conn.ExecuteCommand(ctx, cmdStr)
 	if err != nil {
-		if strings.Contains(result.Stderr, "There is no such global user or group") || strings.Contains(result.Stderr, "The system cannot find the file specified") {
+		if result != nil && (strings.Contains(result.Stderr, "There is no such global user or group") || strings.Contains(result.Stderr, "The system cannot find the file specified")) {
 			return false, 0, nil, nil
 		}
 		return false, 0, nil, fmt.Errorf("failed to query remote windows group state: %w", err)
+	}
+	if result == nil {
+		return false, 0, nil, fmt.Errorf("failed to query remote windows group state: nil result")
+	}
+	combined := result.Stdout + "\n" + result.Stderr
+	if result.ExitCode != 0 {
+		if result.ExitCode == 1 || result.ExitCode == 2 ||
+			strings.Contains(combined, "1376") ||
+			strings.Contains(combined, "does not exist") ||
+			strings.Contains(combined, "There is no such global user or group") ||
+			strings.Contains(combined, "There is no domain user or group") ||
+			strings.Contains(combined, "The system cannot find the file specified") {
+			return false, 0, nil, nil
+		}
+		return false, 0, nil, fmt.Errorf("net localgroup %s failed (exit %d): %s", name, result.ExitCode, strings.TrimSpace(combined))
 	}
 
 	text := result.Stdout
@@ -435,8 +453,8 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 		if !exists {
 			cmd := g.buildRemoteGroupAddCommand(cfg, targetOS)
 			if isWindows {
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-					return nil, err
+				if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+					return nil, fmt.Errorf("failed to create Windows group %s: %s", cfg.Name, getErrorMsg(res, err))
 				}
 			} else {
 				if _, err := conn.ExecuteEscalatedCommand(ctx, cmd, escConfig); err != nil {
@@ -469,10 +487,13 @@ func (g *GroupModule) applyRemoteGroup(ctx context.Context, conn connector.Conne
 	case "absent":
 		if exists {
 			if isWindows {
-				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
-				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" /delete", cfg.Name)
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-					return nil, err
+				nameArg, qErr := cmdQuote(cfg.Name)
+				if qErr != nil {
+					return nil, qErr
+				}
+				cmd := fmt.Sprintf("cmd /C net localgroup %s /delete", nameArg)
+				if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+					return nil, fmt.Errorf("failed to remove Windows group %s: %s", cfg.Name, getErrorMsg(res, err))
 				}
 			} else {
 				cmd := fmt.Sprintf("groupdel %s", shellQuote(cfg.Name))
@@ -661,13 +682,20 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 	changes := []string{}
 
 	if isWindows {
+		nameArg, qErr := cmdQuote(cfg.Name)
+		if qErr != nil {
+			return nil, qErr
+		}
 		if cfg.Append {
 			for _, member := range cfg.Members {
 				if !slices.Contains(currentMembers, member) {
-					// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
-					cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /add", cfg.Name, member)
-					if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-						return nil, err
+					memArg, mErr := cmdQuote(member)
+					if mErr != nil {
+						return nil, mErr
+					}
+					cmd := fmt.Sprintf("cmd /C net localgroup %s %s /add", nameArg, memArg)
+					if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+						return nil, fmt.Errorf("failed to add %s to group %s: %s", member, cfg.Name, getErrorMsg(res, err))
 					}
 					changes = append(changes, fmt.Sprintf("Added %s to group %s", member, cfg.Name))
 				}
@@ -677,10 +705,13 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 
 		for _, member := range currentMembers {
 			if !slices.Contains(cfg.Members, member) {
-				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
-				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /delete", cfg.Name, member)
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-					return nil, err
+				memArg, mErr := cmdQuote(member)
+				if mErr != nil {
+					return nil, mErr
+				}
+				cmd := fmt.Sprintf("cmd /C net localgroup %s %s /delete", nameArg, memArg)
+				if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+					return nil, fmt.Errorf("failed to remove %s from group %s: %s", member, cfg.Name, getErrorMsg(res, err))
 				}
 				changes = append(changes, fmt.Sprintf("Removed %s from group %s", member, cfg.Name))
 			}
@@ -688,10 +719,13 @@ func (g *GroupModule) syncGroupMembersRemote(ctx context.Context, conn connector
 
 		for _, member := range cfg.Members {
 			if !slices.Contains(currentMembers, member) {
-				// cmd.exe arg escaping is limited: a '"' in the name/member would break out of these double quotes.
-				cmd := fmt.Sprintf("cmd /C net localgroup \"%s\" \"%s\" /add", cfg.Name, member)
-				if _, err := conn.ExecuteCommand(ctx, cmd); err != nil {
-					return nil, err
+				memArg, mErr := cmdQuote(member)
+				if mErr != nil {
+					return nil, mErr
+				}
+				cmd := fmt.Sprintf("cmd /C net localgroup %s %s /add", nameArg, memArg)
+				if res, err := conn.ExecuteCommand(ctx, cmd); err != nil || (res != nil && res.ExitCode != 0) {
+					return nil, fmt.Errorf("failed to add %s to group %s: %s", member, cfg.Name, getErrorMsg(res, err))
 				}
 				changes = append(changes, fmt.Sprintf("Added %s to group %s", member, cfg.Name))
 			}

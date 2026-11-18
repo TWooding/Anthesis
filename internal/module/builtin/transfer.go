@@ -597,16 +597,14 @@ func (t *TransferModule) getRemoteDirEntries(ctx context.Context, conn connector
 
 	if isWinRMConn(conn) {
 		quotedPath := psQuote(path)
-		cmd := fmt.Sprintf("Get-ChildItem -Path %s | ForEach-Object { \"$($_.Name):$($_.Length)\" }", quotedPath)
-		res, err := conn.ExecuteCommand(ctx, cmd)
+		cmd := fmt.Sprintf("if (Test-Path -LiteralPath %s -PathType Container) { Get-ChildItem -LiteralPath %s -Force | ForEach-Object { \"$($_.Name):$($_.Length)\" } } else { exit 1 }", quotedPath, quotedPath)
+		res, err := executePowerShell(ctx, conn, cmd, nil)
 		if err != nil {
 			return nil, err
 		}
 		if res.ExitCode != 0 {
-			// Directory possibly doesn't exist
 			return nil, fmt.Errorf("remote directory check failed")
 		}
-
 		scanner := bufio.NewScanner(strings.NewReader(res.Stdout))
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -721,8 +719,8 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 	isDir := false
 	if isWinRMConn(conn) {
 		quotedPath := psQuote(path)
-		cmd := fmt.Sprintf("Test-Path %s -PathType Container", quotedPath)
-		res, err := conn.ExecuteCommand(ctx, cmd)
+		cmd := fmt.Sprintf("Test-Path -LiteralPath %s -PathType Container", quotedPath)
+		res, err := executePowerShell(ctx, conn, cmd, nil)
 		if res == nil {
 			return "", err
 		}
@@ -757,17 +755,16 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 	}
 
 	if isWinRMConn(conn) {
-		// PowerShell - use backtick escaping for PowerShell paths or double single quotes
 		quotedPath := psQuote(path)
-		cmd := fmt.Sprintf("Get-FileHash -Path %s -Algorithm SHA256 | Select-Object -ExpandProperty Hash", quotedPath)
-		res, err := conn.ExecuteCommand(ctx, cmd)
+		cmd := fmt.Sprintf("if (Test-Path -LiteralPath %s -PathType Leaf) { (Get-FileHash -LiteralPath %s -Algorithm SHA256).Hash.ToLower() }", quotedPath, quotedPath)
+		res, err := executePowerShell(ctx, conn, cmd, nil)
 		if err != nil {
 			return "", err
 		}
 		if res.ExitCode != 0 {
 			return "", nil
 		}
-		return strings.TrimSpace(res.Stdout), nil
+		return strings.ToLower(strings.TrimSpace(res.Stdout)), nil
 	}
 
 	// Assume Unix-like

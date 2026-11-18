@@ -119,16 +119,9 @@ func (h *HostnameModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 	var result *connector.CommandResult
 	isWindows := strings.ToLower(hostCtx.OSFamily) == "windows"
 
-	if isWindows {
-		// On Windows, Rename-Computer requires a restart to take full effect, but it sets it.
-		// Use PowerShell command.
-		cmd := fmt.Sprintf("Rename-Computer -NewName %q -Force", cfg.Name)
-		result, err = hostCtx.Connection.ExecuteCommand(ctx, cmd) // PowerShell or cmd? Wait, ExecuteCommand runs cmd normally? Let's check how winrm connector runs it or just run powershell.exe
-		if err == nil && result.ExitCode != 0 {
-			// Try powershell.exe wrapper just in case
-			cmd = fmt.Sprintf("powershell.exe -NoProfile -NonInteractive -Command \"Rename-Computer -NewName '%s' -Force\"", cfg.Name)
-			result, err = hostCtx.Connection.ExecuteCommand(ctx, cmd)
-		}
+	if isWindows || isWinRMConn(hostCtx.Connection) {
+		cmd := fmt.Sprintf("Rename-Computer -NewName %s -Force", psQuote(cfg.Name))
+		result, err = executePowerShell(ctx, hostCtx.Connection, cmd, nil)
 	} else {
 		// On Linux
 		cmd := fmt.Sprintf("hostnamectl set-hostname %q", cfg.Name)

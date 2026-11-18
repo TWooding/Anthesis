@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
-
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
 	module "github.com/twooding/anthesis/internal/module"
@@ -488,7 +488,14 @@ func isCrontabPrivilegeError(output string) bool {
 }
 
 func (c *CronModule) fetchWindowsTask(ctx context.Context, isRemote bool, hostID, name string) (bool, string, error) {
-	cmd := fmt.Sprintf("schtasks /Query /TN %s /FO LIST /V", shellQuote(name))
+	nameArg, qErr := cmdQuote(name)
+	if qErr != nil {
+		return false, "", qErr
+	}
+	cmd := fmt.Sprintf("schtasks /Query /TN %s /FO LIST /V", nameArg)
+	if !isRemote && strings.EqualFold(runtime.GOOS, "windows") {
+		cmd = "cmd /c " + cmd
+	}
 	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
 	if err != nil {
 		return false, "", err
@@ -506,7 +513,14 @@ func (c *CronModule) fetchWindowsTask(ctx context.Context, isRemote bool, hostID
 }
 
 func (c *CronModule) removeWindowsTask(ctx context.Context, isRemote bool, hostID, name string) error {
-	cmd := fmt.Sprintf("schtasks /Delete /TN %s /F", shellQuote(name))
+	nameArg, qErr := cmdQuote(name)
+	if qErr != nil {
+		return qErr
+	}
+	cmd := fmt.Sprintf("schtasks /Delete /TN %s /F", nameArg)
+	if !isRemote && strings.EqualFold(runtime.GOOS, "windows") {
+		cmd = "cmd /c " + cmd
+	}
 	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
 	if err != nil {
 		return err
@@ -635,8 +649,16 @@ func (c *CronModule) applyWindowsTask(ctx context.Context, isRemote bool, hostID
 	if !ok {
 		return errWindowsScheduleUnrepresentable(cfg.Name)
 	}
+	nameArg, qErr := cmdQuote(cfg.Name)
+	if qErr != nil {
+		return qErr
+	}
+	jobArg, jErr := cmdQuote(cfg.Job)
+	if jErr != nil {
+		return jErr
+	}
 
-	cmd := fmt.Sprintf("schtasks /Create /F /TN %s /SC %s", shellQuote(cfg.Name), sched.frequency)
+	cmd := fmt.Sprintf("schtasks /Create /F /TN %s /SC %s", nameArg, sched.frequency)
 	if sched.modifier != "" {
 		cmd += fmt.Sprintf(" /MO %s", sched.modifier)
 	}
@@ -646,7 +668,10 @@ func (c *CronModule) applyWindowsTask(ctx context.Context, isRemote bool, hostID
 	if sched.day != "" {
 		cmd += fmt.Sprintf(" /D %s", sched.day)
 	}
-	cmd += fmt.Sprintf(" /TR %s", shellQuote(cfg.Job))
+	cmd += fmt.Sprintf(" /TR %s", jobArg)
+	if !isRemote && strings.EqualFold(runtime.GOOS, "windows") {
+		cmd = "cmd /c " + cmd
+	}
 
 	result, err := runCommandResult(ctx, isRemote, hostID, cmd, c.connManager, nil)
 	if err != nil {

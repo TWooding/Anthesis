@@ -115,8 +115,8 @@ func TestCronApply_WindowsPresentUsesSchtasks(t *testing.T) {
 	assert.Contains(t, res.Message, "Created scheduled task anthesis-test")
 
 	require.Len(t, conn.commands, 2)
-	assert.Contains(t, conn.commands[0], "schtasks /Query /TN 'anthesis-test'")
-	assert.Contains(t, conn.commands[1], "schtasks /Create /F /TN 'anthesis-test' /SC DAILY /ST 04:30 /TR 'echo hello'")
+	assert.Contains(t, conn.commands[0], `schtasks /Query /TN "anthesis-test"`)
+	assert.Contains(t, conn.commands[1], `schtasks /Create /F /TN "anthesis-test" /SC DAILY /ST 04:30 /TR "echo hello"`)
 }
 
 func TestCronPlanAndApplyAgree_WindowsUnmappableSchedule(t *testing.T) {

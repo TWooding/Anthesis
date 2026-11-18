@@ -188,3 +188,9 @@ func TestExpandHomePaths_LookupFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestEncodePowerShellCommand_RoundTripFormat(t *testing.T) {
+	cmd := encodePowerShellCommand("Write-Output 'ok'")
+	assert.True(t, strings.HasPrefix(cmd, "powershell -NoProfile -NonInteractive -EncodedCommand "))
+	assert.NotContains(t, cmd, "'")
+}

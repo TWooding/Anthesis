@@ -401,3 +401,24 @@ func TestUpgradePackage_ExecuteErrorIsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to upgrade package")
 	assert.Contains(t, err.Error(), "ssh: connection lost")
 }
+
+func TestPackageModule_SingleNameShorthandAndShellSafety(t *testing.T) {
+	pm := &PackageModule{}
+
+	// Documented single-package shorthand `name: curl`
+	require.NoError(t, pm.Validate(map[string]any{
+		"name":  "curl",
+		"state": "present",
+	}))
+
+	// Reject shell metacharacters / whitespace in package name and options
+	for _, bad := range []string{"curl; uname -a #", "nginx && id", "pkg name"} {
+		err := pm.Validate(map[string]any{"name": bad, "state": "present"})
+		require.Error(t, err, "expected package name %q to be rejected", bad)
+	}
+	err := pm.Validate(map[string]any{
+		"name":    "curl",
+		"options": []any{"--allow;id"},
+	})
+	require.Error(t, err)
+}

@@ -876,38 +876,43 @@ type windowsFileHandler struct {
 }
 
 func (h *windowsFileHandler) execute(ctx context.Context, conn connector.Connection, cmd string) (*connector.CommandResult, error) {
-	if h.escConfig != nil {
-		return conn.ExecuteEscalatedCommand(ctx, cmd, *h.escConfig)
-	}
-	return conn.ExecuteCommand(ctx, cmd)
+	return executePowerShell(ctx, conn, cmd, h.escConfig)
 }
 
 func (h *windowsFileHandler) resolveGlobs(ctx context.Context, conn connector.Connection, pattern string) ([]string, error) {
 	return resolveWindowsGlobs(ctx, conn, pattern, h.escConfig)
 }
 
+func windowsParentDir(p string) string {
+	normalized := strings.ReplaceAll(p, `\`, "/")
+	dir := path.Dir(normalized)
+	if strings.Contains(p, `\`) && !strings.Contains(p, "/") {
+		return strings.ReplaceAll(dir, "/", `\`)
+	}
+	return dir
+}
+
 func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
-	// Use PowerShell for Windows file operations
-	// Check if file exists
-	checkCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Leaf", cfg.Path)
-	res, _ := h.execute(ctx, conn, checkCmd)
-	fileExists := res != nil && strings.TrimSpace(res.Stdout) == "True"
+	checkCmd := fmt.Sprintf("Test-Path -Path %s -PathType Leaf", psQuote(cfg.Path))
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("failed to check file %s on Windows: %s", cfg.Path, getErrorMsg(res, err))
+	}
+	fileExists := strings.TrimSpace(res.Stdout) == "True"
 
 	changed := false
 	if !fileExists {
-		// Create directory if it doesn't exist
-		dir := path.Dir(cfg.Path)
-		if dir != "." && dir != "/" {
-			mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s'", dir)
-			if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
-				h.logger.Debug("Failed to create directory on Windows", "path", dir, "error", err)
+		dir := windowsParentDir(cfg.Path)
+		if dir != "." && dir != "/" && dir != `\` {
+			mkdirCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path %s | Out-Null", psQuote(dir))
+			if mRes, mErr := h.execute(ctx, conn, mkdirCmd); mErr != nil || mRes == nil || mRes.ExitCode != 0 {
+				return false, fmt.Errorf("failed to create parent directory %s on Windows: %s", dir, getErrorMsg(mRes, mErr))
 			}
 		}
 
-		// Create file
-		createCmd := fmt.Sprintf("New-Item -ItemType File -Force -Path '%s'", cfg.Path)
-		if _, err := h.execute(ctx, conn, createCmd); err != nil {
-			return false, fmt.Errorf("failed to create file on Windows: %w", err)
+		createCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType File -Force -Path %s | Out-Null", psQuote(cfg.Path))
+		if cRes, cErr := h.execute(ctx, conn, createCmd); cErr != nil || cRes == nil || cRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create file %s on Windows: %s", cfg.Path, getErrorMsg(cRes, cErr))
 		}
 		changed = true
 	} else if cfg.Force && cfg.Content != "" {
@@ -926,9 +931,9 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 		}
 
 		desiredB64 := base64.StdEncoding.EncodeToString([]byte(cfg.Content))
-		contentCmd := fmt.Sprintf("$bytes = [Convert]::FromBase64String('%s'); [System.IO.File]::WriteAllBytes('%s', $bytes)", desiredB64, cfg.Path)
-		if _, err := h.execute(ctx, conn, contentCmd); err != nil {
-			return false, fmt.Errorf("failed to write content on Windows: %w", err)
+		contentCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; $bytes = [Convert]::FromBase64String('%s'); [System.IO.File]::WriteAllBytes(%s, $bytes)", desiredB64, psQuote(cfg.Path))
+		if wRes, wErr := h.execute(ctx, conn, contentCmd); wErr != nil || wRes == nil || wRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to write content to %s on Windows: %s", cfg.Path, getErrorMsg(wRes, wErr))
 		}
 		changed = true
 	}
@@ -936,14 +941,13 @@ func (h *windowsFileHandler) ensureFilePresent(ctx context.Context, conn connect
 	return changed, nil
 }
 
-func (h *windowsFileHandler) isContentDifferent(ctx context.Context, conn connector.Connection, path string, desiredContent string) (bool, error) {
+func (h *windowsFileHandler) isContentDifferent(ctx context.Context, conn connector.Connection, filePath string, desiredContent string) (bool, error) {
 	desiredB64 := base64.StdEncoding.EncodeToString([]byte(desiredContent))
-	quotedPath := strings.ReplaceAll(path, "'", "''")
-	cmd := fmt.Sprintf("$p = '%s'; if (Test-Path -Path $p -PathType Leaf) { $bytes = [System.IO.File]::ReadAllBytes($p); [Convert]::ToBase64String($bytes) } else { Write-Host '__NOT_FILE__' }", quotedPath)
+	cmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; $p = %s; if (Test-Path -Path $p -PathType Leaf) { $bytes = [System.IO.File]::ReadAllBytes($p); [Convert]::ToBase64String($bytes) } else { Write-Output '__NOT_FILE__' }", psQuote(filePath))
 
 	res, err := h.execute(ctx, conn, cmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
-		return true, fmt.Errorf("failed to read remote file content")
+		return true, fmt.Errorf("failed to read remote file content: %s", getErrorMsg(res, err))
 	}
 
 	actualB64 := strings.TrimSpace(res.Stdout)
@@ -954,14 +958,12 @@ func (h *windowsFileHandler) isContentDifferent(ctx context.Context, conn connec
 	return actualB64 != desiredB64, nil
 }
 
-// inspectSoftLink reports the current symlink state without modifying it, so
-// Plan and Apply share the same view. kind is "missing", "link", or "exists";
-// target is the current link target, populated only for "link".
-func (h *windowsFileHandler) inspectSoftLink(ctx context.Context, conn connector.Connection, path string) (string, string, error) {
-	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.LinkType -eq 'SymbolicLink') { Write-Host 'LINK|' + $item.Target } else { Write-Host 'EXISTS' } } else { Write-Host 'MISSING' }", path, path)
+func (h *windowsFileHandler) inspectSoftLink(ctx context.Context, conn connector.Connection, filePath string) (string, string, error) {
+	qp := psQuote(filePath)
+	checkCmd := fmt.Sprintf("if (Test-Path -Path %s) { $item = Get-Item -Path %s -Force; if ($item.LinkType -eq 'SymbolicLink') { Write-Output ('LINK|' + $item.Target) } else { Write-Output 'EXISTS' } } else { Write-Output 'MISSING' }", qp, qp)
 	res, err := h.execute(ctx, conn, checkCmd)
-	if err != nil || res == nil {
-		return "", "", fmt.Errorf("failed to inspect symlink state on Windows: %w", err)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return "", "", fmt.Errorf("failed to inspect symlink state on Windows: %s", getErrorMsg(res, err))
 	}
 
 	output := strings.TrimSpace(res.Stdout)
@@ -985,15 +987,18 @@ func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn con
 		return false, err
 	}
 
+	qp := psQuote(cfg.Path)
+	qs := psQuote(cfg.Src)
+
 	if kind == "missing" {
-		dir := path.Dir(cfg.Path)
-		mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s' | Out-Null", dir)
-		if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
-			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
+		dir := windowsParentDir(cfg.Path)
+		mkdirCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path %s | Out-Null", psQuote(dir))
+		if mRes, mErr := h.execute(ctx, conn, mkdirCmd); mErr != nil || mRes == nil || mRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create directory on Windows: %s", getErrorMsg(mRes, mErr))
 		}
-		createCmd := fmt.Sprintf("New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Src)
-		if _, err := h.execute(ctx, conn, createCmd); err != nil {
-			return false, fmt.Errorf("failed to create symlink on Windows: %w", err)
+		createCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType SymbolicLink -Path %s -Target %s -Force | Out-Null", qp, qs)
+		if cRes, cErr := h.execute(ctx, conn, createCmd); cErr != nil || cRes == nil || cRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create symlink on Windows: %s", getErrorMsg(cRes, cErr))
 		}
 		return true, nil
 	}
@@ -1002,9 +1007,9 @@ func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn con
 		if currentTarget == cfg.Src {
 			return false, nil
 		}
-		updateCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force; New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
-		if _, err := h.execute(ctx, conn, updateCmd); err != nil {
-			return false, fmt.Errorf("failed to update symlink on Windows: %w", err)
+		updateCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; Remove-Item -Path %s -Force; New-Item -ItemType SymbolicLink -Path %s -Target %s -Force | Out-Null", qp, qp, qs)
+		if uRes, uErr := h.execute(ctx, conn, updateCmd); uErr != nil || uRes == nil || uRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to update symlink on Windows: %s", getErrorMsg(uRes, uErr))
 		}
 		return true, nil
 	}
@@ -1013,23 +1018,20 @@ func (h *windowsFileHandler) ensureSoftLinkPresent(ctx context.Context, conn con
 		return false, fmt.Errorf("path %s exists and is not a symbolic link; set force: true to replace", cfg.Path)
 	}
 
-	replaceCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force -Recurse; New-Item -ItemType SymbolicLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
-	if _, err := h.execute(ctx, conn, replaceCmd); err != nil {
-		return false, fmt.Errorf("failed to replace path with symlink on Windows: %w", err)
+	replaceCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; Remove-Item -Path %s -Force -Recurse; New-Item -ItemType SymbolicLink -Path %s -Target %s -Force | Out-Null", qp, qp, qs)
+	if rRes, rErr := h.execute(ctx, conn, replaceCmd); rErr != nil || rRes == nil || rRes.ExitCode != 0 {
+		return false, fmt.Errorf("failed to replace path with symlink on Windows: %s", getErrorMsg(rRes, rErr))
 	}
 
 	return true, nil
 }
 
-// inspectHardLink reports the current hard-link state without modifying it,
-// so Plan and Apply share the same view. kind is "missing", "dir", "linked"
-// (path exists and is a hard link), or "file". Windows cannot cheaply verify
-// the link target, matching ensureHardLinkPresent's semantics.
 func (h *windowsFileHandler) inspectHardLink(ctx context.Context, conn connector.Connection, cfg *FileConfig) (string, error) {
-	checkCmd := fmt.Sprintf("if (Test-Path -Path '%s') { $item = Get-Item -Path '%s' -Force; if ($item.PSIsContainer) { Write-Host 'DIR' } else { if ($item.LinkType -eq 'HardLink') { Write-Host 'HARD' } else { Write-Host 'FILE' } } } else { Write-Host 'MISSING' }", cfg.Path, cfg.Path)
+	qp := psQuote(cfg.Path)
+	checkCmd := fmt.Sprintf("if (Test-Path -Path %s) { $item = Get-Item -Path %s -Force; if ($item.PSIsContainer) { Write-Output 'DIR' } else { if ($item.LinkType -eq 'HardLink') { Write-Output 'HARD' } else { Write-Output 'FILE' } } } else { Write-Output 'MISSING' }", qp, qp)
 	res, err := h.execute(ctx, conn, checkCmd)
-	if err != nil || res == nil {
-		return "", fmt.Errorf("failed to inspect hard link state on Windows: %w", err)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return "", fmt.Errorf("failed to inspect hard link state on Windows: %s", getErrorMsg(res, err))
 	}
 
 	switch strings.TrimSpace(res.Stdout) {
@@ -1049,9 +1051,12 @@ func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn con
 		return false, fmt.Errorf("src is required when state is 'hard'")
 	}
 
-	checkSrcCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Leaf", cfg.Src)
-	res, _ := h.execute(ctx, conn, checkSrcCmd)
-	if res == nil || strings.TrimSpace(res.Stdout) != "True" {
+	qp := psQuote(cfg.Path)
+	qs := psQuote(cfg.Src)
+
+	checkSrcCmd := fmt.Sprintf("Test-Path -Path %s -PathType Leaf", qs)
+	res, err := h.execute(ctx, conn, checkSrcCmd)
+	if err != nil || res == nil || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "True" {
 		return false, fmt.Errorf("source path %s does not exist or is not a file", cfg.Src)
 	}
 
@@ -1061,14 +1066,14 @@ func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn con
 	}
 
 	if kind == "missing" {
-		dir := path.Dir(cfg.Path)
-		mkdirCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s' | Out-Null", dir)
-		if _, err := h.execute(ctx, conn, mkdirCmd); err != nil {
-			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
+		dir := windowsParentDir(cfg.Path)
+		mkdirCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path %s | Out-Null", psQuote(dir))
+		if mRes, mErr := h.execute(ctx, conn, mkdirCmd); mErr != nil || mRes == nil || mRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create directory on Windows: %s", getErrorMsg(mRes, mErr))
 		}
-		createCmd := fmt.Sprintf("New-Item -ItemType HardLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Src)
-		if _, err := h.execute(ctx, conn, createCmd); err != nil {
-			return false, fmt.Errorf("failed to create hard link on Windows: %w", err)
+		createCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType HardLink -Path %s -Target %s -Force | Out-Null", qp, qs)
+		if cRes, cErr := h.execute(ctx, conn, createCmd); cErr != nil || cRes == nil || cRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create hard link on Windows: %s", getErrorMsg(cRes, cErr))
 		}
 		return true, nil
 	}
@@ -1081,23 +1086,27 @@ func (h *windowsFileHandler) ensureHardLinkPresent(ctx context.Context, conn con
 		return false, fmt.Errorf("path %s exists and is not a hard link; set force: true to replace", cfg.Path)
 	}
 
-	replaceCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force -Recurse; New-Item -ItemType HardLink -Path '%s' -Target '%s' -Force | Out-Null", cfg.Path, cfg.Path, cfg.Src)
-	if _, err := h.execute(ctx, conn, replaceCmd); err != nil {
-		return false, fmt.Errorf("failed to replace path with hard link on Windows: %w", err)
+	replaceCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; Remove-Item -Path %s -Force -Recurse; New-Item -ItemType HardLink -Path %s -Target %s -Force | Out-Null", qp, qp, qs)
+	if rRes, rErr := h.execute(ctx, conn, replaceCmd); rErr != nil || rRes == nil || rRes.ExitCode != 0 {
+		return false, fmt.Errorf("failed to replace path with hard link on Windows: %s", getErrorMsg(rRes, rErr))
 	}
 
 	return true, nil
 }
 
 func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
-	checkCmd := fmt.Sprintf("Test-Path -Path '%s' -PathType Container", cfg.Path)
-	res, _ := h.execute(ctx, conn, checkCmd)
-	dirExists := res != nil && strings.TrimSpace(res.Stdout) == "True"
+	qp := psQuote(cfg.Path)
+	checkCmd := fmt.Sprintf("Test-Path -Path %s -PathType Container", qp)
+	res, err := h.execute(ctx, conn, checkCmd)
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return false, fmt.Errorf("failed to check directory %s on Windows: %s", cfg.Path, getErrorMsg(res, err))
+	}
+	dirExists := strings.TrimSpace(res.Stdout) == "True"
 
 	if !dirExists {
-		createCmd := fmt.Sprintf("New-Item -ItemType Directory -Force -Path '%s'", cfg.Path)
-		if _, err := h.execute(ctx, conn, createCmd); err != nil {
-			return false, fmt.Errorf("failed to create directory on Windows: %w", err)
+		createCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path %s | Out-Null", qp)
+		if cRes, cErr := h.execute(ctx, conn, createCmd); cErr != nil || cRes == nil || cRes.ExitCode != 0 {
+			return false, fmt.Errorf("failed to create directory %s on Windows: %s", cfg.Path, getErrorMsg(cRes, cErr))
 		}
 		return true, nil
 	}
@@ -1105,9 +1114,10 @@ func (h *windowsFileHandler) ensureDirectoryPresent(ctx context.Context, conn co
 }
 
 func (h *windowsFileHandler) ensureAbsent(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
-	checkCmd := fmt.Sprintf("Test-Path -Path '%s'", cfg.Path)
+	qp := psQuote(cfg.Path)
+	checkCmd := fmt.Sprintf("Test-Path -Path %s", qp)
 	res, err := h.execute(ctx, conn, checkCmd)
-	if err != nil || res == nil {
+	if err != nil || res == nil || res.ExitCode != 0 {
 		return false, fmt.Errorf("failed to check whether %s exists on Windows: %s", cfg.Path, getErrorMsg(res, err))
 	}
 	exists := strings.TrimSpace(res.Stdout) == "True"
@@ -1116,28 +1126,27 @@ func (h *windowsFileHandler) ensureAbsent(ctx context.Context, conn connector.Co
 		return false, nil
 	}
 
-	rmCmd := fmt.Sprintf("Remove-Item -Path '%s' -Force", cfg.Path)
+	rmCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; Remove-Item -Path %s -Force", qp)
 	if cfg.Recursive {
 		rmCmd += " -Recurse"
 	}
 
-	if _, err := h.execute(ctx, conn, rmCmd); err != nil {
-		return false, fmt.Errorf("failed to remove path on Windows: %w", err)
+	if rRes, rErr := h.execute(ctx, conn, rmCmd); rErr != nil || rRes == nil || rRes.ExitCode != 0 {
+		return false, fmt.Errorf("failed to remove %s on Windows: %s", cfg.Path, getErrorMsg(rRes, rErr))
 	}
 	return true, nil
 }
 
 func (h *windowsFileHandler) setPermissions(ctx context.Context, conn connector.Connection, cfg *FileConfig) (bool, error) {
-	// Windows permissions (ACLs) are complex and don't map well to octal modes.
-	// For now, we'll log that this is not fully supported via octal modes.
 	if cfg.Mode != "" {
 		h.logger.Warn("Octal mode permissions are not supported on Windows", "path", cfg.Path, "mode", cfg.Mode)
 	}
 
 	changed := false
 	if cfg.Owner != "" {
-		// Very basic ownership change using PowerShell
-		ownerCmd := fmt.Sprintf("$acl = Get-Acl '%s'; $owner = New-Object System.Security.Principal.NTAccount('%s'); $acl.SetOwner($owner); Set-Acl '%s' $acl", cfg.Path, cfg.Owner, cfg.Path)
+		qp := psQuote(cfg.Path)
+		qo := psQuote(cfg.Owner)
+		ownerCmd := fmt.Sprintf("$ErrorActionPreference = 'Stop'; $acl = Get-Acl %s; $owner = New-Object System.Security.Principal.NTAccount(%s); $acl.SetOwner($owner); Set-Acl %s $acl", qp, qo, qp)
 		res, err := h.execute(ctx, conn, ownerCmd)
 		if err != nil || res == nil || res.ExitCode != 0 {
 			return false, fmt.Errorf("failed to set owner %s on %s: %s", cfg.Owner, cfg.Path, getErrorMsg(res, err))
@@ -1148,22 +1157,22 @@ func (h *windowsFileHandler) setPermissions(ctx context.Context, conn connector.
 	return changed, nil
 }
 
-func (h *windowsFileHandler) checkCurrentState(ctx context.Context, conn connector.Connection, path string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
+func (h *windowsFileHandler) checkCurrentState(ctx context.Context, conn connector.Connection, filePath string) (exists bool, isDir bool, mode string, owner string, group string, err error) {
 	script := fmt.Sprintf(`
-$path = '%s'
-if (Test-Path $path) {
-    $item = Get-Item $path
+$path = %s
+if (Test-Path -LiteralPath $path) {
+    $item = Get-Item -LiteralPath $path -Force
     $isDir = $item.PSIsContainer
-    $owner = (Get-Acl $path).Owner
-    Write-Host "True|$isDir|$owner"
+    $owner = (Get-Acl -LiteralPath $path).Owner
+    Write-Output "True|$isDir|$owner"
 } else {
-    Write-Host "False"
+    Write-Output "False"
 }
-`, path)
+`, psQuote(filePath))
 
 	res, err := h.execute(ctx, conn, script)
-	if err != nil || res == nil {
-		return false, false, "", "", "", err
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return false, false, "", "", "", fmt.Errorf("failed to check Windows file state: %s", getErrorMsg(res, err))
 	}
 
 	output := strings.TrimSpace(res.Stdout)
@@ -1176,7 +1185,6 @@ if (Test-Path $path) {
 		exists = true
 		isDir = strings.EqualFold(parts[1], "True")
 		owner = parts[2]
-		// mode and group are harder to map directly from Windows
 		return exists, isDir, "", owner, "", nil
 	}
 

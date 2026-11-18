@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/winrm"
@@ -28,8 +30,50 @@ import (
 //
 // This is the fix for the class of bugs where `sudo cmd1 && cmd2`
 // only elevates cmd1 — wrapping in bash -c ensures sudo owns both.
+// encodePowerShellCommand encodes a PowerShell script as UTF-16LE base64 so it
+// runs cleanly inside WinRM's default cmd.exe shell without cmd.exe metacharacter
+// or quoting corruption.
+func encodePowerShellCommand(script string) string {
+	wrapped := "$ProgressPreference = 'SilentlyContinue'; " + script
+	u16 := utf16.Encode([]rune(wrapped))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		buf[i*2] = byte(v)
+		buf[i*2+1] = byte(v >> 8)
+	}
+	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(buf)
+}
+
+// executePowerShell runs a PowerShell script on a Windows target, encoding it
+// via `-EncodedCommand` when connected over WinRM (whose default shell is cmd.exe)
+// and passing it directly for local/mock connections.
+func executePowerShell(ctx context.Context, conn connector.Connection, script string, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
+	cmd := script
+	if isWinRMConn(conn) {
+		cmd = encodePowerShellCommand(script)
+	}
+	if escConfig != nil {
+		return conn.ExecuteEscalatedCommand(ctx, cmd, *escConfig)
+	}
+	return conn.ExecuteCommand(ctx, cmd)
+}
+
+// isWindowsShellConn reports whether conn executes in cmd.exe/PowerShell rather than POSIX sh/bash.
+func isWindowsShellConn(conn connector.Connection) bool {
+	if isWinRMConn(conn) {
+		return true
+	}
+	if _, isLocal := conn.(*connector.LocalConnection); isLocal && runtime.GOOS == "windows" {
+		return true
+	}
+	return false
+}
+
 func escalatedExecute(ctx context.Context, conn connector.Connection, cmd string, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
 	if escConfig != nil {
+		if isWindowsShellConn(conn) {
+			return conn.ExecuteEscalatedCommand(ctx, cmd, *escConfig)
+		}
 		wrappedCmd := fmt.Sprintf("bash -c %s", shellQuote(cmd))
 		return conn.ExecuteEscalatedCommand(ctx, wrappedCmd, *escConfig)
 	}
@@ -37,17 +81,20 @@ func escalatedExecute(ctx context.Context, conn connector.Connection, cmd string
 }
 
 // escalatedExecuteLogin is like escalatedExecute but wraps in a login
-// shell (`bash -l -c`) to ensure PATH and environment variables are
-// available — needed for systemctl and other system commands over SSH.
+// shell (`bash -l -c`) on POSIX hosts to ensure PATH and environment variables
+// are available — needed for systemctl and other system commands over SSH.
+// On Windows/WinRM connections it runs directly without invoking WSL's bash.exe.
 func escalatedExecuteLogin(ctx context.Context, conn connector.Connection, cmd string, escConfig *connector.EscalationConfig) (*connector.CommandResult, error) {
 	if escConfig != nil {
+		if isWindowsShellConn(conn) {
+			return conn.ExecuteEscalatedCommand(ctx, cmd, *escConfig)
+		}
 		escaped := strings.ReplaceAll(cmd, "'", "'\\''")
 		wrappedCmd := fmt.Sprintf("bash -l -c '%s'", escaped)
 		return conn.ExecuteEscalatedCommand(ctx, wrappedCmd, *escConfig)
 	}
 	return conn.ExecuteCommand(ctx, cmd)
 }
-
 // resolvePosixGlobs expands a glob pattern on a posix host using shell
 // expansion. Returns the list of matching paths that exist.
 func resolvePosixGlobs(ctx context.Context, conn connector.Connection, pattern string, escConfig *connector.EscalationConfig) ([]string, error) {
@@ -72,16 +119,19 @@ func resolveWindowsGlobs(ctx context.Context, conn connector.Connection, pattern
 	if !strings.ContainsAny(pattern, "*?[") {
 		return []string{pattern}, nil
 	}
-	cmd := fmt.Sprintf("Resolve-Path '%s' | Select-Object -ExpandProperty Path -ErrorAction SilentlyContinue", pattern)
-	res, err := escalatedExecute(ctx, conn, cmd, escConfig)
+	cmd := fmt.Sprintf("Resolve-Path -Path %s -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path", psQuote(pattern))
+	res, err := executePowerShell(ctx, conn, cmd, escConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve glob on Windows: %w", err)
+	}
+	if res != nil && res.ExitCode != 0 {
+		return []string{}, nil
 	}
 	output := strings.TrimSpace(res.Stdout)
 	if output == "" {
 		return []string{}, nil
 	}
-	lines := strings.Split(output, "\r\n")
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
 	result := make([]string, 0, len(lines))
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
@@ -98,11 +148,15 @@ func resolveWindowsGlobs(ctx context.Context, conn connector.Connection, pattern
 // string like "linux", "windows", "darwin".
 func detectOS(ctx context.Context, conn connector.Connection, osFamily string) string {
 	os := strings.ToLower(strings.TrimSpace(osFamily))
-	if os == "" {
-		res, err := conn.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
-		if err == nil {
-			os = strings.ToLower(strings.TrimSpace(res.Stdout))
-		}
+	if os != "" {
+		return os
+	}
+	if isWinRMConn(conn) {
+		return "windows"
+	}
+	res, err := conn.ExecuteCommand(ctx, "uname -s 2>/dev/null || echo Windows")
+	if err == nil {
+		os = strings.ToLower(strings.TrimSpace(res.Stdout))
 	}
 	return os
 }
@@ -196,9 +250,12 @@ func trimHomePrefix(p string, windows bool) (string, bool) {
 func lookupHomeDir(ctx context.Context, conn connector.Connection, windows bool) (string, error) {
 	cmd := `printf '%s' "$HOME"`
 	if windows {
-		cmd = `Write-Host $env:USERPROFILE`
+		if isWinRMConn(conn) {
+			cmd = `echo %USERPROFILE%`
+		} else {
+			cmd = `Write-Host $env:USERPROFILE`
+		}
 	}
-
 	res, err := conn.ExecuteCommand(ctx, cmd)
 	if err != nil || res == nil || res.ExitCode != 0 {
 		return "", fmt.Errorf("home directory lookup failed: %s", getErrorMsg(res, err))

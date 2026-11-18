@@ -183,3 +183,18 @@ func TestWindowsFileHandlerEnsureAbsentPropagatesCheckError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to check whether")
 }
+
+func TestWindowsFileHandlerEnsureFilePresentFailsOnNonZeroExit(t *testing.T) {
+	h := &windowsFileHandler{logger: logger.New()}
+	cfg := &FileConfig{Path: `C:\temp\test's.txt`, Content: "hello"}
+	conn := &fakeConn{responses: []fakeResponse{
+		{contains: "Test-Path", result: &connector.CommandResult{ExitCode: 0, Stdout: "False\r\n"}},
+		{contains: "New-Item -ItemType Directory", result: &connector.CommandResult{ExitCode: 0}},
+		{contains: "New-Item -ItemType File", result: &connector.CommandResult{ExitCode: 1, Stderr: "Access denied"}},
+	}}
+
+	changed, err := h.ensureFilePresent(context.Background(), conn, cfg)
+	require.Error(t, err)
+	assert.False(t, changed)
+	assert.Contains(t, err.Error(), "Access denied")
+}
