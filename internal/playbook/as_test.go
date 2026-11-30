@@ -249,3 +249,17 @@ func TestNormalizeAs_RejectsShellInjectionUser(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "{{ app_user }}", spec.User)
 }
+
+func TestResolveStepAs_ExplicitEscalateFalseForbidsEscalation(t *testing.T) {
+	pb := &Playbook{As: map[string]any{"escalate": true}}
+	step := &Step{
+		Name:   "unprivileged",
+		Module: "file",
+		As:     map[string]any{"escalate": false},
+	}
+
+	res, err := ResolveStepAs(pb, step, "", true)
+	require.NoError(t, err)
+	assert.False(t, res.Escalate)
+	assert.True(t, res.Forbidden, "explicit escalate: false without user must disable escalation")
+}

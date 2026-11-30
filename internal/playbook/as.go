@@ -225,6 +225,9 @@ func ResolveStepAs(pb *Playbook, step *Step, cliUser string, cliEscalate bool) (
 	res := ResolvedAs{User: spec.User, Method: spec.Method}
 	if spec.Escalate != nil {
 		res.Escalate = *spec.Escalate
+		if !*spec.Escalate && spec.User == "" {
+			res.Forbidden = true
+		}
 	}
 	return res, nil
 }
