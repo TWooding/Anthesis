@@ -665,3 +665,135 @@ steps:
 		assert.False(t, strings.HasPrefix(entry, "s3:"), "step-3 must not run after step-level fail_fast triggered")
 	}
 }
+
+func TestApply_AllHostsFailFactGatheringReturnsErrorWithoutFailFast(t *testing.T) {
+	var ran []string
+	exec := newThreeHostExecutor(t, map[string]bool{"h1": true, "h2": true, "h3": true}, func(step, host string) error {
+		ran = append(ran, step+":"+host)
+		return nil
+	})
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: all-unreachable
+  version: "1.0.0"
+targets: [three-nodes]
+steps:
+  - name: step-1
+    module: rec
+    config:
+      step: s1
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.Error(t, err, "100% unreachable fleet must return an error even when fail_fast is false")
+	require.NotNil(t, res)
+	assert.False(t, res.Success)
+	assert.Equal(t, 3, res.Failed)
+	assert.Empty(t, ran)
+}
+
+func TestApply_RecoversFromModulePanicInWorker(t *testing.T) {
+	exec := newThreeHostExecutor(t, nil, func(step, host string) error {
+		if host == "h2" {
+			panic("unexpected nil pointer in module")
+		}
+		return nil
+	})
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: worker-panic
+  version: "1.0.0"
+targets: [three-nodes]
+steps:
+  - name: step-1
+    module: rec
+    config:
+      step: s1
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.NoError(t, err, "surviving hosts h1 and h3 completed step-1")
+	require.NotNil(t, res)
+	assert.False(t, res.Success, "overall execution must be marked failed when h2 panicked")
+	assert.Equal(t, 1, res.Failed)
+	assert.Equal(t, 2, res.OK)
+}
+
+func TestApply_ConcurrentExecutionsIsolatePlaybookVariables(t *testing.T) {
+	log := logger.New()
+	invMgr := inventory.NewMultiInventoryManager(log)
+	require.NoError(t, invMgr.LoadInventoriesFromBytes([]byte(`apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: single
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    connector_type: ssh
+`), "test"))
+
+	reg := module.NewRegistry()
+	require.NoError(t, reg.Register("rec", &hostRecordingModule{
+		onApply: func(host string, cfg map[string]any) (*module.ApplyResult, error) {
+			val, _ := cfg["env_val"].(string)
+			return &module.ApplyResult{
+				Changed: false,
+				Message: val,
+				Details: map[string]any{"seen": val},
+			}, nil
+		},
+	}))
+
+	exec := New(log, invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyConnectionManager{},
+	}, 2, false)
+
+	pbA, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: pb-a
+  version: "1.0.0"
+targets: [h1]
+vars:
+  only_in_a: "secret-a"
+steps:
+  - name: step-a
+    module: rec
+    config:
+      env_val: "{{ only_in_a }}"
+`))
+	require.NoError(t, err)
+
+	pbB, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: pb-b
+  version: "1.0.0"
+targets: [h1]
+steps:
+  - name: step-b
+    module: rec
+    config:
+      env_val: "{{ only_in_a }}"
+`))
+	require.NoError(t, err)
+
+	resA, errA := exec.Apply(context.Background(), pbA)
+	require.NoError(t, errA)
+	assert.True(t, resA.Success)
+
+	// pbB does not define only_in_a; it must NOT inherit pbA's variable from the shared Executor.
+	resB, errB := exec.Apply(context.Background(), pbB)
+	require.Error(t, errB)
+	assert.False(t, resB.Success)
+}

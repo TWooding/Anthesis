@@ -55,6 +55,34 @@ type Executor struct {
 	// hostSecretsMutex and read via getHostSecrets.
 	hostSecretsScope map[string]map[string]any
 	hostSecretsMutex sync.RWMutex
+	parent           *Executor
+}
+
+// newRunExecutor returns an execution-scoped shallow clone of Executor with
+// isolated variable, condition, secret-scope, and address-cache state so
+// concurrent Plan/Apply calls cannot cross-contaminate variables or secrets.
+func (e *Executor) newRunExecutor() *Executor {
+	root := e
+	if e.parent != nil {
+		root = e.parent
+	}
+	return &Executor{
+		logger:              e.logger,
+		registry:            e.registry,
+		maxParallel:         e.maxParallel,
+		invMgr:              e.invMgr,
+		connManagers:        e.connManagers,
+		targetResolver:      e.targetResolver,
+		conditionEvaluator:  condition.NewConditionEvaluator(e.logger),
+		variableSubstitutor: NewVariableSubstitutor(e.logger),
+		factsCollector:      e.factsCollector,
+		resolvedAddresses:   make(map[string]string),
+		disallowLocal:       e.disallowLocal,
+		defaultAsUser:       e.defaultAsUser,
+		defaultEscalate:     e.defaultEscalate,
+		hostSecretsScope:    make(map[string]map[string]any),
+		parent:              root,
+	}
 }
 
 // ExecutionResult contains the results of a playbook execution
@@ -287,6 +315,9 @@ func (e *Executor) registerHostSecrets(hosts []*inventory.Host) error {
 		}
 		if len(secrets) > 0 {
 			e.variableSubstitutor.RegisterSecrets(secrets)
+			if e.parent != nil && e.parent.variableSubstitutor != nil {
+				e.parent.variableSubstitutor.RegisterSecrets(secrets)
+			}
 		}
 		e.setHostSecrets(h.ID, secrets)
 	}
@@ -533,6 +564,7 @@ func orderStepsByDependency(steps []playbook.Step) ([]playbook.Step, bool) {
 
 // Plan generates an execution plan for the playbook
 func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, error) {
+	e = e.newRunExecutor()
 	e.logger.Info("Generating execution plan", "playbook", pb.Metadata.Name)
 	plan := &Plan{
 		Modules: make([]PlannedModule, 0, len(pb.Steps)),
@@ -739,8 +771,8 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 // Apply executes the playbook
 func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*ExecutionResult, error) {
+	e = e.newRunExecutor()
 	startTime := time.Now()
-
 	e.logger.Info("Starting playbook execution", "name", pb.Metadata.Name, "version", pb.Metadata.Version)
 
 	result := &ExecutionResult{
@@ -789,6 +821,17 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 		}
 		diag := diagnostic.ExecutionFailedError("setup", hostID, factsResult.Error).
 			WithNote(fmt.Sprintf("Playbook halted during fact gathering: %s", reason))
+		e.logger.ErrorDiagnostic(diag)
+		err = diag
+	} else if len(successfulHosts) == 0 && totalHosts > 0 {
+		hostID := "unknown"
+		if factsResult.FailedHost != nil {
+			hostID = factsResult.FailedHost.ID
+		} else if len(factsResult.FailedHosts) > 0 {
+			hostID = factsResult.FailedHosts[0]
+		}
+		diag := diagnostic.ExecutionFailedError("setup", hostID, factsResult.Error).
+			WithNote("All targeted hosts failed during fact gathering")
 		e.logger.ErrorDiagnostic(diag)
 		err = diag
 	} else {
@@ -917,7 +960,15 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 		go func(h *inventory.Host) {
 			defer wg.Done()
 			defer func() { <-semaphore }()
-
+			defer func() {
+				if r := recover(); r != nil {
+					pErr := fmt.Errorf("panic collecting facts on host %s: %v", h.ID, r)
+					e.logger.Error("Panic in facts collection worker", "host", h.ID, "panic", r)
+					mutex.Lock()
+					failedHostsByID[h.ID] = pErr
+					mutex.Unlock()
+				}
+			}()
 			// Get connection manager and config
 			connManager, config, err := e.getConnectionManagerAndConfig(ctx, h)
 			if err != nil {
@@ -937,7 +988,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 			}
 
 			var facts *SystemFacts
-			var success bool = false
+			var success bool
 
 			// Connect and collect facts
 			conn, err := connManager.Connect(ctx, config)
@@ -1225,12 +1276,14 @@ func (e *Executor) executeModules(ctx context.Context, pb *playbook.Playbook, re
 		e.logger.Warn("Cyclic depends_on detected, running remaining steps in document order", "playbook", pb.Metadata.Name)
 	}
 	for _, step := range steps {
-		// If no hosts are left, we should probably stop or mark remaining steps as skipped/failed
+		// If no hosts are left, halt execution and report failure if hosts failed
 		if len(activeHosts) == 0 {
 			e.logger.Warn("No active hosts left for execution, stopping playbook")
+			if len(failedHostIDs) > 0 || preFailedCount > 0 {
+				return fmt.Errorf("no active hosts remaining: all targeted hosts failed")
+			}
 			break
 		}
-
 		// Handle Playbook call inline
 		hostsForStep := activeHosts
 		if len(step.Targets) > 0 {
@@ -1697,7 +1750,16 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 		go func(h *inventory.Host) {
 			defer wg.Done()
 			defer func() { <-semaphore }()
-
+			defer func() {
+				if r := recover(); r != nil {
+					pErr := fmt.Errorf("panic executing module %s on host %s: %v", moduleConfig.Module, h.ID, r)
+					e.logger.Error("Panic in module execution worker", "step", stepName, "module", moduleConfig.Module, "host", h.ID, "panic", r)
+					mutex.Lock()
+					failedHosts = append(failedHosts, h.ID)
+					hostErrors[h.ID] = pErr
+					mutex.Unlock()
+				}
+			}()
 			// Ensure connection is active
 			connManager, config, err := e.getConnectionManagerAndConfig(ctx, h)
 			if err != nil {
