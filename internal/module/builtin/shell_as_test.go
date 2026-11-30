@@ -170,3 +170,56 @@ func TestShellValidate_RejectsInvalidEnvironmentKey(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid environment variable name")
 }
+
+func TestShellApply_PropagatesEscalatedCommandErrorWithoutPanic(t *testing.T) {
+	conn := &fakeConn{
+		responses: []fakeResponse{
+			{contains: "uname -s", result: &connector.CommandResult{ExitCode: 0, Stdout: "Linux"}},
+			{contains: "whoami", err: assert.AnError},
+		},
+	}
+	s := NewShellModule(&fakeManager{conn: conn}, logger.New())
+	ctx := connector.WithEscalation(context.Background(), &connector.EscalationConfig{
+		Method: "sudo",
+		User:   "www-data",
+	})
+
+	res, err := s.Apply(ctx, map[string]any{
+		"_host":   "web1",
+		"command": "whoami",
+	})
+	require.Error(t, err)
+	assert.Nil(t, res)
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func TestFirewallValidate_RejectsShellInjectionInRuleFields(t *testing.T) {
+	fw := NewFirewallModule(nil, logger.New())
+
+	for _, tc := range []struct {
+		name string
+		rule map[string]any
+	}{
+		{
+			name: "unsafe name",
+			rule: map[string]any{"name": "allow-http'; id #", "state": "present", "action": "allow", "direction": "in"},
+		},
+		{
+			name: "unsafe port",
+			rule: map[string]any{"name": "allow-http", "state": "present", "action": "allow", "direction": "in", "port": "80; rm -rf /"},
+		},
+		{
+			name: "unsafe source",
+			rule: map[string]any{"name": "allow-http", "state": "present", "action": "allow", "direction": "in", "source": "10.0.0.1 && whoami"},
+		},
+		{
+			name: "flag injection in protocol",
+			rule: map[string]any{"name": "allow-http", "state": "present", "action": "allow", "direction": "in", "protocol": "-j ACCEPT"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := fw.Validate(map[string]any{"rules": []any{tc.rule}})
+			require.Error(t, err)
+		})
+	}
+}

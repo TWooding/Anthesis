@@ -285,7 +285,8 @@ func (s *ShellModule) Apply(ctx context.Context, config any) (*module.ApplyResul
 
 	if targetUser != "" {
 		osCheckCmd := "uname -s"
-		osResult, err := hostCtx.Connection.ExecuteCommand(ctx, osCheckCmd)
+		var osResult *connector.CommandResult
+		osResult, err = hostCtx.Connection.ExecuteCommand(ctx, osCheckCmd)
 		if err != nil {
 			s.logger.Error("Failed to detect OS for user switching", "error", err)
 			return nil, fmt.Errorf("failed to detect OS for user switching: %w", err)

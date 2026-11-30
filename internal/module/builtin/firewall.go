@@ -76,6 +76,9 @@ func (f *FirewallModule) Validate(config any) error {
 		if rule.Name == "" {
 			return fmt.Errorf("rule %d: firewall rule name is required", i)
 		}
+		if !isSafeFirewallName(rule.Name) {
+			return fmt.Errorf("rule %d: firewall rule name %q contains unsafe characters", i, rule.Name)
+		}
 
 		state := strings.ToLower(rule.State)
 		if state != "present" && state != "absent" {
@@ -92,6 +95,19 @@ func (f *FirewallModule) Validate(config any) error {
 			if dir != "in" && dir != "out" {
 				return fmt.Errorf("rule %s: direction must be 'in' or 'out'", rule.Name)
 			}
+		}
+
+		if rule.Protocol != "" && !isSafeFirewallToken(rule.Protocol) {
+			return fmt.Errorf("rule %s: protocol %q contains unsafe characters", rule.Name, rule.Protocol)
+		}
+		if rule.Port != "" && !isSafeFirewallToken(rule.Port) {
+			return fmt.Errorf("rule %s: port %q contains unsafe characters", rule.Name, rule.Port)
+		}
+		if rule.Source != "" && !isSafeFirewallToken(rule.Source) {
+			return fmt.Errorf("rule %s: source %q contains unsafe characters", rule.Name, rule.Source)
+		}
+		if rule.Destination != "" && !isSafeFirewallToken(rule.Destination) {
+			return fmt.Errorf("rule %s: destination %q contains unsafe characters", rule.Name, rule.Destination)
 		}
 	}
 
@@ -472,7 +488,7 @@ func (f *FirewallModule) createFirewalldRule(ctx context.Context, cfg *FirewallR
 	}
 
 	parts = append(parts, "-j", target)
-	parts = append(parts, "-m", "comment", "--comment", fmt.Sprintf("anthesis-fw-name=%s", cfg.Name))
+	parts = append(parts, "-m", "comment", "--comment", shellQuote(fmt.Sprintf("anthesis-fw-name=%s", cfg.Name)))
 
 	cmd := strings.Join(parts, " ")
 	if _, err := f.runCommand(ctx, isRemote, hostID, cmd); err != nil {
@@ -508,7 +524,7 @@ func (f *FirewallModule) createUfwRule(ctx context.Context, cfg *FirewallRule, i
 		parts = append(parts, "to", "any", "port", ufwPort)
 	}
 
-	parts = append(parts, "comment", fmt.Sprintf("'anthesis-fw-name=%s'", cfg.Name))
+	parts = append(parts, "comment", shellQuote(fmt.Sprintf("anthesis-fw-name=%s", cfg.Name)))
 
 	cmd := strings.Join(parts, " ")
 	_, err := f.runCommand(ctx, isRemote, hostID, cmd)
@@ -550,7 +566,7 @@ func (f *FirewallModule) createIptablesRule(ctx context.Context, cfg *FirewallRu
 	}
 
 	parts = append(parts, "-j", target)
-	parts = append(parts, "-m", "comment", "--comment", fmt.Sprintf("anthesis-fw-name=%s", cfg.Name))
+	parts = append(parts, "-m", "comment", "--comment", shellQuote(fmt.Sprintf("anthesis-fw-name=%s", cfg.Name)))
 
 	cmd := strings.Join(parts, " ")
 	_, err := f.runCommand(ctx, isRemote, hostID, cmd)
@@ -790,6 +806,20 @@ func (f *FirewallModule) deleteMacOSRule(ctx context.Context, name string, isRem
 	return nil
 }
 
+func isSafeFirewallName(name string) bool {
+	if strings.TrimSpace(name) == "" || len(name) > 128 {
+		return false
+	}
+	return !strings.ContainsAny(name, "\r\n\t;|&`$()<>'\"\\#*?[]{}")
+}
+
+func isSafeFirewallToken(tok string) bool {
+	if len(tok) > 128 || strings.HasPrefix(tok, "-") {
+		return false
+	}
+	return !strings.ContainsAny(tok, " \r\n\t;|&`$()<>'\"\\#*?[]{}")
+}
+
 func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, cmd string) (string, error) {
 	if isRemote {
 		hostPassword, _ := ctx.Value(firewallHostPasswordKey{}).(string)
@@ -799,10 +829,14 @@ func (f *FirewallModule) runCommand(ctx context.Context, isRemote bool, hostID, 
 		}
 
 		// Proactive escalation: use escalatedExecute which wraps in bash -c
-		// so sudo owns the entire command including pipelines. This replaces
-		// the old reactive pattern (try unprivileged, retry on permission error)
-		// which added an extra SSH round trip per privileged command.
-		escConfig := &connector.EscalationConfig{Method: "sudo", Password: hostPassword}
+		// so sudo owns the entire command including pipelines. Respect step
+		// `as` context via HandlerEscalation (returns nil when `as: none`).
+		escConfig := module.HandlerEscalation(ctx)
+		if escConfig != nil && escConfig.Password == "" && hostPassword != "" {
+			escCopy := *escConfig
+			escCopy.Password = hostPassword
+			escConfig = &escCopy
+		}
 		res, err := escalatedExecute(ctx, conn, cmd, escConfig)
 		if err != nil {
 			if res != nil {
