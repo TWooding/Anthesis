@@ -79,3 +79,12 @@ func TestAgentStart_RejectsNonPositiveInterval(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "interval must be positive")
 }
+
+func TestAgentFetchSource_RejectsPlainRemoteHTTP(t *testing.T) {
+	log := logger.New()
+	a := New("http://example.com/playbook.yaml", time.Minute, inventory.NewMultiInventoryManager(log), nil, log)
+
+	_, err := a.fetchSource(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refusing insecure remote HTTP source")
+}

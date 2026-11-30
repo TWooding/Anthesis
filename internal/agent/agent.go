@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -15,9 +18,11 @@ import (
 	"github.com/twooding/anthesis/internal/playbook"
 )
 
+// maxAgentSourceBytes caps remote playbook/inventory bundle downloads (10 MiB).
+const maxAgentSourceBytes = 10 << 20
+
 // httpClient bounds a single fetch so an unresponsive source cannot stall the agent loop.
 var httpClient = &http.Client{Timeout: 30 * time.Second}
-
 // Agent runs Anthesis in pull mode
 type Agent struct {
 	source   string
@@ -73,7 +78,7 @@ func (a *Agent) Start(ctx context.Context) error {
 func (a *Agent) runOnce(ctx context.Context) error {
 	a.logger.Debug("Checking for updates", "source", a.source)
 
-	data, err := a.fetchSource()
+	data, err := a.fetchSource(ctx)
 	if err != nil {
 		return err
 	}
@@ -130,17 +135,53 @@ func (a *Agent) runOnce(ctx context.Context) error {
 	if err != nil {
 		return diagnostic.SystemError("apply failed", err)
 	}
+	if !result.Success || result.Failed > 0 {
+		return diagnostic.SystemError(
+			fmt.Sprintf("apply failed on %d host(s) (ok=%d, changed=%d, failed=%d)", result.Failed, result.OK, result.Changed, result.Failed),
+			nil,
+		)
+	}
 
 	a.logger.Info("Apply completed", "changed", result.Changed, "failed", result.Failed)
 	return nil
 }
 
-func (a *Agent) fetchSource() ([]byte, error) {
+func isLoopbackHost(host string) bool {
+	h := host
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		h = parsedHost
+	}
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (a *Agent) fetchSource(ctx context.Context) ([]byte, error) {
 	if a.isLocal {
 		return os.ReadFile(a.source)
 	}
 
-	resp, err := httpClient.Get(a.source)
+	parsedURL, err := url.Parse(a.source)
+	if err != nil {
+		return nil, diagnostic.SystemError("invalid source URL", err)
+	}
+	scheme := strings.ToLower(parsedURL.Scheme)
+	if scheme != "https" && !(scheme == "http" && isLoopbackHost(parsedURL.Host)) {
+		return nil, diagnostic.SystemError(
+			fmt.Sprintf("refusing insecure remote HTTP source %q: use https:// (plain http:// is only allowed for loopback hosts)", a.source),
+			nil,
+		)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.source, nil)
+	if err != nil {
+		return nil, diagnostic.SystemError("failed to create source request", err)
+	}
+
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, diagnostic.SystemError("failed to fetch source", err)
 	}
@@ -150,5 +191,15 @@ func (a *Agent) fetchSource() ([]byte, error) {
 		return nil, diagnostic.SystemError(fmt.Sprintf("bad status fetching source: %s", resp.Status), nil)
 	}
 
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAgentSourceBytes+1))
+	if err != nil {
+		return nil, diagnostic.SystemError("failed to read source body", err)
+	}
+	if int64(len(data)) > maxAgentSourceBytes {
+		return nil, diagnostic.SystemError(
+			fmt.Sprintf("remote source exceeds maximum size of %d bytes", maxAgentSourceBytes),
+			nil,
+		)
+	}
+	return data, nil
 }
