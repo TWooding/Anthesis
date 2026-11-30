@@ -78,3 +78,16 @@ func userOf(conn connector.Connection) string {
 	}
 	return ""
 }
+
+func TestCopyFile_RespectsCanceledContext(t *testing.T) {
+	useHome(t)
+	cm := newTestManager()
+	conn := startTestServer(t).connectAs(t, cm, "host-a", "alice")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := conn.CopyFile(ctx, "nonexistent.txt", "/tmp/dest.txt", 0o644)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
