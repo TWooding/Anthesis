@@ -2963,14 +2963,13 @@ func (s *Server) ExecutePlaybook(c *gin.Context) {
 
 		execResult, err := s.executor.Apply(ctx, pb)
 		status := "completed"
-		if err != nil {
-			status = "failed"
-			s.logger.Error("Playbook execution failed", "error", err)
-		} else if ctx.Err() == context.Canceled {
+		if ctx.Err() == context.Canceled {
 			status = "stopped"
 			s.logger.Info("Playbook execution stopped", "execution_id", executionID)
+		} else if err != nil || (execResult != nil && (!execResult.Success || execResult.Failed > 0)) {
+			status = "failed"
+			s.logger.Error("Playbook execution failed", "error", err)
 		}
-		// Note: if execResult.Failed > 0, we still mark as "completed" since the playbook ran to completion
 
 		// Serialize results with sanitization and formatting
 		resultsJSON := sanitizeAndFormatJSON(execResult)

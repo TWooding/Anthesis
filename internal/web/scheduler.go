@@ -226,7 +226,7 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 	defer cancel()
 	result, err := s.executor.Apply(ctx, pb)
 	status := "completed"
-	if err != nil {
+	if err != nil || (result != nil && (!result.Success || result.Failed > 0)) {
 		status = "failed"
 		s.logger.Error("Scheduled job execution failed", "job_id", jobID, "error", err)
 	}

@@ -100,7 +100,7 @@ func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 // GetStats retrieves actual statistics from the database
 func (h *DashboardHandlers) GetStats() models.DashboardStats {
 	var playbooksCount, hostsCount, executionsCount, jobsCount int
-	var health string = "Good"
+	var health string
 
 	// Count playbooks
 	err := h.db.QueryRow("SELECT COUNT(*) FROM playbooks").Scan(&playbooksCount)
