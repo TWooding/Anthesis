@@ -1,7 +1,5 @@
 # Builds the MkDocs site from docs/ and publishes it to GitHub Pages.
 #
-# Requires the repo Pages setting "Source" to be "GitHub Actions"
-# (Settings -> Pages -> Build and deployment -> Source: GitHub Actions).
 name: Docs Pages
 
 on:
