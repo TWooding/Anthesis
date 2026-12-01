@@ -217,7 +217,7 @@ anthesis web --port 3000
 
 ### `anthesis --version`
 
-Display the version information.
+Display the version. Tagged builds report the release tag (`Anthesis v1.2.3 -- ...`); untagged builds report a SemVer prerelease with the commit date and short SHA (`Anthesis v0.0.0-20261201-1a2b3c4 -- ...`).
 
 **Examples:**
 ```bash

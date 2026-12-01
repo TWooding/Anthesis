@@ -76,6 +76,7 @@ jobs:
           # on branch/PR builds, where the Dockerfile default "dev" applies.
           build-args: |
             VERSION=${{ steps.meta.outputs.version || 'dev' }}
+            REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true

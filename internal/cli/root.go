@@ -30,7 +30,7 @@ designed to improve upon traditional configuration management approaches
 with better performance, developer experience, and reliability.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if versionFlag {
-			fmt.Printf("Anthesis v%s -- next-generation infrastructure automation\n", version.Version)
+			fmt.Printf("Anthesis %s -- next-generation infrastructure automation\n", version.Get())
 			return
 		}
 		_ = cmd.Usage()

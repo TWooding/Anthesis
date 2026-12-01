@@ -5,8 +5,11 @@ FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
-# Injected by CI from the git tag (see .github/workflows/docker.yml); "dev" for local builds.
+# Injected by CI (see .github/workflows/docker.yml). The Docker build context
+# excludes .git (.dockerignore), so untagged builds construct
+# v0.0.0-YYYYMMDD[-<short-sha>] from the build date and optional REVISION arg.
 ARG VERSION=dev
+ARG REVISION=
 
 WORKDIR /app
 
@@ -19,8 +22,13 @@ RUN go mod download
 # Copy source code
 COPY . .
 
-# Build the binary.
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+# Build the binary. Untagged builds (VERSION=dev) get v0.0.0-YYYYMMDD[-<short-sha>].
+RUN if [ "$VERSION" = "dev" ]; then \
+      SHORT_SHA="$(printf '%.7s' "$REVISION")"; \
+      if [ -n "$SHORT_SHA" ]; then VERSION="v0.0.0-$(date -u +%Y%m%d)-${SHORT_SHA}"; \
+      else VERSION="v0.0.0-$(date -u +%Y%m%d)"; fi; \
+    fi && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -ldflags="-s -w -X github.com/twooding/anthesis/internal/version.Version=${VERSION}" -trimpath -o anthesis ./cmd/anthesis
 
 # Runtime stage
