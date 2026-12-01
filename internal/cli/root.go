@@ -27,7 +27,7 @@ var rootCmd = &cobra.Command{
 	Short: "Next-generation infrastructure automation tool",
 	Long: `Anthesis is a modern infrastructure automation tool built with Go,
 designed to improve upon traditional configuration management approaches
-with better performance, developer experience, and cloud-native architecture.`,
+with better performance, developer experience, and reliability.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if versionFlag {
 			fmt.Printf("Anthesis v%s -- next-generation infrastructure automation\n", version.Version)

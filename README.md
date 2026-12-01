@@ -4,7 +4,7 @@
 ![WIP](https://img.shields.io/badge/status-WIP-orange.svg)
 ![Go](https://img.shields.io/badge/go-%2300ADD8.svg?&style=flat&logo=go&logoColor=white)
 
-Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and cloud-native architecture.
+Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and reliability.
 
 **Note:** This project is a work in progress (WIP). Syntax and features may change without notice.
 
@@ -66,7 +66,6 @@ For full details and manual installation steps, see the [Usage Guide](docs/v1/us
 
 - **High Performance**: Built with Go; hosts within a step run concurrently, bounded by `max_parallel` (default 10) or a playbook's `parallel` setting
 - **Typed Variables**: Runtime validation of variable references — invalid paths, missing fields/tags, and type mismatches fail with explicit diagnostics instead of silent defaults
-- **Modern Architecture**: Designed for cloud-native environments
 - **Rust-like Error Messages**: Rich, helpful error messages with suggestions and documentation links
 - **True Plan / Dry Run**: Dedicated `plan` command showing exact changes per host before execution (Terraform-style)
 - **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments, the agent polls a local file or HTTP URL on an interval and applies only when the plan reports changes
