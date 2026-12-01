@@ -687,9 +687,9 @@
                 const checked = selectedPerms.includes(p.id) ? 'checked' : '';
                 container.innerHTML += `
                     <div class="perm-checkbox">
-                        <input type="checkbox" id="${containerId}-${p.id}" value="${p.id}" ${checked}>
-                        <label for="${containerId}-${p.id}">
-                            <strong>${p.id}</strong>
+                        <input type="checkbox" id="${escapeHtml(containerId)}-${escapeHtml(p.id)}" value="${escapeHtml(p.id)}" ${checked}>
+                        <label for="${escapeHtml(containerId)}-${escapeHtml(p.id)}">
+                            <strong>${escapeHtml(p.id)}</strong>
                             <span class="perm-desc">${escapeHtml(p.description)}</span>
                         </label>
                     </div>
@@ -722,14 +722,14 @@
                         const isSelf = u.username === currentUser;
                         const tr = document.createElement('tr');
                         tr.innerHTML = `
-                            <td>${u.id}</td>
+                            <td>${escapeHtml(u.id)}</td>
                             <td>${escapeHtml(u.username)}${isSelf ? ' <small style="color:#007bff;">(you)</small>' : ''}</td>
-                            <td><span class="${roleBadgeClass(u.role)}">${u.role}</span></td>
-                            <td>${formatDate(u.created_at)}</td>
-                            <td>${u.last_login ? formatDate(u.last_login) : '<span style="color:#999;">Never</span>'}</td>
+                            <td><span class="${escapeHtml(roleBadgeClass(u.role))}">${escapeHtml(u.role)}</span></td>
+                            <td>${escapeHtml(formatDate(u.created_at))}</td>
+                            <td>${u.last_login ? escapeHtml(formatDate(u.last_login)) : '<span style="color:#999;">Never</span>'}</td>
                             <td>
-                                <button class="btn btn-sm btn-warning" onclick="showEditUserModal(${u.id}, '${escapeHtml(u.username)}', '${u.role}')">Edit</button>
-                                ${!isSelf ? '<button class="btn btn-sm btn-danger" onclick="deleteUser(' + u.id + ', \'' + escapeHtml(u.username) + '\')">Delete</button>' : ''}
+                                <button class="btn btn-sm btn-warning" onclick="showEditUserModal(${Number(u.id)}, '${escapeAttr(u.username)}', '${escapeAttr(u.role)}')">Edit</button>
+                                ${!isSelf ? '<button class="btn btn-sm btn-danger" onclick="deleteUser(' + Number(u.id) + ', \'' + escapeAttr(u.username) + '\')">Delete</button>' : ''}
                             </td>
                         `;
                         tbody.appendChild(tr);
@@ -869,11 +869,11 @@
                         const badge = role.is_builtin
                             ? '<span class="badge-builtin">Built-in</span>'
                             : '<span class="badge-custom">Custom</span>';
-                        const permsHtml = role.permissions.map(p => `<span class="perm-tag">${p}</span>`).join('');
+                        const permsHtml = (role.permissions || []).map(p => `<span class="perm-tag">${escapeHtml(p)}</span>`).join('');
                         const actions = role.is_builtin ? '' : `
                             <div class="role-actions">
-                                <button class="btn btn-sm btn-warning" onclick='showEditRoleModal(${role.id}, ${JSON.stringify(role.name)}, ${JSON.stringify(role.description || "")}, ${JSON.stringify(role.permissions)})'>Edit</button>
-                                <button class="btn btn-sm btn-danger" onclick="deleteRole(${role.id}, '${escapeHtml(role.name)}')">Delete</button>
+                                <button class="btn btn-sm btn-warning" onclick="showEditRoleModal(${Number(role.id)}, '${escapeAttr(role.name)}', '${escapeAttr(role.description || '')}', ${escapeHtml(JSON.stringify(role.permissions || []))})">Edit</button>
+                                <button class="btn btn-sm btn-danger" onclick="deleteRole(${Number(role.id)}, '${escapeAttr(role.name)}')">Delete</button>
                             </div>
                         `;
                         container.innerHTML += `
@@ -913,15 +913,15 @@
                     }
                     container.innerHTML = '';
                     customRoles.forEach(role => {
-                        const permsHtml = role.permissions.map(p => `<span class="perm-tag">${p}</span>`).join('');
+                        const permsHtml = (role.permissions || []).map(p => `<span class="perm-tag">${escapeHtml(p)}</span>`).join('');
                         container.innerHTML += `
                             <div class="role-card custom-card">
                                 <h4>${escapeHtml(role.name)} <span class="badge-custom">Custom</span></h4>
                                 <p>${escapeHtml(role.description || '')}</p>
                                 <div class="perm-list">${permsHtml}</div>
                                 <div class="role-actions">
-                                    <button class="btn btn-sm btn-warning" onclick='showEditRoleModal(${role.id}, ${JSON.stringify(role.name)}, ${JSON.stringify(role.description || "")}, ${JSON.stringify(role.permissions)})'>Edit</button>
-                                    <button class="btn btn-sm btn-danger" onclick="deleteRole(${role.id}, '${escapeHtml(role.name)}')">Delete</button>
+                                    <button class="btn btn-sm btn-warning" onclick="showEditRoleModal(${Number(role.id)}, '${escapeAttr(role.name)}', '${escapeAttr(role.description || '')}', ${escapeHtml(JSON.stringify(role.permissions || []))})">Edit</button>
+                                    <button class="btn btn-sm btn-danger" onclick="deleteRole(${Number(role.id)}, '${escapeAttr(role.name)}')">Delete</button>
                                 </div>
                             </div>
                         `;
@@ -1035,10 +1035,14 @@
             loadCustomRoles();
         }
 
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function escapeAttr(str) {
+            if (str === null || str === undefined) return '';
+            return escapeHtml(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r'));
         }
 
         // ---- Init ----

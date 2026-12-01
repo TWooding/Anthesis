@@ -1574,7 +1574,7 @@ steps:
                 const nameMatches = [...content.matchAll(/kind:\s*Inventory[\s\S]*?name:\s*(.+)/gm)];
                 let details = '';
                 if (nameMatches.length > 0) {
-                    details = nameMatches.map(m => '<br>&bull; ' + m[1].trim()).join('');
+                    details = nameMatches.map(m => '<br>&bull; ' + escapeHtml(m[1].trim())).join('');
                 }
                 document.getElementById('import-inventory-preview-file').textContent = file.name;
                 document.getElementById('import-inventory-preview-count').textContent = count;
@@ -1766,15 +1766,15 @@ steps:
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host</label>
-                            <input type="text" value="${hop.host || ''}" oninput="updateSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="text" value="${escapeHtml(hop.host || '')}" oninput="updateSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Port</label>
-                            <input type="number" value="${hop.port || 22}" oninput="updateSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="number" value="${escapeHtml(hop.port || 22)}" oninput="updateSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">User</label>
-                            <input type="text" value="${hop.user || ''}" oninput="updateSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="text" value="${escapeHtml(hop.user || '')}" oninput="updateSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Auth Method</label>
@@ -1790,13 +1790,13 @@ steps:
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
-                        <input type="password" value="${hop.password || ''}" oninput="updateSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="password" value="${escapeHtml(hop.password || '')}" oninput="updateSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
                 } else if (hop.auth_method === 'key') {
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File Path</label>
-                        <input type="text" value="${hop.key_file || ''}" oninput="updateSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="text" value="${escapeHtml(hop.key_file || '')}" oninput="updateSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
                 }
 
@@ -1873,15 +1873,15 @@ steps:
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host</label>
-                            <input type="text" value="${hop.host || ''}" oninput="updateRangeSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="text" value="${escapeHtml(hop.host || '')}" oninput="updateRangeSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Port</label>
-                            <input type="number" value="${hop.port || 22}" oninput="updateRangeSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="number" value="${escapeHtml(hop.port || 22)}" oninput="updateRangeSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">User</label>
-                            <input type="text" value="${hop.user || ''}" oninput="updateRangeSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="text" value="${escapeHtml(hop.user || '')}" oninput="updateRangeSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Auth Method</label>
@@ -1897,13 +1897,13 @@ steps:
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
-                        <input type="password" value="${hop.password || ''}" oninput="updateRangeSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="password" value="${escapeHtml(hop.password || '')}" oninput="updateRangeSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
                 } else if (hop.auth_method === 'key') {
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File Path</label>
-                        <input type="text" value="${hop.key_file || ''}" oninput="updateRangeSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="text" value="${escapeHtml(hop.key_file || '')}" oninput="updateRangeSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
                 }
 
@@ -2407,9 +2407,9 @@ steps:
                     ` : '';
 
                     item.innerHTML = `
-                        <h3>${pb.name}</h3>
-                        <p>${pb.description}</p>
-                        <p><strong>Visibility:</strong> ${pb.visibility || 'private'} • <strong>Owner:</strong> ${pb.owner_name || 'Unknown'}</p>
+                        <h3>${escapeHtml(pb.name)}</h3>
+                        <p>${escapeHtml(pb.description)}</p>
+                        <p><strong>Visibility:</strong> ${escapeHtml(pb.visibility || 'private')} • <strong>Owner:</strong> ${escapeHtml(pb.owner_name || 'Unknown')}</p>
                         ${writeButtons}
                         ${execButtons}
                     `;
@@ -2586,10 +2586,10 @@ steps:
             }
 
             const authMethod = host.auth_method || (host.key_file ? 'key' : 'password');
-            details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Auth:</span> ${authMethod}</span>`);
+            details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Auth:</span> ${escapeHtml(authMethod)}</span>`);
 
             if (host.connector_type && host.connector_type !== 'ssh') {
-                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Type:</span> ${host.connector_type}</span>`);
+                details.push(`<span class="inv-host-detail"><span class="inv-host-detail-label">Type:</span> ${escapeHtml(host.connector_type)}</span>`);
             }
 
             // show metadata/tags if present (non-empty JSON)
@@ -2789,13 +2789,13 @@ steps:
         function clearFilter() { clearSearch(); }
 
         function escapeHtml(str) {
-            if (!str) return '';
-            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            if (str === null || str === undefined) return '';
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
         function escapeAttr(str) {
-            if (!str) return '';
-            return String(str).replace(/'/g, "\\'").replace(/"/g, '&quot;');
+            if (str === null || str === undefined) return '';
+            return escapeHtml(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r'));
         }
 
         function deletePlaybook(id) {
@@ -2891,21 +2891,21 @@ steps:
 
             let html = `<div style="margin-bottom: 8px;">
                 <span style="color: ${color}; font-weight: bold; display: inline-block; width: 70px;">[${status}]</span> 
-                <span style="color: #dcdcaa; font-weight: bold;">${stepName}</span> 
-                <span style="color: #808080;">(${r.ModuleName})</span>
+                <span style="color: #dcdcaa; font-weight: bold;">${escapeHtml(stepName)}</span> 
+                <span style="color: #808080;">(${escapeHtml(r.ModuleName)})</span>
             </div>`;
 
             if (r.Message) {
                 const lines = r.Message.split('\n');
                 lines.forEach(line => {
                     if (line.trim()) {
-                        html += `<div style="margin-left: 74px; color: #ce9178;">${line}</div>`;
+                        html += `<div style="margin-left: 74px; color: #ce9178;">${escapeHtml(line)}</div>`;
                     }
                 });
             }
 
             if (r.ErrorMessage) {
-                html += `<div style="margin-left: 74px; color: #f44747;">Error: ${r.ErrorMessage}</div>`;
+                html += `<div style="margin-left: 74px; color: #f44747;">Error: ${escapeHtml(r.ErrorMessage)}</div>`;
             } else if (r.Error) {
                 let errStr = '';
                 if (typeof r.Error === 'object' && r.Error !== null) {
@@ -2915,10 +2915,10 @@ steps:
                 } else {
                     errStr = String(r.Error);
                 }
-                html += `<div style="margin-left: 74px; color: #f44747;">Error: ${errStr}</div>`;
+                html += `<div style="margin-left: 74px; color: #f44747;">Error: ${escapeHtml(errStr)}</div>`;
 
                 if (r.Error && r.Error.help) {
-                    html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${r.Error.help}</div>`;
+                    html += `<div style="margin-left: 74px; color: #569cd6; font-style: italic;">Help: ${escapeHtml(r.Error.help)}</div>`;
                 }
             }
 
@@ -2927,30 +2927,30 @@ steps:
                 html += `<div style="margin-left: 74px; margin-top: 8px; padding: 10px; background: #252526; border-left: 3px solid #f44747; border-radius: 3px;">`;
 
                 html += `<div style="color: #f44747; font-weight: bold; margin-bottom: 8px;">`;
-                html += `${diag.severity}[${diag.code}]: ${diag.message}`;
+                html += `${escapeHtml(diag.severity)}[${escapeHtml(diag.code)}]: ${escapeHtml(diag.message)}`;
                 html += `</div>`;
 
                 if (diag.location) {
                     html += `<div style="color: #569cd6; font-size: 0.9em; margin-bottom: 8px;">`;
-                    html += `→ ${diag.location.File}:${diag.location.Line}:${diag.location.Column}`;
+                    html += `→ ${escapeHtml(diag.location.File)}:${escapeHtml(diag.location.Line)}:${escapeHtml(diag.location.Column)}`;
                     html += `</div>`;
                 }
 
                 if (diag.source_snippet) {
-                    html += `<pre style="margin: 8px 0; padding: 8px; background: #1e1e1e; border-radius: 3px; overflow-x: auto; font-size: 0.9em;">${diag.source_snippet}</pre>`;
+                    html += `<pre style="margin: 8px 0; padding: 8px; background: #1e1e1e; border-radius: 3px; overflow-x: auto; font-size: 0.9em;">${escapeHtml(diag.source_snippet)}</pre>`;
                 }
 
                 if (diag.notes && diag.notes.length > 0) {
                     diag.notes.forEach(note => {
                         html += `<div style="color: #569cd6; margin: 4px 0;">`;
-                        html += `<span style="color: #569cd6;">ℹ</span> <strong>Note:</strong> ${note}`;
+                        html += `<span style="color: #569cd6;">ℹ</span> <strong>Note:</strong> ${escapeHtml(note)}`;
                         html += `</div>`;
                     });
                 }
 
                 if (diag.help) {
                     html += `<div style="color: #4ec9b0; margin: 8px 0; padding: 8px; background: #1e1e1e; border-left: 2px solid #4ec9b0; border-radius: 3px;">`;
-                    html += `<strong>Help:</strong> ${diag.help.replace(/\n/g, '<br>')}`;
+                    html += `<strong>Help:</strong> ${escapeHtml(diag.help).replace(/\n/g, '<br>')}`;
                     html += `</div>`;
                 }
 
@@ -2958,7 +2958,7 @@ steps:
                     html += `<div style="margin: 8px 0;">`;
                     html += `<div style="color: #4ec9b0; font-weight: bold; margin-bottom: 4px;">✓ Suggested Fixes:</div>`;
                     diag.suggested_fixes.forEach((fix, idx) => {
-                        html += `<div style="color: #4ec9b0; margin-left: 10px; font-size: 0.9em;">${idx + 1}. ${fix.replace(/\n/g, '<br>&nbsp;&nbsp;&nbsp;')}</div>`;
+                        html += `<div style="color: #4ec9b0; margin-left: 10px; font-size: 0.9em;">${idx + 1}. ${escapeHtml(fix).replace(/\n/g, '<br>&nbsp;&nbsp;&nbsp;')}</div>`;
                     });
                     html += `</div>`;
                 }
@@ -2967,20 +2967,20 @@ steps:
                     html += `<div style="margin: 8px 0;">`;
                     html += `<div style="color: #dcdcaa; font-weight: bold; margin-bottom: 4px;">⚠ Similar Issues:</div>`;
                     diag.similar_issues.forEach(issue => {
-                        html += `<div style="color: #ce9178; margin-left: 10px; font-size: 0.9em;">• ${issue}</div>`;
+                        html += `<div style="color: #ce9178; margin-left: 10px; font-size: 0.9em;">• ${escapeHtml(issue)}</div>`;
                     });
                     html += `</div>`;
                 }
 
-                if (diag.docs_url) {
+                if (diag.docs_url && /^https?:\/\//i.test(String(diag.docs_url))) {
                     html += `<div style="margin-top: 8px;">`;
-                    html += `<a href="${diag.docs_url}" target="_blank" style="color: #569cd6; text-decoration: none;">📚 View Documentation →</a>`;
+                    html += `<a href="${escapeHtml(diag.docs_url)}" target="_blank" rel="noopener noreferrer" style="color: #569cd6; text-decoration: none;">📚 View Documentation →</a>`;
                     html += `</div>`;
                 }
 
                 if (diag.related_errors && diag.related_errors.length > 0) {
                     html += `<div style="margin-top: 8px; color: #808080; font-size: 0.9em;">`;
-                    html += `See also: ${diag.related_errors.map(e => '[' + e + ']').join(', ')}`;
+                    html += `See also: ${diag.related_errors.map(e => '[' + escapeHtml(e) + ']').join(', ')}`;
                     html += `</div>`;
                 }
 
@@ -2994,7 +2994,7 @@ steps:
             if (!jsonString) return '';
             try {
                 const data = JSON.parse(jsonString);
-                if (!data || typeof data !== 'object') return `<pre>${jsonString}</pre>`;
+                if (!data || typeof data !== 'object') return `<pre>${escapeHtml(jsonString)}</pre>`;
 
                 let html = '<div class="execution-logs" style="font-family: \'Consolas\', \'Monaco\', monospace; background: #1e1e1e; color: #d4d4d4; padding: 15px; border-radius: 4px; overflow-x: auto; font-size: 13px; line-height: 1.5;">';
 
@@ -3005,14 +3005,14 @@ steps:
                         html += renderExecutionResult(r);
                     });
                 } else if (data.error) {
-                    html += `<div style="color: #f44747;">${data.error}</div>`;
+                    html += `<div style="color: #f44747;">${escapeHtml(data.error)}</div>`;
                 }
 
                 html += '</div>';
                 return html;
 
             } catch (e) {
-                return `<pre style="background: #eee; padding: 10px;">${jsonString}</pre>`;
+                return `<pre style="background: #eee; padding: 10px;">${escapeHtml(jsonString)}</pre>`;
             }
         }
 
@@ -3039,16 +3039,16 @@ steps:
                     const statusClass = exec.status ? exec.status.toLowerCase() : 'unknown';
                     const resultsHtml = exec.results ? formatExecutionResults(exec.results) : '';
 
-                    const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${exec.id})">Stop</button>` : '';
+                    const stopButton = exec.status === 'running' ? `<button class="btn btn-danger" onclick="stopExecution(${Number(exec.id)})">Stop</button>` : '';
 
                     item.innerHTML = `
-                        <h3>Execution #${exec.id}</h3>
-                        <p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'} (ID: ${exec.playbook_id})</p>
-                        <p><strong>Executed By:</strong> ${exec.executed_by || 'Unknown'}</p>
-                        <p><strong>Status:</strong> <span class="status ${statusClass}">${exec.status}</span></p>
+                        <h3>Execution #${escapeHtml(exec.id)}</h3>
+                        <p><strong>Playbook:</strong> ${escapeHtml(exec.playbook_name || 'Unknown')} (ID: ${escapeHtml(exec.playbook_id)})</p>
+                        <p><strong>Executed By:</strong> ${escapeHtml(exec.executed_by || 'Unknown')}</p>
+                        <p><strong>Status:</strong> <span class="status ${escapeHtml(statusClass)}">${escapeHtml(exec.status)}</span></p>
                         <div class="execution-details">
-                            <p><strong>Started:</strong> ${exec.started_at || 'N/A'}</p>
-                            <p><strong>Finished:</strong> ${exec.finished_at || 'N/A'}</p>
+                            <p><strong>Started:</strong> ${escapeHtml(exec.started_at || 'N/A')}</p>
+                            <p><strong>Finished:</strong> ${escapeHtml(exec.finished_at || 'N/A')}</p>
                         </div>
                         <div class="execution-results-container" style="margin-top: 15px;">
                             ${resultsHtml}
