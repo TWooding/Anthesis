@@ -99,7 +99,7 @@ func loadFromFile(filename string, allowMissingTargets bool) (*Playbook, error) 
 	if err == nil {
 		filename = absPath
 	}
-	pb, err := loadFromBytesWithSource(data, filename, allowMissingTargets)
+	pb, err := loadFromBytesWithSource(data, filename, allowMissingTargets, true)
 	if err != nil {
 		return nil, err
 	}
@@ -110,10 +110,10 @@ func loadFromFile(filename string, allowMissingTargets bool) (*Playbook, error) 
 
 // LoadFromBytes loads a playbook from YAML bytes
 func LoadFromBytes(data []byte) (*Playbook, error) {
-	return loadFromBytesWithSource(data, "playbook.yaml", false)
+	return loadFromBytesWithSource(data, "playbook.yaml", false, false)
 }
 
-func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets bool) (*Playbook, error) {
+func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets bool, allowFileImports bool) (*Playbook, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	source := string(data)
 	invalidKind := ""
@@ -190,6 +190,10 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 				return nil, diagnostic.PlaybookUnknownFieldError(sourceName, fieldName, line, col, source)
 			}
 			return nil, diagnostic.PlaybookParseError(sourceName, line, col, err, source)
+		}
+
+		if len(pb.ImportMacros) > 0 && !allowFileImports {
+			return nil, diagnostic.PlaybookValidationError(sourceName, "import_macros is only supported when loading playbooks from a local file", source)
 		}
 
 		if err := resolveImportMacros(&pb); err != nil {

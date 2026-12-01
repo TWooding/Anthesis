@@ -111,3 +111,28 @@ steps:
 	assert.Len(t, pb.Steps, 1)
 	assert.Contains(t, pb.Steps[0].Name, "Local step overrides library")
 }
+
+func TestLoadFromBytesRejectsImportMacros(t *testing.T) {
+	tempDir := t.TempDir()
+	libFile := filepath.Join(tempDir, "shared.yaml")
+	require.NoError(t, os.WriteFile(libFile, []byte("apiVersion: anthesis/v1\nmacros:\n  m:\n    steps:\n      - name: s\n        module: debug\n"), 0o644))
+
+	rawYAML := `
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: byte-import
+  version: "1.0.0"
+targets:
+  - localhost
+import_macros:
+  - "` + filepath.ToSlash(libFile) + `"
+steps:
+  - name: s1
+    module: debug
+`
+	_, err := LoadFromBytes([]byte(rawYAML))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "import_macros")
+}
+
