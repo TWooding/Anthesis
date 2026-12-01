@@ -15,6 +15,7 @@ import (
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/module"
+	"github.com/twooding/anthesis/internal/module/builtin"
 )
 
 // helper to create a Server backed by an in-memory sqlite database
@@ -34,6 +35,7 @@ func makeTestServer(t *testing.T) *Server {
 	// include local manager so executor initialization succeeds
 	connManagers[connector.ConnectionTypeLocal] = connector.NewLocalManager(log)
 	registry := module.NewRegistry()
+	_ = registry.Register("debug", builtin.NewDebugModule(connManagers[connector.ConnectionTypeLocal], log))
 	exec := executor.New(log, invMgr, registry, connManagers, cfg.Get().MaxParallel, false)
 
 	s, err := NewServer(log, "0", ":memory:", invMgr, exec, cfg)

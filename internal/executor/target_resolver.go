@@ -179,6 +179,11 @@ func (tr *TargetResolver) collectAllHostIDs() []string {
 	return tr.invMgr.ListHostIDs()
 }
 
+// IsHostLocal reports whether host targets the local controller machine.
+func (tr *TargetResolver) IsHostLocal(host *inventory.Host) bool {
+	return tr.isHostLocal(host)
+}
+
 func (tr *TargetResolver) isHostLocal(host *inventory.Host) bool {
 	if host == nil {
 		return false
@@ -198,6 +203,10 @@ func (tr *TargetResolver) isHostLocal(host *inventory.Host) bool {
 
 	if host.Address != "" {
 		if tr.isLocalAddress(host.Address) {
+			return true
+		}
+	} else if host.ID != "" {
+		if tr.isLocalAddress(host.ID) {
 			return true
 		}
 	}
@@ -302,7 +311,7 @@ func (tr *TargetResolver) isLocalHostName(name string) bool {
 		}
 	}
 
-	return tr.isLocalAddress(name)
+	return false
 }
 
 func (tr *TargetResolver) isLocalInterfaceIP(ip net.IP) bool {

@@ -171,6 +171,7 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		name TEXT NOT NULL,
 		description TEXT,
 		playbook_id INTEGER NOT NULL,
+		owner_id INTEGER DEFAULT 1,
 		cron_expr TEXT NOT NULL,
 		enabled BOOLEAN DEFAULT 1,
 		next_run DATETIME,
@@ -183,6 +184,11 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	_, err = db.Exec(createScheduledJobsTableSQL)
 	if err != nil {
 		return err
+	}
+
+	_, err = db.Exec("ALTER TABLE scheduled_jobs ADD COLUMN owner_id INTEGER DEFAULT 1")
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		logger.Debug("Failed to add owner_id column to scheduled_jobs", "error", err)
 	}
 
 	// Create custom_roles table

@@ -630,11 +630,196 @@ func (s *Server) getCurrentUserID(c *gin.Context) int64 {
 	return c.GetInt64("currentUserID")
 }
 
-func (s *Server) isAdminPlaybookUser(c *gin.Context) bool {
+func (s *Server) currentRole(c *gin.Context) models.Role {
 	roleVal, _ := c.Get("currentRole")
 	role, _ := roleVal.(string)
-	return models.RoleHasPermission(models.Role(role), models.PermPlaybookUpdateAny) ||
-		models.RoleHasPermission(models.Role(role), models.PermPlaybookDeleteAny)
+	return models.Role(role)
+}
+
+func (s *Server) isAdminPlaybookUser(c *gin.Context) bool {
+	role := s.currentRole(c)
+	return models.RoleHasPermission(role, models.PermPlaybookUpdateAny) &&
+		models.RoleHasPermission(role, models.PermPlaybookDeleteAny)
+}
+
+func (s *Server) canUpdatePlaybook(c *gin.Context, ownerID int64) bool {
+	role := s.currentRole(c)
+	if models.RoleHasPermission(role, models.PermPlaybookUpdateAny) {
+		return true
+	}
+	return ownerID == s.getCurrentUserID(c) && models.RoleHasPermission(role, models.PermPlaybookUpdateOwn)
+}
+
+func (s *Server) canDeletePlaybook(c *gin.Context, ownerID int64) bool {
+	role := s.currentRole(c)
+	if models.RoleHasPermission(role, models.PermPlaybookDeleteAny) {
+		return true
+	}
+	return ownerID == s.getCurrentUserID(c) && models.RoleHasPermission(role, models.PermPlaybookDeleteOwn)
+}
+
+func (s *Server) authorizePlaybookAccess(c *gin.Context, playbookID int, ownerID int64, visibility string) bool {
+	currentUserID := s.getCurrentUserID(c)
+	currentRole := string(s.currentRole(c))
+	adminAccess := s.isAdminPlaybookUser(c)
+
+	if visibility == "private" && ownerID != currentUserID && !adminAccess {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
+		return false
+	}
+	if visibility == "shared" && ownerID != currentUserID && !adminAccess {
+		allowed, err := s.playbookSharedWithUser(playbookID, currentUserID, currentRole)
+		if err != nil {
+			s.logger.Error("Failed to check shared playbook access", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+			return false
+		}
+		if !allowed {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: shared playbook"})
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) canUserAccessPlaybookByID(c *gin.Context, playbookID int) bool {
+	if s.isAdminPlaybookUser(c) {
+		return true
+	}
+	var ownerID int64
+	var visibility string
+	err := s.db.QueryRow("SELECT owner_id, visibility FROM playbooks WHERE id = ?", playbookID).Scan(&ownerID, &visibility)
+	if err != nil {
+		return false
+	}
+	currentUserID := s.getCurrentUserID(c)
+	if visibility == "global" || ownerID == currentUserID {
+		return true
+	}
+	if visibility == "shared" {
+		allowed, err := s.playbookSharedWithUser(playbookID, currentUserID, string(s.currentRole(c)))
+		return err == nil && allowed
+	}
+	return false
+}
+
+// playbookRequiresLocalExec reports whether pb targets any local controller host
+// (via top-level or step-level targets) or accesses the local controller
+// filesystem (via the transfer module, nested playbook inclusion, or import_macros).
+func (s *Server) playbookRequiresLocalExec(pb *playbook.Playbook, resolver *executor.TargetResolver, resolvedHosts []*inventory.Host) (bool, error) {
+	for _, h := range resolvedHosts {
+		if resolver.IsHostLocal(h) {
+			return true, nil
+		}
+	}
+	if len(pb.ImportMacros) > 0 {
+		return true, nil
+	}
+	for _, step := range pb.Steps {
+		if step.Module == "transfer" || step.Playbook != nil {
+			return true, nil
+		}
+		if len(step.Targets) == 0 {
+			continue
+		}
+		var staticTargets []string
+		for _, t := range step.Targets {
+			trimmed := strings.TrimSpace(t)
+			if strings.EqualFold(trimmed, "localhost") || strings.EqualFold(trimmed, "127.0.0.1") || strings.EqualFold(trimmed, "::1") {
+				return true, nil
+			}
+			if !strings.Contains(trimmed, "{{") {
+				staticTargets = append(staticTargets, trimmed)
+			}
+		}
+		if len(staticTargets) > 0 {
+			stepHosts, err := resolver.Resolve(&playbook.Playbook{Targets: staticTargets})
+			if err != nil {
+				return false, err
+			}
+			for _, sh := range stepHosts {
+				if resolver.IsHostLocal(sh) {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+// authorizePlaybookForExecution loads playbookID, enforces visibility/share
+// access, resolves targets under the configured DisallowLocal policy, and
+// enforces PermPlaybookLocalExec for any local host or controller-filesystem
+// module. On failure it writes the HTTP response and returns (nil, false).
+func (s *Server) authorizePlaybookForExecution(c *gin.Context, playbookID int, action string) (*playbook.Playbook, bool) {
+	var content, visibility string
+	var ownerID int64
+	err := s.db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, playbookID).Scan(&content, &ownerID, &visibility)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
+			return nil, false
+		}
+		s.logger.Error("Failed to retrieve playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+		return nil, false
+	}
+
+	if !s.authorizePlaybookAccess(c, playbookID, ownerID, visibility) {
+		return nil, false
+	}
+
+	pb, err := playbook.LoadFromBytes([]byte(content))
+	if err != nil {
+		s.logger.Error("Failed to load playbook", "error", err)
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return nil, false
+	}
+
+	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
+		s.logger.Error("Failed to load database hosts into inventory", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
+		return nil, false
+	}
+
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, s.config.Get().DisallowLocal)
+	hosts, err := resolver.Resolve(pb)
+	if err != nil {
+		s.logger.Error("Failed to resolve playbook targets", "error", err)
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return nil, false
+	}
+
+	requiresLocal, err := s.playbookRequiresLocalExec(pb, resolver, hosts)
+	if err != nil {
+		s.logger.Error("Failed to resolve step targets", "error", err)
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return nil, false
+	}
+
+	if requiresLocal {
+		username, _ := c.Get("currentUser")
+		roleVal, exists := c.Get("currentRole")
+		if !exists {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+			return nil, false
+		}
+		role, ok := roleVal.(string)
+		if !ok {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return nil, false
+		}
+		if !models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec) {
+			s.logger.Warn("User attempted local playbook operation without permission",
+				"action", action, "user", username, "role", role)
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": fmt.Sprintf("Permission denied: %s of playbooks that target the local system or access the controller filesystem is restricted to administrators.", action),
+			})
+			return nil, false
+		}
+	}
+
+	return pb, true
 }
 
 func (s *Server) playbookSharedWithUser(playbookID int, userID int64, role string) (bool, error) {
@@ -824,7 +1009,7 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	}
 
 	// Validate targets exist in inventory
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, s.config.Get().DisallowLocal)
 	_, err = resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -840,7 +1025,7 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 	var existingOwnerID int64
 	err = s.db.QueryRow("SELECT id, content, description, owner_id, visibility FROM playbooks WHERE name = ?", req.Name).Scan(&existingID, &existingContent, &existingDescription, &existingOwnerID, &existingVisibility)
 	if err == nil {
-		if existingOwnerID != ownerID && !s.isAdminPlaybookUser(c) {
+		if !s.canUpdatePlaybook(c, existingOwnerID) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's playbook"})
 			return
 		}
@@ -909,11 +1094,14 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 		return
 	}
 
-	data := make([]byte, header.Size)
-	_, err = file.Read(data)
+	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
 	if err != nil {
 		s.logger.Error("Failed to read uploaded file", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read uploaded file"})
+		return
+	}
+	if len(data) > maxSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "File too large. Maximum size is 1MB."})
 		return
 	}
 
@@ -934,7 +1122,7 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	}
 
 	// Validate targets exist in inventory
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, s.config.Get().DisallowLocal)
 	_, err = resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -947,7 +1135,6 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	description := pb.Metadata.Description
 
 	ownerID := s.getCurrentUserID(c)
-	adminAccess := s.isAdminPlaybookUser(c)
 
 	// Check if playbook with same name already exists (idempotency)
 	var existingID int64
@@ -955,7 +1142,7 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	var existingOwnerID int64
 	err = s.db.QueryRow("SELECT id, content, owner_id FROM playbooks WHERE name = ?", name).Scan(&existingID, &existingContent, &existingOwnerID)
 	if err == nil {
-		if existingOwnerID != ownerID && !adminAccess {
+		if !s.canUpdatePlaybook(c, existingOwnerID) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's playbook"})
 			return
 		}
@@ -1233,30 +1420,13 @@ func (s *Server) GetPlaybook(c *gin.Context) {
 		return
 	}
 
-	currentUserID := s.getCurrentUserID(c)
-	currentRoleVal, _ := c.Get("currentRole")
-	currentRole, _ := currentRoleVal.(string)
-	adminAccess := s.isAdminPlaybookUser(c)
-	if visibility == "private" && ownerID != currentUserID && !adminAccess {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
+	playbookID, convErr := strconv.Atoi(id)
+	if convErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
 		return
 	}
-	if visibility == "shared" && ownerID != currentUserID && !adminAccess {
-		playbookID, convErr := strconv.Atoi(id)
-		if convErr != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
-			return
-		}
-		allowed, err := s.playbookSharedWithUser(playbookID, currentUserID, currentRole)
-		if err != nil {
-			s.logger.Error("Failed to check shared playbook access", "error", err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
-			return
-		}
-		if !allowed {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: shared playbook"})
-			return
-		}
+	if !s.authorizePlaybookAccess(c, playbookID, ownerID, visibility) {
+		return
 	}
 
 	sharedUsers := []string{}
@@ -1345,8 +1515,7 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 		return
 	}
 
-	currentUserID := s.getCurrentUserID(c)
-	if ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
+	if !s.canUpdatePlaybook(c, ownerID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's playbook"})
 		return
 	}
@@ -1374,7 +1543,7 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 	}
 
 	// Validate targets exist in inventory
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
+	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, s.config.Get().DisallowLocal)
 	_, err = resolver.Resolve(pb)
 	if err != nil {
 		s.logger.Error("Failed to resolve playbook targets", "error", err)
@@ -1420,8 +1589,7 @@ func (s *Server) DeletePlaybook(c *gin.Context) {
 		return
 	}
 
-	currentUserID := s.getCurrentUserID(c)
-	if ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
+	if !s.canDeletePlaybook(c, ownerID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot delete another user's playbook"})
 		return
 	}
@@ -2702,13 +2870,36 @@ const maxListedExecutions = 200
 
 // getExecutions returns the execution history
 func (s *Server) GetExecutions(c *gin.Context) {
-	rows, err := s.db.Query(`
-		SELECT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results, e.executed_by
-		FROM executions e
-		LEFT JOIN playbooks p ON e.playbook_id = p.id
-		ORDER BY e.started_at DESC
-		LIMIT ?
-	`, maxListedExecutions)
+	currentUserID := s.getCurrentUserID(c)
+	adminAccess := s.isAdminPlaybookUser(c)
+	currentRole := string(s.currentRole(c))
+
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if adminAccess {
+		rows, err = s.db.Query(`
+			SELECT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results, e.executed_by
+			FROM executions e
+			LEFT JOIN playbooks p ON e.playbook_id = p.id
+			ORDER BY e.started_at DESC
+			LIMIT ?
+		`, maxListedExecutions)
+	} else {
+		rows, err = s.db.Query(`
+			SELECT DISTINCT e.id, e.playbook_id, p.name as playbook_name, e.status, e.started_at, e.finished_at, e.results, e.executed_by
+			FROM executions e
+			LEFT JOIN playbooks p ON e.playbook_id = p.id
+			LEFT JOIN playbook_shares ps ON ps.playbook_id = p.id
+			WHERE p.id IS NULL
+			   OR p.visibility = 'global'
+			   OR p.owner_id = ?
+			   OR (p.visibility = 'shared' AND (ps.user_id = ? OR ps.role = ?))
+			ORDER BY e.started_at DESC
+			LIMIT ?
+		`, currentUserID, currentUserID, currentRole, maxListedExecutions)
+	}
 	if err != nil {
 		s.logger.Error("Failed to query executions", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve executions"})
@@ -2817,84 +3008,20 @@ func (s *Server) ClearExecutions(c *gin.Context) {
 // executePlaybook executes a playbook
 func (s *Server) ExecutePlaybook(c *gin.Context) {
 	id := c.Param("id")
-
-	// Get playbook content and visibility from database
-	var content, visibility string
-	var ownerID int64
-	err := s.db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, id).Scan(&content, &ownerID, &visibility)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
-			return
-		}
-		s.logger.Error("Failed to retrieve playbook", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+	playbookID, convErr := strconv.Atoi(id)
+	if convErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
 		return
 	}
 
-	currentUserID := s.getCurrentUserID(c)
-	if visibility == "private" && ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
+	pb, ok := s.authorizePlaybookForExecution(c, playbookID, "execution")
+	if !ok {
 		return
-	}
-
-	// Load playbook from content
-	pb, err := playbook.LoadFromBytes([]byte(content))
-	if err != nil {
-		s.logger.Error("Failed to load playbook", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return
-	}
-
-	// Load database hosts into inventory before execution
-	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
-		s.logger.Error("Failed to load database hosts into inventory", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
-		return
-	}
-
-	// Validate targets before starting execution
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
-	hosts, err := resolver.Resolve(pb)
-	if err != nil {
-		s.logger.Error("Failed to resolve playbook targets", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return
-	}
-
-	// Security check: restrict "local" connector execution to admins
-	for _, h := range hosts {
-		if h.ConnectorType == "local" {
-			// Get current user and role injected by InjectUserContext middleware
-			username, _ := c.Get("currentUser")
-			roleVal, exists := c.Get("currentRole")
-			if !exists {
-				// Should be unreachable due to APIAuthRequired middleware, but safe guard
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
-				return
-			}
-			role, ok := roleVal.(string)
-			if !ok {
-				c.AbortWithStatus(http.StatusInternalServerError)
-				return
-			}
-
-			// Check permission
-			if !models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec) {
-				s.logger.Warn("User attempted to execute local playbook without permission",
-					"user", username, "role", role)
-				c.JSON(http.StatusForbidden, gin.H{
-					"error": "Permission denied: execution of playbooks on the local system is restricted to administrators.",
-				})
-				return
-			}
-			break // Only need to check once
-		}
 	}
 
 	// Check for running executions (prevent concurrent executions for idempotency)
 	var runningCount int
-	err = s.db.QueryRow("SELECT COUNT(*) FROM executions WHERE playbook_id = ? AND status = 'running'", id).Scan(&runningCount)
+	err := s.db.QueryRow("SELECT COUNT(*) FROM executions WHERE playbook_id = ? AND status = 'running'", id).Scan(&runningCount)
 	if err != nil {
 		s.logger.Error("Failed to check running executions", "error", err)
 	}
@@ -3008,6 +3135,14 @@ func (s *Server) StopExecution(c *gin.Context) {
 		return
 	}
 
+	var playbookID int
+	if err := s.db.QueryRow("SELECT COALESCE(playbook_id, 0) FROM executions WHERE id = ?", id).Scan(&playbookID); err == nil && playbookID > 0 {
+		if !s.canUserAccessPlaybookByID(c, playbookID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: cannot stop another user's playbook execution"})
+			return
+		}
+	}
+
 	// Cancel the execution
 	cancel()
 
@@ -3032,79 +3167,15 @@ func (s *Server) StopExecution(c *gin.Context) {
 // PlanPlaybook generates an execution plan for a playbook
 func (s *Server) PlanPlaybook(c *gin.Context) {
 	id := c.Param("id")
-
-	// Get playbook content and visibility from database
-	var content, visibility string
-	var ownerID int64
-	err := s.db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, id).Scan(&content, &ownerID, &visibility)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
-			return
-		}
-		s.logger.Error("Failed to retrieve playbook", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
+	playbookID, convErr := strconv.Atoi(id)
+	if convErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid playbook ID"})
 		return
 	}
 
-	currentUserID := s.getCurrentUserID(c)
-	if visibility == "private" && ownerID != currentUserID && !s.isAdminPlaybookUser(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: private playbook"})
+	pb, ok := s.authorizePlaybookForExecution(c, playbookID, "planning")
+	if !ok {
 		return
-	}
-
-	// Load playbook from content
-	pb, err := playbook.LoadFromBytes([]byte(content))
-	if err != nil {
-		s.logger.Error("Failed to load playbook", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return
-	}
-
-	// Load database hosts into inventory before planning
-	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
-		s.logger.Error("Failed to load database hosts into inventory", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
-		return
-	}
-
-	// Resolve targets so we can inspect connector types
-	planResolver := executor.NewTargetResolver(s.inventoryManager, s.logger, false)
-	hosts, err := planResolver.Resolve(pb)
-	if err != nil {
-		s.logger.Error("Failed to resolve playbook targets", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return
-	}
-
-	// Security check: restrict "local" connector execution to admins
-	for _, h := range hosts {
-		if h.ConnectorType == "local" {
-			// Get current user and role injected by InjectUserContext middleware
-			username, _ := c.Get("currentUser")
-			roleVal, exists := c.Get("currentRole")
-			if !exists {
-				// Should be unreachable due to APIAuthRequired middleware, but safe guard
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
-				return
-			}
-			role, ok := roleVal.(string)
-			if !ok {
-				c.AbortWithStatus(http.StatusInternalServerError)
-				return
-			}
-
-			// Check permission
-			if !models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec) {
-				s.logger.Warn("User attempted to plan local playbook without permission",
-					"user", username, "role", role)
-				c.JSON(http.StatusForbidden, gin.H{
-					"error": "Permission denied: planning of playbooks on the local system is restricted to administrators.",
-				})
-				return
-			}
-			break // Only need to check once
-		}
 	}
 
 	ctx := c.Request.Context()
@@ -3346,6 +3417,17 @@ func (s *Server) ListScheduledJobs(c *gin.Context) {
 		return
 	}
 
+	if !s.isAdminPlaybookUser(c) {
+		currentUserID := s.getCurrentUserID(c)
+		filtered := make([]*ScheduledJob, 0, len(jobs))
+		for _, job := range jobs {
+			if job.OwnerID == currentUserID || s.canUserAccessPlaybookByID(c, job.PlaybookID) {
+				filtered = append(filtered, job)
+			}
+		}
+		jobs = filtered
+	}
+
 	c.JSON(http.StatusOK, gin.H{"jobs": jobs})
 }
 
@@ -3363,12 +3445,23 @@ func (s *Server) CreateScheduledJob(c *gin.Context) {
 		return
 	}
 
+	if _, ok := s.authorizePlaybookForExecution(c, req.PlaybookID, "scheduling"); !ok {
+		return
+	}
+
+	currentUserID := s.getCurrentUserID(c)
+
 	// Check if job with same name already exists (idempotency)
 	var existingJobID int
 	var existingCronExpr string
 	var existingPlaybookID int
-	err := s.db.QueryRow("SELECT id, cron_expr, playbook_id FROM scheduled_jobs WHERE name = ?", req.Name).Scan(&existingJobID, &existingCronExpr, &existingPlaybookID)
+	var existingOwnerID int64
+	err := s.db.QueryRow("SELECT id, cron_expr, playbook_id, COALESCE(owner_id, 1) FROM scheduled_jobs WHERE name = ?", req.Name).Scan(&existingJobID, &existingCronExpr, &existingPlaybookID, &existingOwnerID)
 	if err == nil {
+		if existingOwnerID != currentUserID && !s.isAdminPlaybookUser(c) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's scheduled job"})
+			return
+		}
 		// Job exists - update if configuration differs
 		if existingCronExpr != req.CronExpr || existingPlaybookID != req.PlaybookID {
 			err := s.scheduler.UpdateScheduledJob(existingJobID, req.Name, req.Description, req.PlaybookID, req.CronExpr, true)
@@ -3390,7 +3483,7 @@ func (s *Server) CreateScheduledJob(c *gin.Context) {
 	}
 
 	// Job doesn't exist, create new one
-	job, err := s.scheduler.CreateScheduledJob(req.Name, req.Description, req.PlaybookID, req.CronExpr)
+	job, err := s.scheduler.CreateScheduledJob(req.Name, req.Description, req.PlaybookID, req.CronExpr, currentUserID)
 	if err != nil {
 		s.logger.Error("Failed to create scheduled job", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create scheduled job"})
@@ -3405,9 +3498,8 @@ func (s *Server) CreateScheduledJob(c *gin.Context) {
 func (s *Server) GetScheduledJob(c *gin.Context) {
 	id := c.Param("id")
 
-	var jobID int
-	_, err := fmt.Sscanf(id, "%d", &jobID)
-	if err != nil {
+	jobID, err := strconv.Atoi(id)
+	if err != nil || jobID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job ID"})
 		return
 	}
@@ -3423,6 +3515,11 @@ func (s *Server) GetScheduledJob(c *gin.Context) {
 		return
 	}
 
+	if job.OwnerID != s.getCurrentUserID(c) && !s.isAdminPlaybookUser(c) && !s.canUserAccessPlaybookByID(c, job.PlaybookID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: scheduled job"})
+		return
+	}
+
 	c.JSON(http.StatusOK, job)
 }
 
@@ -3430,9 +3527,8 @@ func (s *Server) GetScheduledJob(c *gin.Context) {
 func (s *Server) UpdateScheduledJob(c *gin.Context) {
 	id := c.Param("id")
 
-	var jobID int
-	_, err := fmt.Sscanf(id, "%d", &jobID)
-	if err != nil {
+	jobID, err := strconv.Atoi(id)
+	if err != nil || jobID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job ID"})
 		return
 	}
@@ -3462,6 +3558,11 @@ func (s *Server) UpdateScheduledJob(c *gin.Context) {
 		return
 	}
 
+	if currentJob.OwnerID != s.getCurrentUserID(c) && !s.isAdminPlaybookUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot modify another user's scheduled job"})
+		return
+	}
+
 	// Use current values if not provided
 	if req.Name == "" {
 		req.Name = currentJob.Name
@@ -3478,6 +3579,10 @@ func (s *Server) UpdateScheduledJob(c *gin.Context) {
 	enabled := currentJob.Enabled
 	if req.Enabled != nil {
 		enabled = *req.Enabled
+	}
+
+	if _, ok := s.authorizePlaybookForExecution(c, req.PlaybookID, "scheduling"); !ok {
+		return
 	}
 
 	err = s.scheduler.UpdateScheduledJob(jobID, req.Name, req.Description, req.PlaybookID, req.CronExpr, enabled)
@@ -3502,10 +3607,25 @@ func (s *Server) UpdateScheduledJob(c *gin.Context) {
 func (s *Server) DeleteScheduledJob(c *gin.Context) {
 	id := c.Param("id")
 
-	var jobID int
-	_, err := fmt.Sscanf(id, "%d", &jobID)
-	if err != nil {
+	jobID, err := strconv.Atoi(id)
+	if err != nil || jobID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job ID"})
+		return
+	}
+
+	currentJob, err := s.scheduler.GetScheduledJob(jobID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Scheduled job not found"})
+			return
+		}
+		s.logger.Error("Failed to get scheduled job", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete scheduled job"})
+		return
+	}
+
+	if currentJob.OwnerID != s.getCurrentUserID(c) && !s.isAdminPlaybookUser(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied: cannot delete another user's scheduled job"})
 		return
 	}
 

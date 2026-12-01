@@ -29,6 +29,7 @@ type ScheduledJob struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
 	PlaybookID  int        `json:"playbook_id"`
+	OwnerID     int64      `json:"owner_id"`
 	CronExpr    string     `json:"cron_expr"`
 	Enabled     bool       `json:"enabled"`
 	NextRun     time.Time  `json:"next_run"`
@@ -83,6 +84,7 @@ func (s *Scheduler) InitDB() error {
 		name TEXT NOT NULL,
 		description TEXT,
 		playbook_id INTEGER NOT NULL,
+		owner_id INTEGER DEFAULT 1,
 		cron_expr TEXT NOT NULL,
 		enabled BOOLEAN DEFAULT 1,
 		next_run DATETIME,
@@ -96,6 +98,11 @@ func (s *Scheduler) InitDB() error {
 	_, err := s.db.Exec(createTableSQL)
 	if err != nil {
 		return err
+	}
+
+	_, err = s.db.Exec("ALTER TABLE scheduled_jobs ADD COLUMN owner_id INTEGER DEFAULT 1")
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		s.logger.Debug("Failed to add owner_id column to scheduled_jobs", "error", err)
 	}
 
 	// Load existing scheduled jobs
@@ -312,7 +319,12 @@ func (s *Scheduler) executeWithRetry(operationName string, operation func() erro
 }
 
 // CreateScheduledJob creates a new scheduled job
-func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int, cronExpr string) (*ScheduledJob, error) {
+func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int, cronExpr string, ownerID ...int64) (*ScheduledJob, error) {
+	resolvedOwnerID := int64(1)
+	if len(ownerID) > 0 && ownerID[0] > 0 {
+		resolvedOwnerID = ownerID[0]
+	}
+
 	// Validate cron expression by trying to create a temporary job
 	testJob, err := s.scheduler.NewJob(
 		gocron.CronJob(cronExpr, false),
@@ -329,8 +341,8 @@ func (s *Scheduler) CreateScheduledJob(name, description string, playbookID int,
 	operationName := "create_scheduled_job"
 	err = s.executeWithRetry(operationName, func() error {
 		result, insertErr := s.db.Exec(
-			"INSERT INTO scheduled_jobs (name, description, playbook_id, cron_expr, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
-			name, description, playbookID, cronExpr, time.Now(), time.Now())
+			"INSERT INTO scheduled_jobs (name, description, playbook_id, owner_id, cron_expr, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+			name, description, playbookID, resolvedOwnerID, cronExpr, time.Now(), time.Now())
 		if insertErr != nil {
 			return insertErr
 		}
@@ -370,9 +382,9 @@ func (s *Scheduler) GetScheduledJob(id int) (*ScheduledJob, error) {
 	var lastStatus sql.NullString
 
 	err := s.db.QueryRow(`
-		SELECT id, name, description, playbook_id, cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
+		SELECT id, name, description, playbook_id, COALESCE(owner_id, 1), cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
 		FROM scheduled_jobs WHERE id = ?`, id).Scan(
-		&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.CronExpr, &job.Enabled,
+		&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.OwnerID, &job.CronExpr, &job.Enabled,
 		&job.NextRun, &lastRun, &lastStatus, &job.CreatedAt, &job.UpdatedAt)
 
 	if err != nil {
@@ -393,7 +405,7 @@ func (s *Scheduler) GetScheduledJob(id int) (*ScheduledJob, error) {
 // ListScheduledJobs returns all scheduled jobs
 func (s *Scheduler) ListScheduledJobs() ([]*ScheduledJob, error) {
 	rows, err := s.db.Query(`
-		SELECT id, name, description, playbook_id, cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
+		SELECT id, name, description, playbook_id, COALESCE(owner_id, 1), cron_expr, enabled, next_run, last_run, last_status, created_at, updated_at
 		FROM scheduled_jobs ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -406,7 +418,7 @@ func (s *Scheduler) ListScheduledJobs() ([]*ScheduledJob, error) {
 		var lastRun sql.NullTime
 		var lastStatus sql.NullString
 
-		err := rows.Scan(&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.CronExpr, &job.Enabled,
+		err := rows.Scan(&job.ID, &job.Name, &job.Description, &job.PlaybookID, &job.OwnerID, &job.CronExpr, &job.Enabled,
 			&job.NextRun, &lastRun, &lastStatus, &job.CreatedAt, &job.UpdatedAt)
 		if err != nil {
 			return nil, err
@@ -459,8 +471,8 @@ func (s *Scheduler) UpdateScheduledJob(id int, name, description string, playboo
 		return err
 	}
 
-	// Reschedule if cron expression changed or job was enabled/disabled
-	if cronExpr != currentJob.CronExpr || enabled != currentJob.Enabled {
+	// Reschedule if cron expression, playbook, or enabled state changed
+	if cronExpr != currentJob.CronExpr || enabled != currentJob.Enabled || playbookID != currentJob.PlaybookID {
 		if enabled {
 			err = s.scheduleJob(id, playbookID, cronExpr)
 			if err != nil {
