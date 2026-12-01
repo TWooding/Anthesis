@@ -11,4 +11,4 @@
 
 ## Examples
 
-See [examples/](../examples/) for sample playbooks and configurations.
+See [`examples/`](https://github.com/TWooding/Anthesis/tree/dev/examples) for sample playbooks and configurations.
