@@ -1,12 +1,12 @@
 # Anthesis
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-![WIP](https://img.shields.io/badge/status-WIP-orange.svg)
+![Beta](https://img.shields.io/badge/status-beta-blue.svg)
 ![Go](https://img.shields.io/badge/go-%2300ADD8.svg?&style=flat&logo=go&logoColor=white)
 
 Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and reliability.
 
-**Note:** This project is a work in progress (WIP). Syntax and features may change without notice.
+**Status:** Beta. Feature-complete. All 15 built-in modules are tested across Linux (SSH) and Windows (WinRM); minor syntax or API adjustments may still occur before `v1.0.0`.
 
 ## Quickstart
 
