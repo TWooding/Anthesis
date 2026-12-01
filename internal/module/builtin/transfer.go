@@ -118,6 +118,9 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	willChange := false
 
 	for _, match := range matches {
+		if err := validateTransferSourcePath(match); err != nil {
+			return nil, err
+		}
 		info, err := os.Stat(match)
 		if err != nil {
 			return nil, fmt.Errorf("failed to stat %s: %w", match, err)
@@ -256,6 +259,9 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 	var changes []string
 
 	for _, match := range matches {
+		if err := validateTransferSourcePath(match); err != nil {
+			return nil, err
+		}
 		info, err := os.Stat(match)
 		if err != nil {
 			return nil, fmt.Errorf("failed to stat %s: %w", match, err)
@@ -784,3 +790,93 @@ func (t *TransferModule) getRemoteHash(ctx context.Context, conn connector.Conne
 	}
 	return "", nil
 }
+
+func validateTransferSourcePath(srcPath string) error {
+	if err := checkSingleTransferPath(srcPath); err != nil {
+		return err
+	}
+	info, err := os.Stat(srcPath)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return filepath.WalkDir(srcPath, func(p string, _ os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		return checkSingleTransferPath(p)
+	})
+}
+
+func checkSingleTransferPath(srcPath string) error {
+	absPath, err := filepath.Abs(srcPath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve source path %s: %w", srcPath, err)
+	}
+	candidates := []string{filepath.Clean(absPath)}
+	if evalPath, err := filepath.EvalSymlinks(absPath); err == nil {
+		candidates = append(candidates, filepath.Clean(evalPath))
+	}
+
+	var protectedDirs []string
+	var protectedFiles []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, h := range resolvePathAndSymlink(home) {
+			protectedDirs = append(protectedDirs,
+				filepath.Join(h, ".anthesis"),
+				filepath.Join(h, ".ssh"),
+			)
+		}
+	}
+	for _, envKey := range []string{"ANTHESIS_CONFIG", "ANTHESIS_DB"} {
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			for _, resolved := range resolvePathAndSymlink(v) {
+				protectedFiles = append(protectedFiles, resolved, resolved+"-wal", resolved+"-shm")
+			}
+		}
+	}
+
+	for _, cand := range candidates {
+		base := strings.ToLower(filepath.Base(cand))
+		if base == ".anthesis.yaml" || base == "anthesis.db" || base == "anthesis.db-wal" || base == "anthesis.db-shm" {
+			return fmt.Errorf("refusing to transfer protected controller file %q", srcPath)
+		}
+		for _, pf := range protectedFiles {
+			if pathsEqual(cand, pf) {
+				return fmt.Errorf("refusing to transfer protected controller file %q", srcPath)
+			}
+		}
+		for _, pd := range protectedDirs {
+			if isWithinOrEqualDir(cand, pd) {
+				return fmt.Errorf("refusing to transfer protected controller path %q", srcPath)
+			}
+		}
+	}
+	return nil
+}
+
+func resolvePathAndSymlink(p string) []string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return []string{filepath.Clean(p)}
+	}
+	out := []string{filepath.Clean(abs)}
+	if eval, err := filepath.EvalSymlinks(abs); err == nil && eval != abs {
+		out = append(out, filepath.Clean(eval))
+	}
+	return out
+}
+
+func pathsEqual(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func isWithinOrEqualDir(path, dir string) bool {
+	cleanPath := filepath.Clean(path)
+	cleanDir := filepath.Clean(dir)
+	if pathsEqual(cleanPath, cleanDir) {
+		return true
+	}
+	prefix := cleanDir + string(filepath.Separator)
+	return len(cleanPath) > len(prefix) && strings.EqualFold(cleanPath[:len(prefix)], prefix)
+}
+

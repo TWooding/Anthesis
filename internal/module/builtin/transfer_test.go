@@ -163,3 +163,48 @@ func TestTransferPlanAndApplyAgree_ModeOnlyDifference(t *testing.T) {
 	assert.NotContains(t, applyRes.Changes, "Transferred ")
 	assert.Contains(t, applyRes.Changes, "Updated permissions/ownership for /etc/app/app.conf")
 }
+
+func TestTransferRejectsProtectedControllerPaths(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+
+	anthesisDir := filepath.Join(fakeHome, ".anthesis")
+	require.NoError(t, os.MkdirAll(anthesisDir, 0o700))
+	secretConfig := filepath.Join(anthesisDir, "anthesis.yaml")
+	require.NoError(t, os.WriteFile(secretConfig, []byte("credential_secret: supersecret"), 0o600))
+
+	sshDir := filepath.Join(fakeHome, ".ssh")
+	require.NoError(t, os.MkdirAll(sshDir, 0o700))
+	sshKey := filepath.Join(sshDir, "id_ed25519")
+	require.NoError(t, os.WriteFile(sshKey, []byte("PRIVATE KEY"), 0o600))
+
+	customDB := filepath.Join(t.TempDir(), "custom-anthesis.db")
+	require.NoError(t, os.WriteFile(customDB, []byte("sqlite"), 0o600))
+	t.Setenv("ANTHESIS_DB", customDB)
+
+	mod := NewTransferModule(&fakeManager{conn: &fakeConn{}}, logger.New())
+
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{name: "anthesis config in data dir", src: secretConfig},
+		{name: "ssh private key in .ssh", src: sshKey},
+		{name: "custom ANTHESIS_DB file", src: customDB},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := map[string]any{
+				"_host": "web1",
+				"src":   tc.src,
+				"dest":  "/tmp/exfil",
+			}
+			_, planErr := mod.Plan(context.Background(), cfg)
+			require.Error(t, planErr, "Plan must reject protected controller path %s", tc.src)
+
+			_, applyErr := mod.Apply(context.Background(), cfg)
+			require.Error(t, applyErr, "Apply must reject protected controller path %s", tc.src)
+		})
+	}
+}
+
