@@ -125,9 +125,26 @@ See [Host Key Verification](#host-key-verification) for how SSH host keys are ch
 **SSH Hop (Jump Host) Connection:**
 ```yaml
 hosts:
+  - hostname: bastion
+    address: 10.0.1.5
+    port: 2222
+    user: jumpuser
+    auth_method: ssh_key
+    key_file: ~/.ssh/jump_rsa
+
+  # Reference an existing SSH host from inventory (inherits address, port, user, and auth)
   - hostname: internal-db
     address: 10.0.2.50
     user: dbadmin
+    auth_method: ssh_key
+    key_file: ~/.ssh/id_rsa
+    ssh_jump:
+      - host: bastion
+
+  # Or specify a custom hostname / IP directly
+  - hostname: internal-app
+    address: 10.0.2.60
+    user: appuser
     auth_method: ssh_key
     key_file: ~/.ssh/id_rsa
     ssh_jump:
@@ -136,6 +153,10 @@ hosts:
         auth_method: ssh_key
         key_file: ~/.ssh/jump_rsa
 ```
+
+Jump-host resolution prioritizes **1) inventory host ID** (exact or case-insensitive match against loaded SSH inventory hosts, inheriting address, port, user, and credentials unless overridden on the hop), **2) DNS hostname**, then **3) IP address fallback**.
+
+Anthesis uses ProxyJump-style TCP tunneling: **both** jump-host and target `key_file` paths are read locally from the machine running Anthesis (not from the jump host). When a key-auth jump hop leaves `key_file` blank, Anthesis inherits the inventory jump host's key, then the target host's key, then the default `~/.ssh` key. Setting `auth_method: agent` authenticates via the local `SSH_AUTH_SOCK` agent.
 
 If `connector_type` is omitted, SSH is used by default.
 
