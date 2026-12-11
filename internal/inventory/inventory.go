@@ -74,6 +74,22 @@ type Host struct {
 	CredentialKey string `json:"-" yaml:"-"` // Used for Just-In-Time decryption
 }
 
+// parseIntAny converts numeric values decoded from YAML (int, int64, uint64, float64) to int.
+func parseIntAny(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case uint64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
 // normalizeStringMap gracefully extracts a map[string]string from various unmarshaled types
 func normalizeStringMap(mRaw any) map[string]string {
 	if mRaw == nil {
@@ -140,15 +156,8 @@ func (h *Host) UnmarshalYAML(unmarshal func(any) error) error {
 		h.Address = address
 	}
 	if v, ok := raw["port"]; ok {
-		switch port := v.(type) {
-		case int:
+		if port, ok := parseIntAny(v); ok {
 			h.Port = port
-		case int64:
-			h.Port = int(port)
-		case uint64:
-			h.Port = int(port)
-		case float64:
-			h.Port = int(port)
 		}
 	}
 	if user, ok := raw["user"].(string); ok {
@@ -175,54 +184,37 @@ func (h *Host) UnmarshalYAML(unmarshal func(any) error) error {
 
 	// Handle ssh_jump
 	if sshJump, ok := raw["ssh_jump"]; ok {
+		parseHop := func(jmap map[string]any) SSHHop {
+			hop := SSHHop{}
+			if host, ok := jmap["host"].(string); ok {
+				hop.Host = host
+			}
+			if port, ok := parseIntAny(jmap["port"]); ok {
+				hop.Port = port
+			}
+			if user, ok := jmap["user"].(string); ok {
+				hop.User = user
+			}
+			if auth, ok := jmap["auth_method"].(string); ok {
+				hop.AuthMethod = auth
+			}
+			if key, ok := jmap["key_file"].(string); ok {
+				hop.KeyFile = key
+			}
+			if pass, ok := jmap["password"].(string); ok {
+				hop.Password = pass
+			}
+			return hop
+		}
 		switch jumps := sshJump.(type) {
 		case []any:
 			for _, j := range jumps {
 				if jmap, ok := j.(map[string]any); ok {
-					hop := SSHHop{}
-					if host, ok := jmap["host"].(string); ok {
-						hop.Host = host
-					}
-					if port, ok := jmap["port"].(int); ok {
-						hop.Port = port
-					}
-					if user, ok := jmap["user"].(string); ok {
-						hop.User = user
-					}
-					if auth, ok := jmap["auth_method"].(string); ok {
-						hop.AuthMethod = auth
-					}
-					if key, ok := jmap["key_file"].(string); ok {
-						hop.KeyFile = key
-					}
-					if pass, ok := jmap["password"].(string); ok {
-						hop.Password = pass
-					}
-					h.SSHJump = append(h.SSHJump, hop)
+					h.SSHJump = append(h.SSHJump, parseHop(jmap))
 				}
 			}
 		case map[string]any:
-			// Single jump host format
-			hop := SSHHop{}
-			if host, ok := jumps["host"].(string); ok {
-				hop.Host = host
-			}
-			if port, ok := jumps["port"].(int); ok {
-				hop.Port = port
-			}
-			if user, ok := jumps["user"].(string); ok {
-				hop.User = user
-			}
-			if auth, ok := jumps["auth_method"].(string); ok {
-				hop.AuthMethod = auth
-			}
-			if key, ok := jumps["key_file"].(string); ok {
-				hop.KeyFile = key
-			}
-			if pass, ok := jumps["password"].(string); ok {
-				hop.Password = pass
-			}
-			h.SSHJump = append(h.SSHJump, hop)
+			h.SSHJump = append(h.SSHJump, parseHop(jumps))
 		}
 	}
 
