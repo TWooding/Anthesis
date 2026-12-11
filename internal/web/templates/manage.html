@@ -899,6 +899,7 @@
                         <option value="password">Password</option>
                         <option value="key">Key</option>
                         <option value="key+password">Key + Password</option>
+                        <option value="agent">SSH Agent</option>
                     </select>
                 </div>
                 <div class="form-group" id="host-password-group">
@@ -914,20 +915,26 @@
                         configured.</small>
                 </div>
                 <div class="form-group" id="host-key-file-group">
-                    <label for="host-key-file">Key File:</label>
+                    <label for="host-key-file">Key File (on Anthesis server):</label>
                     <div style="display: flex; gap: 0.5rem;">
                         <select id="host-key-file-select"
                             onchange="document.getElementById('host-key-file').value = this.value" style="flex: 1;">
                             <option value="">Select a key...</option>
                         </select>
-                        <button type="button" class="btn" style="padding: 0.5rem;" onclick="loadSSHKeys()"
+                        <button type="button" class="btn" style="padding: 0.5rem;"
+                            onclick="populateSSHKeySelect('host-key-file-select', document.getElementById('host-key-file').value)"
                             title="Refresh Keys">🔄</button>
                     </div>
                     <input type="text" id="host-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
+                    <small style="color: #666;">Read from the Anthesis server's filesystem (~/.ssh), even when
+                        connecting through a jump host.</small>
                 </div>
                 <div class="form-group" id="host-ssh-jump-group">
                     <label>SSH Jump Hosts (optional):</label>
+                    <small style="color: #666; display: block; margin-bottom: 0.4rem;">Uses ProxyJump TCP tunneling:
+                        jump-host and target keys are both read from the Anthesis server, not from the jump
+                        host.</small>
                     <div id="ssh-jump-list"
                         style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
                     <button type="button" class="btn btn-sm" onclick="addSshHop()"
@@ -1037,6 +1044,7 @@
                         <option value="password">Password</option>
                         <option value="key">Key</option>
                         <option value="key+password">Key + Password</option>
+                        <option value="agent">SSH Agent</option>
                     </select>
                 </div>
                 <div class="form-group" id="range-password-group">
@@ -1050,21 +1058,26 @@
                     <input type="password" id="range-sudo-password">
                 </div>
                 <div class="form-group" id="range-key-file-group">
-                    <label for="range-key-file">Key File:</label>
+                    <label for="range-key-file">Key File (on Anthesis server):</label>
                     <div style="display: flex; gap: 0.5rem;">
                         <select id="range-key-file-select"
                             onchange="document.getElementById('range-key-file').value = this.value" style="flex: 1;">
                             <option value="">Select a key...</option>
                         </select>
                         <button type="button" class="btn" style="padding: 0.5rem;"
-                            onclick="populateSSHKeySelect('range-key-file-select')"
+                            onclick="populateSSHKeySelect('range-key-file-select', document.getElementById('range-key-file').value)"
                             title="Refresh Keys">&#x1f504;</button>
                     </div>
                     <input type="text" id="range-key-file" placeholder="Or enter path manually"
                         style="margin-top: 0.5rem;">
+                    <small style="color: #666;">Read from the Anthesis server's filesystem (~/.ssh), even when
+                        connecting through a jump host.</small>
                 </div>
                 <div class="form-group" id="range-ssh-jump-group">
                     <label>SSH Jump Hosts (optional):</label>
+                    <small style="color: #666; display: block; margin-bottom: 0.4rem;">Uses ProxyJump TCP tunneling:
+                        jump-host and target keys are both read from the Anthesis server, not from the jump
+                        host.</small>
                     <div id="range-ssh-jump-list"
                         style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
                     <button type="button" class="btn btn-sm" onclick="addRangeSshHop()"
@@ -1332,6 +1345,8 @@
         let editingHostId = null;
         let sshHops = [];
         let sshRangeHops = [];
+        let availableSSHKeys = [];
+        let availableInventoryHosts = [];
         let hostGroups = [];
         let rangeGroups = [];
         const userRole = '{{.Role}}';
@@ -1637,9 +1652,41 @@ steps:
             updateLineNumbers('host-metadata', 'host-metadata-gutter');
             updateLineNumbers('host-tags', 'host-tags-gutter');
             populateSSHKeySelect('host-key-file-select');
+            loadJumpHostOptions();
         }
 
-        async function populateSSHKeySelect(selectId) {
+        async function loadJumpHostOptions() {
+            try {
+                const response = await fetch('/api/v1/inventory');
+                if (!response.ok) return;
+                const data = await response.json();
+                const hosts = Array.isArray(data.hosts) ? data.hosts : [];
+                availableInventoryHosts = hosts
+                    .filter(h => h.type === 'host' && (!h.connector_type || h.connector_type.toLowerCase() === 'ssh'))
+                    .sort((a, b) => (a.id || '').localeCompare(b.id || '', undefined, { numeric: true, sensitivity: 'base' }));
+                if (sshHops.length > 0) renderSshHops();
+                if (sshRangeHops.length > 0) renderRangeSshHops();
+            } catch (err) {
+                console.error('Failed to load inventory hosts for jump selector', err);
+            }
+        }
+
+        function findInventoryJumpHost(hostRef, excludeId) {
+            const ref = (hostRef || '').trim();
+            if (!ref) return null;
+            const exact = availableInventoryHosts.find(h => h.id === ref && h.id !== excludeId);
+            if (exact) return exact;
+            const lower = ref.toLowerCase();
+            return availableInventoryHosts.find(h => (h.id || '').toLowerCase() === lower && h.id !== excludeId) || null;
+        }
+
+        function normalizeAuthMethod(method, fallback) {
+            if (!method) return fallback;
+            const lower = String(method).toLowerCase();
+            return lower === 'ssh_key' ? 'key' : lower;
+        }
+
+        async function populateSSHKeySelect(selectId, selectedValue) {
             try {
                 const response = await fetch('/api/v1/ssh-keys');
                 const data = await response.json();
@@ -1648,23 +1695,29 @@ steps:
                     throw new Error(data.error || `Failed to fetch SSH keys (${response.status})`);
                 }
 
-                const select = document.getElementById(selectId);
-                if (!select) return;
+                availableSSHKeys = Array.isArray(data.keys) ? data.keys : [];
 
-                select.innerHTML = '<option value="">Select a key...</option>';
+                const select = selectId ? document.getElementById(selectId) : null;
+                if (select) {
+                    const inputId = selectId.replace(/-select$/, '');
+                    const input = document.getElementById(inputId);
+                    const targetValue = selectedValue !== undefined ? selectedValue : (input ? input.value : '');
 
-                const keys = Array.isArray(data.keys) ? data.keys : [];
-                if (keys.length === 0) {
-                    return;
+                    select.innerHTML = '<option value="">Select a key...</option>';
+                    availableSSHKeys.forEach(key => {
+                        const opt = document.createElement('option');
+                        opt.value = key;
+                        // Show only filename for brevity, but value is full path
+                        opt.textContent = key.split(/[\\/]/).pop();
+                        select.appendChild(opt);
+                    });
+                    if (targetValue && availableSSHKeys.includes(targetValue)) {
+                        select.value = targetValue;
+                    }
                 }
 
-                keys.forEach(key => {
-                    const opt = document.createElement('option');
-                    opt.value = key;
-                    // Show only filename for brevity, but value is full path
-                    opt.textContent = key.split(/[\\/]/).pop();
-                    select.appendChild(opt);
-                });
+                if (sshHops.length > 0) renderSshHops();
+                if (sshRangeHops.length > 0) renderRangeSshHops();
             } catch (err) {
                 console.error("Failed to load keys", err);
             }
@@ -1739,6 +1792,10 @@ steps:
                         passwordGroup.style.display = 'block';
                         sudoPasswordGroup.style.display = 'block';
                         keyFileGroup.style.display = 'block';
+                    } else if (authMethod === 'agent') {
+                        passwordGroup.style.display = 'none';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'none';
                     }
                 }
 
@@ -1749,65 +1806,175 @@ steps:
             }
         }
 
-        function renderSshHops() {
-            const container = document.getElementById('ssh-jump-list');
-            if (sshHops.length === 0) {
+        function renderJumpHops(listKind, containerId, hiddenInputId, hops, updateFn, removeFn, renderFn, refreshSelectId) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+            if (hops.length === 0) {
                 container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No jump hosts configured. The connection will be direct.</span>';
-                document.getElementById('host-ssh-jump').value = '';
+                document.getElementById(hiddenInputId).value = '';
                 return;
             }
 
+            const hostIdEl = listKind === 'host' ? document.getElementById('host-id') : null;
+            const excludeId = listKind === 'host' ? (editingHostId || (hostIdEl ? hostIdEl.value.trim() : '')) : '';
+
             let html = '';
-            sshHops.forEach((hop, index) => {
+            hops.forEach((hop, index) => {
+                const invHost = findInventoryJumpHost(hop.host, excludeId);
+                const rawAuth = hop.auth_method ? normalizeAuthMethod(hop.auth_method, 'key') : '';
+                // When linked to an inventory host, blank auth inherits from inventory; otherwise default to key.
+                const effectiveAuth = invHost ? rawAuth : (rawAuth || 'key');
+                const keyFile = hop.key_file || '';
+
+                let invOptions = `<option value="" ${!invHost ? 'selected' : ''}>-- Custom hostname or IP --</option>`;
+                availableInventoryHosts.forEach(h => {
+                    if (h.id === excludeId) return;
+                    const label = h.address ? `${h.id} (${h.address})` : h.id;
+                    invOptions += `<option value="${escapeHtml(h.id)}" ${invHost && invHost.id === h.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+                });
+
+                const invSummary = invHost
+                    ? `<small style="color: #0d6efd; display: block; margin-top: 0.25rem;">From inventory: ${escapeHtml(invHost.address || invHost.id)}:${escapeHtml(invHost.port || 22)}${invHost.user ? ', user: ' + escapeHtml(invHost.user) : ''}, auth: ${escapeHtml(normalizeAuthMethod(invHost.auth_method, 'password'))}. Leave fields blank to inherit.</small>`
+                    : '';
+
+                const authOptions = invHost
+                    ? `<option value="" ${effectiveAuth === '' ? 'selected' : ''}>Inherit from inventory (${escapeHtml(normalizeAuthMethod(invHost.auth_method, 'password'))})</option>
+                       <option value="key" ${effectiveAuth === 'key' ? 'selected' : ''}>Key (override)</option>
+                       <option value="password" ${effectiveAuth === 'password' ? 'selected' : ''}>Password (override)</option>
+                       <option value="agent" ${effectiveAuth === 'agent' ? 'selected' : ''}>SSH Agent (override)</option>`
+                    : `<option value="key" ${effectiveAuth === 'key' ? 'selected' : ''}>Key</option>
+                       <option value="password" ${effectiveAuth === 'password' ? 'selected' : ''}>Password</option>
+                       <option value="agent" ${effectiveAuth === 'agent' ? 'selected' : ''}>SSH Agent</option>`;
+
+                const hostFieldHtml = invHost ? '' : `
+                        <div>
+                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host (Hostname or IP)</label>
+                            <input type="text" id="${listKind}-hop-host-${index}" value="${escapeHtml(hop.host || '')}" oninput="inputJumpHopHost('${listKind}', ${index}, this.value)" onchange="${renderFn}()" placeholder="bastion.example.com or IP" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        </div>`;
+
                 html += `
                 <div style="background: #f8f9fa; padding: 0.75rem; border: 1px solid #dee2e6; border-radius: 6px; display: grid; gap: 0.5rem; position: relative;">
-                    <button type="button" onclick="removeSshHop(${index})" style="position: absolute; top: 0.5rem; right: 0.5rem; background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Hop">&times;</button>
+                    <button type="button" onclick="${removeFn}(${index})" style="position: absolute; top: 0.5rem; right: 0.5rem; background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Hop">&times;</button>
                     <div style="font-weight: bold; margin-bottom: 0.2rem; color: #495057;">Jump Host ${index + 1}</div>
+                    <div>
+                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Jump Host</label>
+                        <select id="${listKind}-hop-inv-select-${index}" onchange="selectJumpHopHost('${listKind}', ${index}, this.value)" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            ${invOptions}
+                        </select>
+                        ${invSummary}
+                    </div>
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                        <div>
-                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host</label>
-                            <input type="text" value="${escapeHtml(hop.host || '')}" oninput="updateSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                        </div>
+                        ${hostFieldHtml}
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Port</label>
-                            <input type="number" value="${escapeHtml(hop.port || 22)}" oninput="updateSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="number" value="${hop.port ? escapeHtml(hop.port) : ''}" oninput="${updateFn}(${index}, 'port', this.value ? parseInt(this.value, 10) : 0)" placeholder="${invHost ? 'Inherited (' + escapeHtml(invHost.port || 22) + ')' : '22'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">User</label>
-                            <input type="text" value="${escapeHtml(hop.user || '')}" oninput="updateSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                            <input type="text" value="${escapeHtml(hop.user || '')}" oninput="${updateFn}(${index}, 'user', this.value)" placeholder="${invHost ? 'Inherited (' + escapeHtml(invHost.user || 'none') + ')' : 'jumpuser'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                         </div>
-                        <div>
+                        <div style="${invHost ? 'grid-column: 1 / -1;' : ''}">
                             <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Auth Method</label>
-                            <select onchange="updateSshHop(${index}, 'auth_method', this.value); renderSshHops();" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                                <option value="password" ${hop.auth_method === 'password' ? 'selected' : ''}>Password</option>
-                                <option value="key" ${hop.auth_method === 'key' ? 'selected' : ''}>Key</option>
-                                <option value="agent" ${hop.auth_method === 'agent' ? 'selected' : ''}>Agent (Default)</option>
+                            <select onchange="${updateFn}(${index}, 'auth_method', this.value); ${renderFn}();" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                                ${authOptions}
                             </select>
                         </div>
                     </div>`;
 
-                if (hop.auth_method === 'password') {
+                if (effectiveAuth === 'password') {
                     html += `
                     <div style="margin-top: 0.2rem;">
                         <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
-                        <input type="password" value="${escapeHtml(hop.password || '')}" oninput="updateSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <input type="password" value="${escapeHtml(hop.password || '')}" oninput="${updateFn}(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
-                } else if (hop.auth_method === 'key') {
+                } else if (effectiveAuth === 'key') {
+                    let keyOptions = `<option value="" ${!keyFile ? 'selected' : ''}>${invHost ? 'Inherit inventory / target / default key' : 'Same as target host / default (~/.ssh)'}</option>`;
+                    availableSSHKeys.forEach(key => {
+                        const label = key.split(/[\\/]/).pop();
+                        keyOptions += `<option value="${escapeHtml(key)}" ${keyFile === key ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+                    });
+                    if (keyFile && !availableSSHKeys.includes(keyFile)) {
+                        keyOptions += `<option value="${escapeHtml(keyFile)}" selected>${escapeHtml(keyFile)}</option>`;
+                    }
                     html += `
                     <div style="margin-top: 0.2rem;">
-                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File Path</label>
-                        <input type="text" value="${escapeHtml(hop.key_file || '')}" oninput="updateSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File (on Anthesis server)</label>
+                        <div style="display: flex; gap: 0.5rem;">
+                            <select id="${listKind}-hop-key-select-${index}" onchange="selectJumpHopKey('${listKind}', ${index}, this.value)" style="flex: 1; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
+                                ${keyOptions}
+                            </select>
+                            <button type="button" class="btn" style="padding: 0.35rem 0.5rem;" onclick="populateSSHKeySelect('${refreshSelectId}')" title="Refresh Keys">&#x1f504;</button>
+                        </div>
+                        <input type="text" id="${listKind}-hop-key-file-${index}" value="${escapeHtml(keyFile)}" oninput="inputJumpHopKey('${listKind}', ${index}, this.value)" placeholder="Leave blank to inherit key, or enter server path" style="width: 100%; margin-top: 0.4rem; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
                     </div>`;
+                } else if (effectiveAuth === 'agent') {
+                    html += `
+                    <small style="color: #666;">Uses the Anthesis server's SSH agent (SSH_AUTH_SOCK).</small>`;
                 }
 
                 html += `</div>`;
             });
             container.innerHTML = html;
-            document.getElementById('host-ssh-jump').value = JSON.stringify(sshHops);
+            document.getElementById(hiddenInputId).value = JSON.stringify(hops);
+        }
+
+        function selectJumpHopHost(listKind, index, value) {
+            const hops = listKind === 'range' ? sshRangeHops : sshHops;
+            if (value) {
+                hops[index] = { host: value, port: 0, user: '', auth_method: '', key_file: '' };
+            } else {
+                hops[index] = { host: '', port: 0, user: '', auth_method: 'key', key_file: '' };
+            }
+            if (listKind === 'range') {
+                renderRangeSshHops();
+            } else {
+                renderSshHops();
+            }
+        }
+
+        function inputJumpHopHost(listKind, index, value) {
+            if (listKind === 'range') {
+                updateRangeSshHop(index, 'host', value);
+            } else {
+                updateSshHop(index, 'host', value);
+            }
+            const hostIdEl = listKind === 'host' ? document.getElementById('host-id') : null;
+            const excludeId = listKind === 'host' ? (editingHostId || (hostIdEl ? hostIdEl.value.trim() : '')) : '';
+            const invHost = findInventoryJumpHost(value, excludeId);
+            const select = document.getElementById(`${listKind}-hop-inv-select-${index}`);
+            if (select) {
+                select.value = invHost ? invHost.id : '';
+            }
+        }
+
+        function selectJumpHopKey(listKind, index, value) {
+            if (listKind === 'range') {
+                updateRangeSshHop(index, 'key_file', value);
+            } else {
+                updateSshHop(index, 'key_file', value);
+            }
+            const input = document.getElementById(`${listKind}-hop-key-file-${index}`);
+            if (input) input.value = value;
+        }
+
+        function inputJumpHopKey(listKind, index, value) {
+            if (listKind === 'range') {
+                updateRangeSshHop(index, 'key_file', value);
+            } else {
+                updateSshHop(index, 'key_file', value);
+            }
+            const select = document.getElementById(`${listKind}-hop-key-select-${index}`);
+            if (select) {
+                select.value = availableSSHKeys.includes(value) ? value : '';
+            }
+        }
+
+        function renderSshHops() {
+            renderJumpHops('host', 'ssh-jump-list', 'host-ssh-jump', sshHops, 'updateSshHop', 'removeSshHop', 'renderSshHops', 'host-key-file-select');
         }
 
         function addSshHop() {
-            sshHops.push({ host: '', port: 22, user: '', auth_method: 'agent' });
+            sshHops.push({ host: '', port: 0, user: '', auth_method: '', key_file: '' });
             renderSshHops();
         }
 
@@ -1857,64 +2024,11 @@ steps:
         }
 
         function renderRangeSshHops() {
-            const container = document.getElementById('range-ssh-jump-list');
-            if (sshRangeHops.length === 0) {
-                container.innerHTML = '<span style="color: #6c757d; font-size: 0.9rem;">No jump hosts configured. The connection will be direct.</span>';
-                document.getElementById('range-ssh-jump').value = '';
-                return;
-            }
-
-            let html = '';
-            sshRangeHops.forEach((hop, index) => {
-                html += `
-                <div style="background: #f8f9fa; padding: 0.75rem; border: 1px solid #dee2e6; border-radius: 6px; display: grid; gap: 0.5rem; position: relative;">
-                    <button type="button" onclick="removeRangeSshHop(${index})" style="position: absolute; top: 0.5rem; right: 0.5rem; background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #dc3545;" title="Remove Hop">&times;</button>
-                    <div style="font-weight: bold; margin-bottom: 0.2rem; color: #495057;">Jump Host ${index + 1}</div>
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                        <div>
-                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Host</label>
-                            <input type="text" value="${escapeHtml(hop.host || '')}" oninput="updateRangeSshHop(${index}, 'host', this.value)" placeholder="bastion.example.com" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                        </div>
-                        <div>
-                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Port</label>
-                            <input type="number" value="${escapeHtml(hop.port || 22)}" oninput="updateRangeSshHop(${index}, 'port', parseInt(this.value))" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                        </div>
-                        <div>
-                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">User</label>
-                            <input type="text" value="${escapeHtml(hop.user || '')}" oninput="updateRangeSshHop(${index}, 'user', this.value)" placeholder="jumpuser" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                        </div>
-                        <div>
-                            <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Auth Method</label>
-                            <select onchange="updateRangeSshHop(${index}, 'auth_method', this.value); renderRangeSshHops();" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                                <option value="password" ${hop.auth_method === 'password' ? 'selected' : ''}>Password</option>
-                                <option value="key" ${hop.auth_method === 'key' ? 'selected' : ''}>Key</option>
-                                <option value="agent" ${hop.auth_method === 'agent' ? 'selected' : ''}>Agent (Default)</option>
-                            </select>
-                        </div>
-                    </div>`;
-
-                if (hop.auth_method === 'password') {
-                    html += `
-                    <div style="margin-top: 0.2rem;">
-                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Password</label>
-                        <input type="password" value="${escapeHtml(hop.password || '')}" oninput="updateRangeSshHop(${index}, 'password', this.value)" placeholder="${hop.has_password ? 'Unchanged (leave blank to keep)' : 'Jump Host Password'}" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                    </div>`;
-                } else if (hop.auth_method === 'key') {
-                    html += `
-                    <div style="margin-top: 0.2rem;">
-                        <label style="font-size: 0.8rem; display: block; margin-bottom: 0.2rem;">Key File Path</label>
-                        <input type="text" value="${escapeHtml(hop.key_file || '')}" oninput="updateRangeSshHop(${index}, 'key_file', this.value)" placeholder="/path/to/key" style="width: 100%; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px;">
-                    </div>`;
-                }
-
-                html += `</div>`;
-            });
-            container.innerHTML = html;
-            document.getElementById('range-ssh-jump').value = JSON.stringify(sshRangeHops);
+            renderJumpHops('range', 'range-ssh-jump-list', 'range-ssh-jump', sshRangeHops, 'updateRangeSshHop', 'removeRangeSshHop', 'renderRangeSshHops', 'range-key-file-select');
         }
 
         function addRangeSshHop() {
-            sshRangeHops.push({ host: '', port: 22, user: '', auth_method: 'agent' });
+            sshRangeHops.push({ host: '', port: 0, user: '', auth_method: '', key_file: '' });
             renderRangeSshHops();
         }
 
@@ -2066,6 +2180,10 @@ steps:
                         passwordGroup.style.display = 'block';
                         sudoPasswordGroup.style.display = 'block';
                         keyFileGroup.style.display = 'block';
+                    } else if (authMethod === 'agent') {
+                        passwordGroup.style.display = 'none';
+                        sudoPasswordGroup.style.display = 'block';
+                        keyFileGroup.style.display = 'none';
                     }
                 }
 
@@ -2096,10 +2214,10 @@ steps:
             updateLineNumbers('range-metadata', 'range-metadata-gutter');
             updateLineNumbers('range-tags', 'range-tags-gutter');
             populateSSHKeySelect('range-key-file-select');
+            loadJumpHostOptions();
         }
 
         async function showEditHostRangeModal(rangeId) {
-            populateSSHKeySelect('range-key-file-select');
             const selector = document.getElementById('selector-filter').value.trim();
             const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
 
@@ -2128,7 +2246,7 @@ steps:
                 document.getElementById('range-port').value = range.port || 22;
                 document.getElementById('range-user').value = range.user || '';
                 document.getElementById('range-key-file').value = range.key_file || '';
-                document.getElementById('range-auth-method').value = range.auth_method || 'password';
+                document.getElementById('range-auth-method').value = normalizeAuthMethod(range.auth_method, 'password');
                 
                 try {
                     rangeGroups = (range.groups || '').split(',').map(g => g.trim()).filter(g => g);
@@ -2147,6 +2265,8 @@ steps:
                     sshRangeHops = [];
                 }
                 renderRangeSshHops();
+                populateSSHKeySelect('range-key-file-select', range.key_file || '');
+                loadJumpHostOptions();
 
                 toggleHostRangeFields();
                 document.getElementById('host-range-modal').style.display = 'block';
@@ -2240,7 +2360,6 @@ steps:
         async function showEditHostModal(id) {
             // Find the host in the current list
             try {
-                populateSSHKeySelect('host-key-file-select');
                 const selector = document.getElementById('selector-filter').value.trim();
                 const url = selector ? `/api/v1/inventory?selector=${encodeURIComponent(selector)}` : '/api/v1/inventory';
 
@@ -2260,8 +2379,8 @@ steps:
                     document.getElementById('host-address').value = host.address;
                     document.getElementById('host-port').value = host.port;
                     document.getElementById('host-user').value = host.user;
-                    document.getElementById('host-key-file').value = host.key_file;
-                    document.getElementById('host-auth-method').value = host.auth_method;
+                    document.getElementById('host-key-file').value = host.key_file || '';
+                    document.getElementById('host-auth-method').value = normalizeAuthMethod(host.auth_method, 'password');
                     
                     try {
                         hostGroups = (host.groups || '').split(',').map(g => g.trim()).filter(g => g);
@@ -2281,6 +2400,8 @@ steps:
                         sshHops = [];
                     }
                     renderSshHops();
+                    populateSSHKeySelect('host-key-file-select', host.key_file || '');
+                    loadJumpHostOptions();
 
                     toggleHostFields();
                     document.getElementById('host-modal').style.display = 'block';
