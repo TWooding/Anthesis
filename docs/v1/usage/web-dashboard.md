@@ -27,7 +27,8 @@ Through the web dashboard, you can automate playbook executions leveraging **Cro
 ### 3. Role-Based Access Control (RBAC)
 The built-in SQLite database tracks user authentication and roles to ensure secure operations. Features include:
 - **User Management**: Add, remove, and manage valid user sessions.
-- **Roles & Permissions**: Fine-grained access control ensuring users only see/act on authorized segments.
+- **Roles & Permissions**: Fine-grained access control ensuring users only see/act on authorized segments (for example, `inventory.export` restricts YAML inventory backups to `admin` by default and can be granted to custom roles).
+- **Inventory YAML Export**: Authorized users (`inventory.export`) can download a password-free `anthesis/v1` YAML backup of database-managed hosts and groups from the Inventory page (`GET /api/v1/inventory/export`) for backup or re-import.
 - **Shared Playbooks**: Playbooks can be marked `private`, `shared` (visible in listings/detail views only to selected users or roles), or `global` (visible to all authenticated users). Note: direct `POST /api/v1/playbooks/:id/execute` and `/plan` calls currently block `private` playbooks owned by other users, while `shared` recipient filtering is enforced on playbook listing and detail endpoints.
 - **Authentication**: Supports session-based authentication (`anthesis-session`) with CSRF protection, account lockout, and optional OAuth2/SSO login.
 
