@@ -1177,15 +1177,12 @@ func (e *Executor) getConnectionManagerAndConfig(ctx context.Context, host *inve
 	}
 
 	if connType == connector.ConnectionTypeSSH {
+		if strings.EqualFold(host.AuthMethod, "agent") {
+			config.UseAgent = true
+		}
 		if host.KeyFile != "" {
-			expanded := host.KeyFile
-			if strings.HasPrefix(host.KeyFile, "~") {
-				if exp, err := expandTilde(host.KeyFile); err == nil {
-					expanded = exp
-				}
-			}
-			config.PrivateKeyPath = expanded
-		} else if !strings.EqualFold(host.AuthMethod, "password") {
+			config.PrivateKeyPath = expandKeyPath(host.KeyFile)
+		} else if !strings.EqualFold(host.AuthMethod, "password") && !strings.EqualFold(host.AuthMethod, "agent") {
 			if defaultKey := findDefaultSSHKey(); defaultKey != "" {
 				config.PrivateKeyPath = defaultKey
 			}
@@ -1193,13 +1190,39 @@ func (e *Executor) getConnectionManagerAndConfig(ctx context.Context, host *inve
 
 		if len(host.SSHJump) > 0 {
 			for _, jump := range host.SSHJump {
+				invJump := e.lookupJumpHost(jump.Host, host.ID)
+
 				var hopConfig connector.SSHHopConfig
-				hopConfig.Host = jump.Host
+				// Resolution priority: 1) inventory host, 2) hostname (DNS), 3) IP fallback.
+				if invJump != nil {
+					if invJump.Address != "" {
+						hopConfig.Host = invJump.Address
+					} else {
+						hopConfig.Host = invJump.ID
+					}
+				} else {
+					hopConfig.Host = strings.TrimSpace(jump.Host)
+				}
+
 				hopConfig.Port = jump.Port
+				if hopConfig.Port == 0 && invJump != nil {
+					hopConfig.Port = invJump.Port
+				}
 				if hopConfig.Port == 0 {
 					hopConfig.Port = 22
 				}
+
 				hopConfig.User = jump.User
+				if hopConfig.User == "" && invJump != nil {
+					hopConfig.User = invJump.User
+				}
+
+				authMethod := jump.AuthMethod
+				if authMethod == "" && invJump != nil {
+					authMethod = invJump.AuthMethod
+				}
+				hopConfig.AuthMethod = authMethod
+
 				if jump.Password != "" {
 					// Stored encrypted by the web UI; plaintext (YAML inventories) passes through.
 					if dec, err := crypto.DecryptCredential(host.CredentialKey, jump.Password); err != nil {
@@ -1207,13 +1230,42 @@ func (e *Executor) getConnectionManagerAndConfig(ctx context.Context, host *inve
 					} else {
 						hopConfig.Password = dec
 					}
+				} else if invJump != nil && (strings.EqualFold(authMethod, "password") || strings.EqualFold(authMethod, "key+password") || (authMethod == "" && jump.KeyFile == "" && invJump.KeyFile == "")) {
+					invPass := invJump.Password
+					if invPass == "" && strings.EqualFold(authMethod, "password") {
+						invPass = invJump.SudoPassword
+					}
+					if invPass != "" {
+						if dec, err := crypto.DecryptCredential(invJump.CredentialKey, invPass); err != nil {
+							e.logger.Warn("Failed to decrypt inventory jump host password", "host", host.ID, "jump", invJump.ID, "error", err)
+						} else {
+							hopConfig.Password = dec
+						}
+					}
 				}
-				hopConfig.AuthMethod = jump.AuthMethod
-				hopConfig.PrivateKeyPath = jump.KeyFile
-				if jump.KeyFile != "" {
-					if strings.HasPrefix(jump.KeyFile, "~") {
-						if exp, err := expandTilde(jump.KeyFile); err == nil {
-							hopConfig.PrivateKeyPath = exp
+
+				switch {
+				case strings.EqualFold(authMethod, "password"):
+					// Password-only jump hop: do not attach keys or agent.
+				case strings.EqualFold(authMethod, "agent"):
+					hopConfig.UseAgent = true
+					if jump.KeyFile != "" {
+						hopConfig.PrivateKeyPath = expandKeyPath(jump.KeyFile)
+					} else if invJump != nil && invJump.KeyFile != "" {
+						hopConfig.PrivateKeyPath = expandKeyPath(invJump.KeyFile)
+					}
+				default:
+					switch {
+					case jump.KeyFile != "":
+						hopConfig.PrivateKeyPath = expandKeyPath(jump.KeyFile)
+					case invJump != nil && invJump.KeyFile != "":
+						hopConfig.PrivateKeyPath = expandKeyPath(invJump.KeyFile)
+					case hopConfig.Password == "" || strings.EqualFold(authMethod, "key") || strings.EqualFold(authMethod, "ssh_key") || strings.EqualFold(authMethod, "key+password"):
+						// Inherit the target host's resolved server-local key, falling back to ~/.ssh default.
+						if config.PrivateKeyPath != "" {
+							hopConfig.PrivateKeyPath = config.PrivateKeyPath
+						} else if defaultKey := findDefaultSSHKey(); defaultKey != "" {
+							hopConfig.PrivateKeyPath = defaultKey
 						}
 					}
 				}
@@ -2023,6 +2075,44 @@ func (p *Plan) String() string {
 	}
 
 	return result
+}
+
+// lookupJumpHost resolves a jump host reference against the loaded inventories
+// (exact ID first, then case-insensitive ID), excluding self and non-SSH hosts.
+func (e *Executor) lookupJumpHost(hostRef, selfID string) *inventory.Host {
+	if e.invMgr == nil {
+		return nil
+	}
+	ref := strings.TrimSpace(hostRef)
+	if ref == "" {
+		return nil
+	}
+	isValidJump := func(h *inventory.Host) bool {
+		if h == nil || h.ID == selfID {
+			return false
+		}
+		ct := strings.ToLower(strings.TrimSpace(h.ConnectorType))
+		return ct == "" || ct == string(connector.ConnectionTypeSSH)
+	}
+	if h, err := e.invMgr.GetHost(ref); err == nil && isValidJump(h) {
+		return h
+	}
+	for _, h := range e.invMgr.GetAllHosts() {
+		if strings.EqualFold(h.ID, ref) && isValidJump(h) {
+			return h
+		}
+	}
+	return nil
+}
+
+// expandKeyPath resolves a leading ~ in an SSH key path, returning the input unchanged on failure.
+func expandKeyPath(p string) string {
+	if strings.HasPrefix(p, "~") {
+		if exp, err := expandTilde(p); err == nil {
+			return filepath.Clean(exp)
+		}
+	}
+	return p
 }
 
 // findDefaultSSHKey attempts to find a default SSH private key in the user's home directory
