@@ -28,8 +28,9 @@ const (
 	PermPlaybookSetVisibility Permission = "playbook.set_visibility"
 
 	// Inventory operations
-	PermInventoryRead  Permission = "inventory.read"
-	PermInventoryWrite Permission = "inventory.write"
+	PermInventoryRead   Permission = "inventory.read"
+	PermInventoryWrite  Permission = "inventory.write"
+	PermInventoryExport Permission = "inventory.export"
 
 	// Execution operations
 	PermExecutionsRead   Permission = "executions.read"
@@ -64,6 +65,7 @@ func AllPermissions() []Permission {
 		PermPlaybookLocalExec,
 		PermInventoryRead,
 		PermInventoryWrite,
+		PermInventoryExport,
 		PermExecutionsRead,
 		PermExecutionsManage,
 		PermScheduledJobsRead,
@@ -99,6 +101,7 @@ func PermissionDescription(p Permission) string {
 		PermPlaybookSetVisibility: "Set playbook visibility",
 		PermInventoryRead:         "View inventory",
 		PermInventoryWrite:        "Create/edit/delete hosts",
+		PermInventoryExport:       "Export inventory hosts and groups to YAML (passwords excluded)",
 		PermExecutionsRead:        "View executions",
 		PermExecutionsManage:      "Stop/clear executions",
 		PermScheduledJobsRead:     "View scheduled jobs",
@@ -155,6 +158,7 @@ var builtinPermissions = map[Role][]Permission{
 		PermPlaybookSetVisibility,
 		PermInventoryRead,
 		PermInventoryWrite,
+		PermInventoryExport,
 		PermExecutionsRead,
 		PermExecutionsManage,
 		PermScheduledJobsRead,
@@ -344,6 +348,7 @@ func (rs *RoleStore) TemplateContext(roleName string) map[string]bool {
 		"CanSetPlaybookVisibility": rs.HasPermission(roleName, PermPlaybookSetVisibility),
 		"CanReadInventory":         rs.HasPermission(roleName, PermInventoryRead),
 		"CanWriteInventory":        rs.HasPermission(roleName, PermInventoryWrite),
+		"CanExportInventory":       rs.HasPermission(roleName, PermInventoryExport),
 		"CanReadExecutions":        rs.HasPermission(roleName, PermExecutionsRead),
 		"CanManageExecutions":      rs.HasPermission(roleName, PermExecutionsManage),
 		"CanReadScheduledJobs":     rs.HasPermission(roleName, PermScheduledJobsRead),
