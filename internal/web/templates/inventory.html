@@ -1,0 +1,287 @@
+{{ template "header.html" . }}
+{{ template "nav.html" . }}
+
+<div id="inventory-page" data-can-write="{{if .CanWriteInventory}}true{{else}}false{{end}}">
+    <div class="page-header">
+        <div>
+            <h2 class="page-title">Inventory</h2>
+            <p class="page-subtitle">Manage hosts, ranges, jump hosts, and dynamic inventory groups.</p>
+        </div>
+        {{if or .CanWriteInventory .CanExportInventory}}
+        <div class="page-actions">
+            {{if .CanWriteInventory}}
+            <button type="button" id="btn-add-host" class="btn btn-primary">+ Add Host</button>
+            {{end}}
+            <div class="menu-wrap">
+                <button type="button" class="btn btn-secondary" data-menu-toggle="inv-actions-menu">More ▾</button>
+                <div id="inv-actions-menu" class="menu-panel" hidden>
+                    {{if .CanWriteInventory}}
+                    <button type="button" id="btn-add-range" class="menu-item">+ Add Host Range</button>
+                    <button type="button" id="btn-add-group" class="menu-item">+ New Group</button>
+                    <div class="menu-divider"></div>
+                    <button type="button" id="btn-import-inventory" class="menu-item">Import YAML</button>
+                    {{end}}
+                    {{if .CanExportInventory}}
+                    <a href="/api/v1/inventory/export" class="menu-item"
+                        title="Download a YAML backup of database-managed hosts and groups (passwords excluded)">Export Inventory YAML</a>
+                    {{end}}
+                </div>
+            </div>
+        </div>
+        {{end}}
+    </div>
+
+    <div class="card">
+        <div class="filter-bar">
+            <div class="search-wrap">
+                <input type="text" id="inv-search" class="search-input" placeholder="Search hosts, addresses, jump hosts, groups, or tags...">
+                <button type="button" id="inv-search-clear" class="search-clear" aria-label="Clear filters">&times;</button>
+            </div>
+            <select id="inv-filter-group" class="filter-select" aria-label="Filter by group">
+                <option value="">All Groups</option>
+            </select>
+            <button type="button" id="inv-edit-group-btn" class="btn btn-secondary btn-sm" hidden>Edit Group</button>
+            <select id="inv-filter-status" class="filter-select" aria-label="Filter by status">
+                <option value="">All Statuses</option>
+                <option value="reachable">Reachable</option>
+                <option value="unreachable">Unreachable</option>
+            </select>
+            <select id="inv-filter-source" class="filter-select" aria-label="Filter by source">
+                <option value="">All Sources</option>
+                <option value="yaml">YAML</option>
+                <option value="database">Database</option>
+            </select>
+            <input type="text" id="selector-filter" class="filter-input" placeholder="Selector (key=value)" hidden>
+            <button type="button" id="adv-filter-toggle" class="btn btn-ghost btn-sm" title="Filter by selector expression">Selector</button>
+        </div>
+
+        <div id="inv-summary" class="summary-strip"></div>
+
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Host</th>
+                        <th>Endpoint</th>
+                        <th>Connection</th>
+                        <th>Groups</th>
+                        <th>Source</th>
+                        <th class="col-actions">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="inventory-tbody">
+                    <tr><td colspan="6" class="empty-state">Loading inventory...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Unified Add / Edit Host or Host Range Modal -->
+<div id="host-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-lg" role="dialog" aria-modal="true" aria-labelledby="host-modal-title">
+        <div class="modal-header">
+            <h3 id="host-modal-title">Add Host</h3>
+            <button type="button" class="modal-close" data-modal-close="host-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="host-form">
+            <div class="modal-body">
+                <div id="host-mode-switch" class="segmented" role="tablist" aria-label="Entry type">
+                    <button type="button" class="segmented-btn active" data-mode="single">Single Host</button>
+                    <button type="button" class="segmented-btn" data-mode="range">Host Range</button>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="host-connector-type">Connector</label>
+                    <select id="host-connector-type" class="form-select">
+                        <option value="ssh">SSH (Linux / Unix)</option>
+                        <option value="winrm">WinRM (Windows)</option>
+                        <option value="local">Local (Anthesis host)</option>
+                    </select>
+                </div>
+
+                <div id="single-identity-fields" class="form-grid mb-md">
+                    <div class="form-group">
+                        <label class="form-label" for="host-id">Host ID / Name</label>
+                        <input type="text" id="host-id" class="form-input" placeholder="web-01" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="host-address">Address (IP or FQDN)</label>
+                        <input type="text" id="host-address" class="form-input" placeholder="10.0.1.10" required>
+                    </div>
+                </div>
+
+                <div id="range-identity-fields" class="form-grid mb-md" hidden>
+                    <div class="form-group">
+                        <label class="form-label" for="range-prefix">Host Prefix</label>
+                        <input type="text" id="range-prefix" class="form-input" placeholder="web-">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="range-step">Step</label>
+                        <input type="number" id="range-step" class="form-input" value="1" min="1">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="range-start">Start (leading zeros set padding)</label>
+                        <input type="text" id="range-start" class="form-input" value="01" inputmode="numeric">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="range-end">End</label>
+                        <input type="text" id="range-end" class="form-input" value="10" inputmode="numeric">
+                    </div>
+                </div>
+
+                <div id="host-conn-fields">
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="host-port">Port</label>
+                            <input type="number" id="host-port" class="form-input" value="22">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="host-user">User</label>
+                            <input type="text" id="host-user" class="form-input" placeholder="ubuntu">
+                        </div>
+                        <div id="host-auth-method-group" class="form-group form-span-2">
+                            <label class="form-label" for="host-auth-method">Auth Method</label>
+                            <select id="host-auth-method" class="form-select">
+                                <option value="key">SSH Key</option>
+                                <option value="password">Password</option>
+                                <option value="key+password">SSH Key + Password</option>
+                                <option value="agent">SSH Agent</option>
+                            </select>
+                        </div>
+                        <div id="host-password-group" class="form-group form-span-2" hidden>
+                            <label id="host-password-label" class="form-label" for="host-password">SSH Password</label>
+                            <input type="password" id="host-password" class="form-input" placeholder="Leave blank when editing to keep stored password">
+                        </div>
+                        <div id="host-key-file-group" class="form-group form-span-2">
+                            <label class="form-label" for="host-key-file">Key File (on Anthesis server)</label>
+                            <div class="input-row">
+                                <select id="host-key-file-select" class="form-select">
+                                    <option value="">Select a key...</option>
+                                </select>
+                                <button type="button" id="btn-refresh-ssh-keys" class="btn btn-secondary btn-icon" title="Refresh server keys">↻</button>
+                            </div>
+                            <input type="text" id="host-key-file" class="form-input mt-sm" placeholder="Or enter path on Anthesis server">
+                            <small class="form-help">Read locally from the Anthesis server (~/.ssh), even when connecting through a jump host.</small>
+                        </div>
+                    </div>
+                </div>
+
+                <details id="host-jump-section" class="disclosure">
+                    <summary>SSH Jump Hosts (optional)</summary>
+                    <div class="disclosure-body">
+                        <small class="form-help mb-md">ProxyJump TCP tunnel: jump-host and target keys are both read from the Anthesis server.</small>
+                        <div id="ssh-jump-list"></div>
+                        <button type="button" id="btn-add-jump-hop" class="btn btn-secondary btn-sm mt-sm">+ Add Jump Host</button>
+                        <input type="hidden" id="host-ssh-jump" value="">
+                    </div>
+                </details>
+
+                <details id="host-sudo-section" class="disclosure">
+                    <summary>Privilege Escalation (optional)</summary>
+                    <div class="disclosure-body">
+                        <div class="form-group">
+                            <label class="form-label" for="host-sudo-password">Sudo Password</label>
+                            <input type="password" id="host-sudo-password" class="form-input" placeholder="Only needed if NOPASSWD sudo is not configured">
+                        </div>
+                    </div>
+                </details>
+
+                <details id="host-extra-section" class="disclosure">
+                    <summary>Groups, Metadata &amp; Tags (optional)</summary>
+                    <div class="disclosure-body">
+                        <div class="form-group">
+                            <label class="form-label">Groups</label>
+                            <div id="host-groups-list" class="stack-sm"></div>
+                            <button type="button" id="btn-add-host-group" class="btn btn-secondary btn-sm mt-sm">+ Add Group</button>
+                            <input type="hidden" id="host-groups" value="">
+                        </div>
+                        <div class="form-grid mt-md">
+                            <div class="form-group">
+                                <label class="form-label" for="host-metadata">Metadata (JSON)</label>
+                                <div class="code-editor">
+                                    <div id="host-metadata-gutter" class="code-gutter"></div>
+                                    <textarea id="host-metadata" class="code-textarea" placeholder='{"role": "web"}'></textarea>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="host-tags">Tags (JSON)</label>
+                                <div class="code-editor">
+                                    <div id="host-tags-gutter" class="code-gutter"></div>
+                                    <textarea id="host-tags" class="code-textarea" placeholder='{"env": "prod"}'></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="host-modal">Cancel</button>
+                <button type="submit" id="host-save-btn" class="btn btn-primary">Save Host</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Create / Edit Group Modal -->
+<div id="group-modal" class="modal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="group-modal-title">
+        <div class="modal-header">
+            <h3 id="group-modal-title">Create Group</h3>
+            <button type="button" class="modal-close" data-modal-close="group-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="group-form">
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label" for="group-name">Group Name</label>
+                    <input type="text" id="group-name" class="form-input" required pattern="[a-zA-Z0-9_-]+">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="group-selector">Selector (key=value or JSON array)</label>
+                    <input type="text" id="group-selector" class="form-input" placeholder='role=web or ["os=linux", "env=prod"]'>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="group-vars">Variables (JSON)</label>
+                    <div class="code-editor">
+                        <div id="group-vars-gutter" class="code-gutter"></div>
+                        <textarea id="group-vars" class="code-textarea">{}</textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" id="btn-delete-group" class="btn btn-danger-outline" hidden>Delete Group</button>
+                <button type="button" class="btn btn-secondary" data-modal-close="group-modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Group</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Import Inventory YAML Modal -->
+<div id="import-inventory-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-sm" role="dialog" aria-modal="true" aria-labelledby="import-inv-title">
+        <div class="modal-header">
+            <h3 id="import-inv-title">Import Inventory YAML</h3>
+            <button type="button" class="modal-close" data-modal-close="import-inventory-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="import-inventory-form">
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label" for="import-inventory-file">Inventory YAML (.yaml or .yml)</label>
+                    <input type="file" id="import-inventory-file" class="form-input" accept=".yaml,.yml" required>
+                </div>
+                <div id="import-inventory-preview" class="preview-box" hidden>
+                    <div><strong>File:</strong> <span id="import-inventory-preview-file"></span></div>
+                    <div><strong>Inventories found:</strong> <span id="import-inventory-preview-count"></span></div>
+                    <div id="import-inventory-preview-details"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="import-inventory-modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Import</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{ template "footer.html" . }}

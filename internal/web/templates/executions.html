@@ -1,0 +1,39 @@
+{{ template "header.html" . }}
+{{ template "nav.html" . }}
+
+<div id="executions-page" data-can-manage="{{if .CanManageExecutions}}true{{else}}false{{end}}">
+    <div class="page-header">
+        <div>
+            <h2 class="page-title">Execution History</h2>
+            <p class="page-subtitle">Inspect playbook runs, step results, and diagnostics. Auto-refreshes while runs are active.</p>
+        </div>
+        <div class="page-actions">
+            <button type="button" id="btn-refresh-executions" class="btn btn-secondary">Refresh</button>
+            {{if .CanManageExecutions}}
+            <button type="button" id="btn-clear-executions" class="btn btn-danger-outline">Clear History</button>
+            {{end}}
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Playbook</th>
+                        <th>Status</th>
+                        <th>Triggered By</th>
+                        <th>Timing</th>
+                        <th class="col-actions">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="executions-tbody">
+                    <tr><td colspan="6" class="empty-state">Loading executions...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+{{ template "footer.html" . }}

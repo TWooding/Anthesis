@@ -79,7 +79,8 @@ func (h *DashboardHandlers) Dashboard(c *gin.Context) {
 	stats := h.GetStats()
 
 	ctx := gin.H{
-		"Title":     "Anthesis Management Panel",
+		"Title":     "Dashboard",
+		"ActiveNav": "dashboard",
 		"User":      username,
 		"Role":      role,
 		"IsAdmin":   role == "admin",

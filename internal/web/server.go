@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ import (
 	"github.com/twooding/anthesis/internal/web/routes"
 )
 
-//go:embed templates/*.html
+//go:embed templates/*.html static/*
 var templateFS embed.FS
 
 // DBOperation represents a database operation to be executed
@@ -227,14 +228,19 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		return nil, fmt.Errorf("failed to initialize scheduler: %w", err)
 	}
 
-	// Load HTML templates from embedded filesystem
+	// Load HTML templates and static assets from embedded filesystem
 	tmpl := template.Must(template.New("").ParseFS(templateFS, "templates/*.html"))
 	r.SetHTMLTemplate(tmpl)
+
+	staticFS, err := fs.Sub(templateFS, "static")
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize embedded static assets: %w", err)
+	}
 
 	// Create login rate limiter and setup routes with inactivity timeout
 	loginRL := middleware.NewRateLimiter(10, 15*time.Minute)
 	server.loginRateLimiter = loginRL
-	routes.SetupRoutes(r, server, server.handlers, loginRL, cfg.Get().InactivityTimeout, cfg.Get().SessionTimeout, cfg.Get().SessionSecret)
+	routes.SetupRoutes(r, server, server.handlers, staticFS, loginRL, cfg.Get().InactivityTimeout, cfg.Get().SessionTimeout, cfg.Get().SessionSecret)
 
 	return server, nil
 }
@@ -257,6 +263,7 @@ func (s *Server) pageContext(c *gin.Context, pairs ...any) gin.H {
 	role, _ := session.Get("role").(string)
 
 	ctx := gin.H{
+		"User":      session.Get("user"),
 		"Role":      role,
 		"IsAdmin":   role == "admin",
 		"CSRFToken": c.GetString("csrf"),
@@ -605,9 +612,11 @@ func (s *Server) Logout(c *gin.Context) {
 }
 
 func (s *Server) ManageUsers(c *gin.Context) {
-	session := sessions.Default(c)
-	username := session.Get("user")
-	ctx := s.pageContext(c, "Title", "User Management", "User", username)
+	ctx := s.pageContext(c,
+		"Title", "Users & Roles",
+		"ActiveNav", "users",
+		"PageScript", "users.js",
+	)
 	c.HTML(http.StatusOK, "users.html", ctx)
 }
 
@@ -3482,52 +3491,52 @@ func (s *Server) ListSSHKeys(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"keys": keys})
 }
 
-// managePlaybooks serves the playbooks management page
+// ManagePlaybooks serves the playbooks management page
 func (s *Server) ManagePlaybooks(c *gin.Context) {
-	c.HTML(http.StatusOK, "manage.html", s.pageContext(c,
-		"Title", "Playbook Management",
-		"Content", "Here you can view, create, edit, and manage your infrastructure playbooks. Upload new playbooks, modify existing ones, and organize them by categories.",
+	c.HTML(http.StatusOK, "playbooks.html", s.pageContext(c,
+		"Title", "Playbooks",
+		"ActiveNav", "playbooks",
+		"PageScript", "playbooks.js",
 	))
 }
 
-// manageInventory serves the inventory management page
+// ManageInventory serves the inventory management page
 func (s *Server) ManageInventory(c *gin.Context) {
-	c.HTML(http.StatusOK, "manage.html", s.pageContext(c,
-		"Title", "Inventory Management",
-		"Content", "Manage your infrastructure inventory. Add new hosts, update connection details, organize hosts into groups, and monitor host status.",
+	c.HTML(http.StatusOK, "inventory.html", s.pageContext(c,
+		"Title", "Inventory",
+		"ActiveNav", "inventory",
+		"PageScript", "inventory.js",
 	))
 }
 
-// manageExecutions serves the execution history page
+// ManageExecutions serves the execution history page
 func (s *Server) ManageExecutions(c *gin.Context) {
-	c.HTML(http.StatusOK, "manage.html", s.pageContext(c,
+	c.HTML(http.StatusOK, "executions.html", s.pageContext(c,
 		"Title", "Execution History",
-		"Content", "View the history of playbook executions. See execution status, logs, timing information, and troubleshoot failed runs.",
+		"ActiveNav", "executions",
+		"PageScript", "executions.js",
 	))
 }
 
-// manageScheduledJobs serves the scheduled jobs management page
+// ManageScheduledJobs serves the scheduled jobs management page
 func (s *Server) ManageScheduledJobs(c *gin.Context) {
 	c.HTML(http.StatusOK, "scheduled-jobs.html", s.pageContext(c,
-		"Title", "Scheduled Jobs Management",
+		"Title", "Scheduled Jobs",
+		"ActiveNav", "jobs",
+		"PageScript", "jobs.js",
 	))
 }
 
-// manageSettings serves the system settings page
+// ManageSettings serves the system settings page
 func (s *Server) ManageSettings(c *gin.Context) {
-	session := sessions.Default(c)
-	username := session.Get("user")
-
-	// Get current config
 	cfg := s.config.Get()
-
 	ctx := s.pageContext(c,
 		"Title", "System Settings",
-		"User", username,
-		"IsSettings", true,
+		"ActiveNav", "settings",
+		"PageScript", "settings.js",
 		"Config", cfg,
 	)
-	c.HTML(http.StatusOK, "manage.html", ctx)
+	c.HTML(http.StatusOK, "settings.html", ctx)
 }
 
 // UpdateSettings updates the system configuration

@@ -1,152 +1,110 @@
 {{ template "header.html" . }}
-    <style>
-        .stats {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 1rem;
-            margin-bottom: 2rem;
-        }
-        .stat-card {
-            background: white;
-            padding: 1.5rem;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-            text-align: center;
-        }
-        .stat-card h3 {
-            margin: 0 0 0.5rem 0;
-            color: #333;
-        }
-        .stat-card .number {
-            font-size: 2rem;
-            font-weight: bold;
-            color: #007bff;
-        }
-        .stat-card .health {
-            font-size: 1.5rem;
-            font-weight: bold;
-            display: inline-block;
-        }
-        .health.good {
-            color: #4bc567;
-        }
-        .health.degraded {
-            color: #e4af0d;
-        }
-        .health.down {
-            color: #721c24;
-        }
-        .health.critical {
-            color: #721c24;
-            border: 2px solid #721c24;
-        }
-        .health.checking {
-            color: #0c5460;
-        }
-        .health.no-hosts {
-            color: #383d41;
-        }
-        .health.unknown {
-            color: #383d41;
-        }
-        .actions {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 1rem;
-        }
-        .action-card {
-            background: white;
-            padding: 1.5rem;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-        }
-        .action-card h3 {
-            margin-top: 0;
-            color: #333;
-        }
-        .btn {
-            display: inline-block;
-            padding: 0.5rem 1rem;
-            background-color: #28a745;
-            color: white;
-            text-decoration: none;
-            border-radius: 4px;
-            margin-right: 0.5rem;
-            margin-bottom: 0.5rem;
-        }
-        .btn:hover {
-            background-color: #218838;
-        }
-        .btn-secondary {
-            background-color: #6c757d;
-        }
-        .btn-secondary:hover {
-            background-color: #545b62;
-        }
-    </style>
 {{ template "nav.html" . }}
-    <div class="stats">
-            <div class="stat-card">
-                <h3>Total Playbooks</h3>
-                <div class="number">{{.Stats.Playbooks}}</div>
-            </div>
-            <div class="stat-card">
-                <h3>Active Hosts</h3>
-                <div class="number">{{.Stats.Hosts}}</div>
-            </div>
-            <div class="stat-card">
-                <h3>Recent Executions</h3>
-                <div class="number">{{.Stats.Executions}}</div>
-            </div>
-            <div class="stat-card">
-                <h3>Scheduled Jobs</h3>
-                <div class="number">{{.Stats.Jobs}}</div>
-            </div>
-            <div class="stat-card">
-                <h3>System Health</h3>
-                <div class="health {{if eq .Stats.Health "Good"}}good{{else if eq .Stats.Health "Degraded"}}degraded{{else if eq .Stats.Health "Down"}}down{{else if eq .Stats.Health "Critical"}}critical{{else if eq .Stats.Health "Checking..."}}checking{{else if eq .Stats.Health "No Hosts"}}no-hosts{{else}}unknown{{end}}">
-                    {{.Stats.Health}}
-                </div>
-            </div>
-        </div>
 
-        <div class="actions">
-            <div class="action-card">
-                <h3>Playbook Management</h3>
-                <p>View, create, and manage your infrastructure playbooks.</p>
-                <a href="/manage/playbooks" class="btn">Manage Playbooks</a>
-                <a href="/manage/playbooks" class="btn btn-secondary">Create New</a>
-            </div>
-            <div class="action-card">
-                <h3>Inventory Management</h3>
-                <p>Manage your infrastructure inventory and host configurations.</p>
-                <a href="/manage/inventory" class="btn">Manage Inventory</a>
-                <a href="/manage/inventory" class="btn btn-secondary">Add Host</a>
-            </div>
-            <div class="action-card">
-                <h3>Execution History</h3>
-                <p>View past playbook executions and their results.</p>
-                <a href="/manage/executions" class="btn">View History</a>
-            </div>
-            <div class="action-card">
-                <h3>Scheduled Jobs</h3>
-                <p>Schedule automated playbook executions at specific times.</p>
-                <a href="/manage/scheduled-jobs" class="btn">Manage Schedules</a>
-                <a href="/manage/scheduled-jobs" class="btn btn-secondary">Create Schedule</a>
-            </div>
-            {{if .CanManageSettings}}
-            <div class="action-card">
-                <h3>System Settings</h3>
-                <p>Configure system-wide settings and preferences.</p>
-                <a href="/manage/settings" class="btn">System Settings</a>
-            </div>
-            {{end}}
-            {{if .CanManageUsers}}
-            <div class="action-card">
-                <h3>User Management</h3>
-                <p>Manage users and their roles. Control who can access what.</p>
-                <a href="/manage/users" class="btn">Manage Users</a>
-            </div>
-            {{end}}
+<div class="page-header">
+    <div>
+        <h2 class="page-title">Dashboard</h2>
+        <p class="page-subtitle">Infrastructure overview and quick actions.</p>
+    </div>
+</div>
+
+<section class="stats-grid" aria-label="System summary">
+    <div class="stat-card">
+        <div class="stat-label">Playbooks</div>
+        <div class="stat-value">{{.Stats.Playbooks}}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Managed Hosts</div>
+        <div class="stat-value">{{.Stats.Hosts}}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Executions</div>
+        <div class="stat-value">{{.Stats.Executions}}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Scheduled Jobs</div>
+        <div class="stat-value">{{.Stats.Jobs}}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Fleet Health</div>
+        <div class="stat-value {{if eq .Stats.Health "Good"}}health-good{{else if eq .Stats.Health "Degraded"}}health-degraded{{else if eq .Stats.Health "Down"}}health-down{{else if eq .Stats.Health "Critical"}}health-critical{{else if eq .Stats.Health "Checking..."}}health-checking{{else if eq .Stats.Health "No Hosts"}}health-no-hosts{{else}}health-unknown{{end}}">
+            {{.Stats.Health}}
         </div>
+    </div>
+</section>
+
+<section class="action-grid" aria-label="Sections">
+    {{if .CanReadPlaybooks}}
+    <div class="action-card">
+        <div>
+            <h3>Playbooks</h3>
+            <p>Author, plan, import, and run declarative infrastructure playbooks.</p>
+        </div>
+        <div class="action-card-links">
+            <a href="/manage/playbooks" class="btn btn-primary">Open Playbooks</a>
+        </div>
+    </div>
+    {{end}}
+
+    {{if .CanReadInventory}}
+    <div class="action-card">
+        <div>
+            <h3>Inventory</h3>
+            <p>Manage SSH, WinRM, and local hosts, ranges, jump hosts, and dynamic groups.</p>
+        </div>
+        <div class="action-card-links">
+            <a href="/manage/inventory" class="btn btn-primary">Open Inventory</a>
+        </div>
+    </div>
+    {{end}}
+
+    {{if .CanReadExecutions}}
+    <div class="action-card">
+        <div>
+            <h3>Execution History</h3>
+            <p>Inspect run status, step output, diffs, and diagnostic messages.</p>
+        </div>
+        <div class="action-card-links">
+            <a href="/manage/executions" class="btn btn-secondary">View History</a>
+        </div>
+    </div>
+    {{end}}
+
+    {{if .CanReadScheduledJobs}}
+    <div class="action-card">
+        <div>
+            <h3>Scheduled Jobs</h3>
+            <p>Automate recurring playbook runs with cron schedules.</p>
+        </div>
+        <div class="action-card-links">
+            <a href="/manage/scheduled-jobs" class="btn btn-secondary">Manage Schedules</a>
+        </div>
+    </div>
+    {{end}}
+
+    {{if .CanManageUsers}}
+    <div class="action-card">
+        <div>
+            <h3>Users &amp; Roles</h3>
+            <p>Manage user accounts and fine-grained RBAC custom roles.</p>
+        </div>
+        <div class="action-card-links">
+            <a href="/manage/users" class="btn btn-secondary">Manage Users</a>
+        </div>
+    </div>
+    {{end}}
+
+    {{if .CanManageSettings}}
+    <div class="action-card">
+        <div>
+            <h3>System Settings</h3>
+            <p>Configure concurrency, SSH timeouts, security controls, and OIDC SSO.</p>
+        </div>
+        <div class="action-card-links">
+            <a href="/manage/settings" class="btn btn-secondary">Open Settings</a>
+        </div>
+    </div>
+    {{end}}
+</section>
+
 {{ template "footer.html" . }}

@@ -1,0 +1,168 @@
+{{ template "header.html" . }}
+{{ template "nav.html" . }}
+
+<div class="page-header">
+    <div>
+        <h2 class="page-title">System Settings</h2>
+        <p class="page-subtitle">Configure execution behavior, SSH pooling, security policy, and SSO.</p>
+    </div>
+</div>
+
+<div class="tabs" data-tabs role="tablist">
+    <button type="button" class="tab-btn active" data-tab-target="tab-general" role="tab">General &amp; SSH</button>
+    <button type="button" class="tab-btn" data-tab-target="tab-security" role="tab">Security</button>
+    <button type="button" class="tab-btn" data-tab-target="tab-sso" role="tab">Single Sign-On</button>
+    <button type="button" class="tab-btn" data-tab-target="tab-danger" role="tab">Danger Zone</button>
+</div>
+
+<form id="settings-form">
+    <section id="tab-general" data-tab-panel class="card">
+        <div class="card-body">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label class="form-label" for="setting-log-level">Log Level</label>
+                    <select id="setting-log-level" class="form-select">
+                        <option value="debug" {{if eq .Config.LogLevel "debug"}}selected{{end}}>Debug</option>
+                        <option value="info" {{if eq .Config.LogLevel "info"}}selected{{end}}>Info</option>
+                        <option value="warn" {{if eq .Config.LogLevel "warn"}}selected{{end}}>Warn</option>
+                        <option value="error" {{if eq .Config.LogLevel "error"}}selected{{end}}>Error</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-max-parallel">Max Parallel Hosts</label>
+                    <input type="number" id="setting-max-parallel" class="form-input" value="{{.Config.MaxParallel}}" min="1">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-ssh-timeout">SSH Timeout (seconds)</label>
+                    <input type="number" id="setting-ssh-timeout" class="form-input" value="{{.Config.SSHTimeout}}" min="1">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-keepalive-duration">SSH Keep-Alive Interval (seconds)</label>
+                    <input type="number" id="setting-keepalive-duration" class="form-input" value="{{.Config.KeepAliveDuration}}" min="0">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-health-check-interval">Health Check Interval (seconds)</label>
+                    <input type="number" id="setting-health-check-interval" class="form-input" value="{{.Config.HealthCheckInterval}}" min="10">
+                    <small class="form-help">Minimum 10 seconds.</small>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-inventories-file">Static Inventories File (read-only)</label>
+                    <input type="text" id="setting-inventories-file" class="form-input" value="{{.Config.InventoriesFile}}" disabled>
+                    <small class="form-help">Configured via anthesis.yaml or CLI flags.</small>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-row">
+                        <input type="checkbox" id="setting-verbose" {{if .Config.Verbose}}checked{{end}}>
+                        <span>Verbose logging</span>
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-row">
+                        <input type="checkbox" id="setting-ssh-keepalive" {{if .Config.SSHKeepAlive}}checked{{end}}>
+                        <span>Enable SSH Keep-Alive</span>
+                    </label>
+                </div>
+            </div>
+            <div class="mt-md">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+            </div>
+        </div>
+    </section>
+
+    <section id="tab-security" data-tab-panel class="card" hidden>
+        <div class="card-body">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label class="form-label" for="setting-session-timeout">Session Lifetime (minutes)</label>
+                    <input type="number" id="setting-session-timeout" class="form-input" value="{{.Config.SessionTimeout}}" min="0">
+                    <small class="form-help">0 uses browser session cookies.</small>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-inactivity-timeout">Inactivity Timeout (minutes)</label>
+                    <input type="number" id="setting-inactivity-timeout" class="form-input" value="{{.Config.InactivityTimeout}}" min="0">
+                    <small class="form-help">0 disables idle expiration.</small>
+                </div>
+                <div class="form-group form-span-2">
+                    <label class="checkbox-row">
+                        <input type="checkbox" id="setting-secure-cookies" {{if .Config.SecureCookies}}checked{{end}}>
+                        <span>Set Secure flag on session cookies (recommended behind HTTPS)</span>
+                    </label>
+                </div>
+                <div class="form-group form-span-2">
+                    <label class="checkbox-row">
+                        <input type="checkbox" id="setting-disallow-local" {{if .Config.DisallowLocal}}checked{{end}}>
+                        <span>Deny local execution</span>
+                    </label>
+                    <small class="form-help form-help-danger">Blocks all localhost and self-host execution paths, including SSH/WinRM targets that resolve to this server.</small>
+                </div>
+            </div>
+            <div class="mt-md">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+            </div>
+        </div>
+    </section>
+
+    <section id="tab-sso" data-tab-panel class="card" hidden>
+        <div class="card-body">
+            <div class="form-group">
+                <label class="checkbox-row">
+                    <input type="checkbox" id="setting-sso-enabled" {{if .Config.SSOEnabled}}checked{{end}}>
+                    <span>Enable OAuth2 / OIDC Single Sign-On</span>
+                </label>
+            </div>
+
+            <div class="form-grid">
+                <div class="form-group form-span-2">
+                    <label class="form-label" for="setting-sso-issuer">OIDC Issuer / Discovery URL</label>
+                    <div class="input-row">
+                        <input type="text" id="setting-sso-issuer" class="form-input" placeholder="https://idp.example.com">
+                        <button type="button" id="sso-discover-btn" class="btn btn-secondary">Auto-discover</button>
+                    </div>
+                    <small class="form-help">Fetches .well-known/openid-configuration to populate endpoints below.</small>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-sso-client-id">Client ID</label>
+                    <input type="text" id="setting-sso-client-id" class="form-input" value="{{.Config.SSOClientID}}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-sso-secret-display">Client Secret</label>
+                    <input type="password" id="setting-sso-secret-display" class="form-input" value="{{if .Config.SSOClientSecret}}********{{end}}" placeholder="Set via config or env var" disabled>
+                    <small class="form-help">Managed outside the web UI via anthesis.yaml or ANTHESIS_WEB_SSO_CLIENT_SECRET.</small>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-sso-auth-url">Authorization URL</label>
+                    <input type="text" id="setting-sso-auth-url" class="form-input" value="{{.Config.SSOAuthURL}}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-sso-token-url">Token URL</label>
+                    <input type="text" id="setting-sso-token-url" class="form-input" value="{{.Config.SSOTokenURL}}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-sso-userinfo-url">Userinfo URL</label>
+                    <input type="text" id="setting-sso-userinfo-url" class="form-input" value="{{.Config.SSOUserInfoURL}}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="setting-sso-redirect-url">Redirect URL</label>
+                    <input type="text" id="setting-sso-redirect-url" class="form-input" value="{{.Config.SSORedirectURL}}">
+                </div>
+                <div class="form-group form-span-2">
+                    <label class="form-label" for="setting-sso-scopes">Scopes (comma-separated)</label>
+                    <input type="text" id="setting-sso-scopes" class="form-input" value="{{.Config.SSOScopes}}">
+                </div>
+            </div>
+            <div class="mt-md">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+            </div>
+        </div>
+    </section>
+</form>
+
+<section id="tab-danger" data-tab-panel hidden>
+    <div class="danger-box">
+        <h3>Reset Database</h3>
+        <p>Permanently deletes all playbooks, database hosts, execution history, scheduled jobs, custom roles, and users, then redirects to the initial setup wizard.</p>
+        <button type="button" id="btn-reset-db" class="btn btn-danger">Reset Database</button>
+    </div>
+</section>
+
+{{ template "footer.html" . }}

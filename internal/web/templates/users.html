@@ -1,1058 +1,185 @@
 {{ template "header.html" . }}
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background-color: #f4f4f4;
-            margin: 0;
-            padding: 0;
-        }
-
-        .header {
-            background-color: #007bff;
-            color: white;
-            padding: 1rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .header h1 {
-            margin: 0;
-        }
-
-        .logout-btn {
-            background-color: #dc3545;
-            color: white;
-            border: none;
-            padding: 0.5rem 1rem;
-            border-radius: 4px;
-            cursor: pointer;
-        }
-
-        .logout-btn:hover {
-            background-color: #c82333;
-        }
-
-        .nav {
-            background-color: #343a40;
-            color: white;
-            padding: 0.5rem;
-        }
-
-        .nav a {
-            color: white;
-            text-decoration: none;
-            margin-right: 1rem;
-            padding: 0.5rem;
-            border-radius: 4px;
-        }
-
-        .nav a:hover {
-            background-color: #495057;
-        }
-
-        .container {
-            max-width: 1200px;
-            margin: 2rem auto;
-            padding: 0 1rem;
-        }
-
-        .content {
-            background: white;
-            padding: 2rem;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-        }
-
-        .content h2 {
-            margin-top: 0;
-            color: #333;
-        }
-
-        .btn {
-            background-color: #007bff;
-            color: white;
-            border: none;
-            padding: 0.5rem 1rem;
-            border-radius: 4px;
-            cursor: pointer;
-            margin-right: 0.5rem;
-            font-size: 0.9rem;
-        }
-
-        .btn:hover {
-            background-color: #0056b3;
-        }
-
-        .btn-success {
-            background-color: #28a745;
-        }
-
-        .btn-success:hover {
-            background-color: #218838;
-        }
-
-        .btn-danger {
-            background-color: #dc3545;
-        }
-
-        .btn-danger:hover {
-            background-color: #c82333;
-        }
-
-        .btn-warning {
-            background-color: #ffc107;
-            color: #333;
-        }
-
-        .btn-warning:hover {
-            background-color: #e0a800;
-        }
-
-        .btn-sm {
-            padding: 0.25rem 0.5rem;
-            font-size: 0.8rem;
-        }
-
-        /* User table */
-        .user-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 1.5rem;
-        }
-
-        .user-table th,
-        .user-table td {
-            text-align: left;
-            padding: 0.75rem 1rem;
-            border-bottom: 1px solid #dee2e6;
-        }
-
-        .user-table th {
-            background-color: #f8f9fa;
-            font-weight: 600;
-            color: #495057;
-            border-bottom: 2px solid #dee2e6;
-        }
-
-        .user-table tr:hover {
-            background-color: #f8f9fa;
-        }
-
-        .role-badge {
-            display: inline-block;
-            padding: 0.2rem 0.6rem;
-            border-radius: 12px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            text-transform: capitalize;
-        }
-
-        .role-admin {
-            background-color: #fce4ec;
-            color: #c62828;
-        }
-
-        .role-operator {
-            background-color: #e3f2fd;
-            color: #1565c0;
-        }
-
-        .role-viewer {
-            background-color: #e8f5e9;
-            color: #2e7d32;
-        }
-
-        /* Modal */
-        .modal {
-            display: none;
-            position: fixed;
-            z-index: 1000;
-            left: 0;
-            top: 0;
-            width: 100%;
-            height: 100%;
-            background-color: rgba(0, 0, 0, 0.4);
-            overflow: auto;
-        }
-
-        .modal-content {
-            background-color: #fefefe;
-            margin: 8% auto;
-            padding: 2rem;
-            border: 1px solid #888;
-            border-radius: 8px;
-            width: 90%;
-            max-width: 500px;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-        }
-
-        .close {
-            color: #aaa;
-            float: right;
-            font-size: 28px;
-            font-weight: bold;
-            cursor: pointer;
-        }
-
-        .close:hover {
-            color: black;
-        }
-
-        .form-group {
-            margin-bottom: 1rem;
-        }
-
-        .form-group label {
-            display: block;
-            margin-bottom: 0.5rem;
-            font-weight: bold;
-            color: #333;
-        }
-
-        .form-group input,
-        .form-group select {
-            width: 100%;
-            padding: 0.5rem;
-            border: 1px solid #ccc;
-            border-radius: 4px;
-            box-sizing: border-box;
-        }
-
-        .form-group small {
-            color: #666;
-            display: block;
-            margin-top: 0.25rem;
-        }
-
-        /* Roles info panel */
-        .roles-info {
-            margin-top: 2rem;
-            padding: 1.5rem;
-            background-color: #f8f9fa;
-            border-radius: 8px;
-            border: 1px solid #dee2e6;
-        }
-
-        .roles-info h3 {
-            margin-top: 0;
-            color: #333;
-        }
-
-        .role-card {
-            background: white;
-            padding: 1rem;
-            margin-bottom: 0.75rem;
-            border-radius: 6px;
-            border-left: 4px solid #007bff;
-        }
-
-        .role-card.admin-card {
-            border-left-color: #c62828;
-        }
-
-        .role-card.operator-card {
-            border-left-color: #1565c0;
-        }
-
-        .role-card.viewer-card {
-            border-left-color: #2e7d32;
-        }
-
-        .role-card h4 {
-            margin: 0 0 0.25rem 0;
-            text-transform: capitalize;
-        }
-
-        .role-card p {
-            margin: 0 0 0.5rem 0;
-            color: #666;
-            font-size: 0.9rem;
-        }
-
-        .perm-list {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.25rem;
-        }
-
-        .perm-tag {
-            display: inline-block;
-            background-color: #e9ecef;
-            padding: 0.15rem 0.5rem;
-            border-radius: 4px;
-            font-size: 0.75rem;
-            font-family: monospace;
-            color: #495057;
-        }
-
-        /* Toolbar */
-        .toolbar {
-            display: flex;
-            gap: 0.5rem;
-            align-items: center;
-            flex-wrap: wrap;
-        }
-
-        .toolbar .spacer {
-            flex: 1;
-        }
-
-        .user-count {
-            color: #666;
-            font-size: 0.9rem;
-        }
-
-        /* Alert */
-        .alert {
-            padding: 0.75rem 1rem;
-            border-radius: 4px;
-            margin-bottom: 1rem;
-            display: none;
-        }
-
-        .alert-success {
-            background-color: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
-        }
-
-        .alert-danger {
-            background-color: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
-        }
-
-        /* Custom role styles */
-        .role-custom {
-            background-color: #fff3e0;
-            color: #e65100;
-        }
-
-        .custom-card {
-            border-left-color: #e65100;
-        }
-
-        .badge-builtin {
-            display: inline-block;
-            background-color: #e8eaf6;
-            color: #283593;
-            padding: 0.15rem 0.5rem;
-            border-radius: 4px;
-            font-size: 0.7rem;
-            font-weight: 600;
-            margin-left: 0.5rem;
-            vertical-align: middle;
-        }
-
-        .badge-custom {
-            display: inline-block;
-            background-color: #fff3e0;
-            color: #e65100;
-            padding: 0.15rem 0.5rem;
-            border-radius: 4px;
-            font-size: 0.7rem;
-            font-weight: 600;
-            margin-left: 0.5rem;
-            vertical-align: middle;
-        }
-
-        .perm-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 0.5rem;
-            margin-top: 0.5rem;
-        }
-
-        .perm-checkbox {
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            padding: 0.6rem 0.75rem;
-            background: #f8f9fa;
-            border-radius: 4px;
-            border: 1px solid #dee2e6;
-            cursor: pointer;
-            transition: background-color 0.15s;
-        }
-
-        .perm-checkbox:hover {
-            background: #e9ecef;
-        }
-
-        .perm-checkbox input[type="checkbox"] {
-            margin: 0;
-            flex-shrink: 0;
-            width: 16px;
-            height: 16px;
-            cursor: pointer;
-        }
-
-        .perm-checkbox label {
-            font-size: 0.85rem;
-            cursor: pointer;
-            line-height: 1.3;
-            text-align: left;
-        }
-
-        .perm-checkbox .perm-desc {
-            font-size: 0.75rem;
-            color: #666;
-            display: block;
-            margin-top: 1px;
-        }
-
-        @media (max-width: 600px) {
-            .perm-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-
-        .role-actions {
-            display: flex;
-            gap: 0.25rem;
-            margin-top: 0.5rem;
-        }
-
-        .section-divider {
-            border: none;
-            border-top: 1px solid #dee2e6;
-            margin: 1.5rem 0;
-        }
-    </style>
 {{ template "nav.html" . }}
-    <div id="alert" class="alert"></div>
 
-    <div class="content">
-        <h2>Users</h2>
+<div id="users-page"
+    data-current-user="{{.User}}"
+    data-can-manage-roles="{{if .CanManageRoles}}true{{else}}false{{end}}">
 
-            <div class="toolbar">
-                <button class="btn btn-success" onclick="showCreateUserModal()">+ New User</button>
-                <div class="spacer"></div>
-                <span class="user-count" id="user-count"></span>
-            </div>
+    <div class="page-header">
+        <div>
+            <h2 class="page-title">Users &amp; Roles</h2>
+            <p class="page-subtitle">Manage user accounts and fine-grained RBAC permissions.</p>
+        </div>
+        <div class="page-actions">
+            {{if .CanManageRoles}}
+            <button type="button" id="btn-create-role" class="btn btn-secondary">+ New Role</button>
+            {{end}}
+            <button type="button" id="btn-create-user" class="btn btn-primary">+ New User</button>
+        </div>
+    </div>
 
-            <table class="user-table">
+    <div class="tabs" data-tabs role="tablist">
+        <button type="button" class="tab-btn active" data-tab-target="tab-users" role="tab">Users</button>
+        {{if .CanManageRoles}}
+        <button type="button" class="tab-btn" data-tab-target="tab-roles" role="tab">Roles &amp; Permissions</button>
+        {{end}}
+    </div>
+
+    <section id="tab-users" data-tab-panel class="card">
+        <div class="summary-strip">
+            <span class="summary-stat" id="user-count">Loading...</span>
+        </div>
+        <div class="table-wrap">
+            <table class="data-table">
                 <thead>
                     <tr>
-                        <th>ID</th>
                         <th>Username</th>
                         <th>Role</th>
                         <th>Created</th>
                         <th>Last Login</th>
-                        <th>Actions</th>
+                        <th class="col-actions">Actions</th>
                     </tr>
                 </thead>
-                <tbody id="user-list">
-                    <tr>
-                        <td colspan="6" style="text-align:center; color:#999;">Loading users...</td>
-                    </tr>
+                <tbody id="users-tbody">
+                    <tr><td colspan="5" class="empty-state">Loading users...</td></tr>
                 </tbody>
             </table>
         </div>
+    </section>
 
-        <!-- Roles Reference -->
-        <div class="roles-info">
-            <h3>Role Reference</h3>
-            <div id="roles-list">
-                <!-- Populated dynamically -->
+    {{if .CanManageRoles}}
+    <section id="tab-roles" data-tab-panel hidden>
+        <div id="roles-grid" class="role-grid"></div>
+    </section>
+    {{end}}
+</div>
+
+<!-- Create User Modal -->
+<div id="create-user-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-sm" role="dialog" aria-modal="true" aria-labelledby="create-user-title">
+        <div class="modal-header">
+            <h3 id="create-user-title">Create User</h3>
+            <button type="button" class="modal-close" data-modal-close="create-user-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="create-user-form">
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label" for="new-username">Username</label>
+                    <input type="text" id="new-username" class="form-input" required minlength="2" maxlength="64" pattern="[a-zA-Z0-9_\-\.]+">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new-role">Role</label>
+                    <select id="new-role" class="form-select" required></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new-password">Password</label>
+                    <input type="password" id="new-password" class="form-input" required minlength="8">
+                    <small class="form-help">Min 8 chars with uppercase, lowercase, digit, and special character.</small>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new-confirm-password">Confirm Password</label>
+                    <input type="password" id="new-confirm-password" class="form-input" required minlength="8">
+                </div>
             </div>
-        </div>
-
-        <!-- Custom Roles Management -->
-        <div class="content" style="margin-top: 1.5rem;">
-            <h2>Custom Roles</h2>
-            <p style="color: #666; margin-top: 0;">Create custom roles with handpicked permissions for specific use cases.</p>
-
-            <div class="toolbar">
-                <button class="btn btn-success" onclick="showCreateRoleModal()">+ New Custom Role</button>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="create-user-modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Create User</button>
             </div>
-
-            <div id="custom-roles-list" style="margin-top: 1rem;">
-                <!-- Populated dynamically -->
-            </div>
-        </div>
+        </form>
     </div>
+</div>
 
-    <!-- Create Custom Role Modal -->
-    <div id="create-role-modal" class="modal">
-        <div class="modal-content" style="max-width: 650px;">
-            <span class="close" onclick="closeModal('create-role-modal')">&times;</span>
-            <h3>Create Custom Role</h3>
-            <form id="create-role-form" onsubmit="createRole(event)">
-                <div class="form-group">
-                    <label for="role-name">Role Name:</label>
-                    <input type="text" id="role-name" required minlength="2" maxlength="64"
-                        pattern="[a-z0-9_\-]+" title="Lowercase letters, numbers, underscores, and hyphens only">
-                    <small>2-64 characters. Lowercase letters, numbers, underscores, and hyphens.</small>
-                </div>
-                <div class="form-group">
-                    <label for="role-description">Description:</label>
-                    <input type="text" id="role-description" maxlength="256" placeholder="Optional description">
-                </div>
-                <div class="form-group">
-                    <label>Permissions:</label>
-                    <div id="create-perm-grid" class="perm-grid">
-                        <!-- Populated dynamically -->
-                    </div>
-                </div>
-                <button type="submit" class="btn btn-success">Create Role</button>
-            </form>
+<!-- Edit User Modal -->
+<div id="edit-user-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-sm" role="dialog" aria-modal="true" aria-labelledby="edit-user-title">
+        <div class="modal-header">
+            <h3 id="edit-user-title">Edit User: <span id="edit-username-display"></span></h3>
+            <button type="button" class="modal-close" data-modal-close="edit-user-modal" aria-label="Close">&times;</button>
         </div>
-    </div>
-
-    <!-- Edit Custom Role Modal -->
-    <div id="edit-role-modal" class="modal">
-        <div class="modal-content" style="max-width: 650px;">
-            <span class="close" onclick="closeModal('edit-role-modal')">&times;</span>
-            <h3>Edit Role: <span id="edit-role-name-display"></span></h3>
-            <form id="edit-role-form" onsubmit="updateRole(event)">
-                <input type="hidden" id="edit-role-id">
-                <div class="form-group">
-                    <label for="edit-role-description">Description:</label>
-                    <input type="text" id="edit-role-description" maxlength="256">
-                </div>
-                <div class="form-group">
-                    <label>Permissions:</label>
-                    <div id="edit-perm-grid" class="perm-grid">
-                        <!-- Populated dynamically -->
-                    </div>
-                </div>
-                <button type="submit" class="btn">Save Changes</button>
-            </form>
-        </div>
-    </div>
-
-    <!-- Create User Modal -->
-    <div id="create-user-modal" class="modal">
-        <div class="modal-content">
-            <span class="close" onclick="closeModal('create-user-modal')">&times;</span>
-            <h3>Create New User</h3>
-            <form id="create-user-form" onsubmit="createUser(event)">
-                <div class="form-group">
-                    <label for="new-username">Username:</label>
-                    <input type="text" id="new-username" required minlength="2" maxlength="64"
-                        pattern="[a-zA-Z0-9_\-\.]+" title="Alphanumeric, underscores, hyphens, and dots only">
-                    <small>2-64 characters. Letters, numbers, underscores, hyphens, and dots.</small>
-                </div>
-                <div class="form-group">
-                    <label for="new-password">Password:</label>
-                    <input type="password" id="new-password" required minlength="8">
-                    <small>Minimum 8 characters with one uppercase letter, one lowercase letter, and one special character</small>
-                </div>
-                <div class="form-group">
-                    <label for="new-confirm-password">Confirm Password:</label>
-                    <input type="password" id="new-confirm-password" required minlength="8">
-                </div>
-                <div class="form-group">
-                    <label for="new-role">Role:</label>
-                    <select id="new-role" required>
-                        <!-- Populated dynamically -->
-                    </select>
-                </div>
-                <button type="submit" class="btn btn-success">Create User</button>
-            </form>
-        </div>
-    </div>
-
-    <!-- Edit User Modal -->
-    <div id="edit-user-modal" class="modal">
-        <div class="modal-content">
-            <span class="close" onclick="closeModal('edit-user-modal')">&times;</span>
-            <h3>Edit User: <span id="edit-username-display"></span></h3>
-            <form id="edit-user-form" onsubmit="updateUser(event)">
+        <form id="edit-user-form">
+            <div class="modal-body">
                 <input type="hidden" id="edit-user-id">
                 <div class="form-group">
-                    <label for="edit-role">Role:</label>
-                    <select id="edit-role">
-                        <option value="">— Keep current —</option>
-                        <!-- Populated dynamically -->
-                    </select>
+                    <label class="form-label" for="edit-role">Role</label>
+                    <select id="edit-role" class="form-select"></select>
                 </div>
                 <div class="form-group">
-                    <label for="edit-password">New Password:</label>
-                    <input type="password" id="edit-password" minlength="8" placeholder="Leave blank to keep current">
-                    <small>Leave blank to keep the current password.</small>
+                    <label class="form-label" for="edit-password">New Password</label>
+                    <input type="password" id="edit-password" class="form-input" minlength="8" placeholder="Leave blank to keep current">
                 </div>
                 <div class="form-group">
-                    <label for="edit-confirm-password">Confirm New Password:</label>
-                    <input type="password" id="edit-confirm-password" minlength="8"
-                        placeholder="Leave blank to keep current">
+                    <label class="form-label" for="edit-confirm-password">Confirm New Password</label>
+                    <input type="password" id="edit-confirm-password" class="form-input" minlength="8" placeholder="Leave blank to keep current">
                 </div>
-                <button type="submit" class="btn">Save Changes</button>
-            </form>
-        </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="edit-user-modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Changes</button>
+            </div>
+        </form>
     </div>
+</div>
 
-
-    <script>
-        const currentUser = '{{.User}}';
-        let allPermissions = []; // cached permissions list
-        let allRoles = [];       // cached roles list
-
-        // ---- Alert helper ----
-        function showAlert(message, type) {
-            const alert = document.getElementById('alert');
-            alert.className = 'alert alert-' + type;
-            alert.textContent = message;
-            alert.style.display = 'block';
-            setTimeout(() => { alert.style.display = 'none'; }, 5000);
-        }
-
-        // ---- Modal helpers ----
-        function closeModal(id) {
-            document.getElementById(id).style.display = 'none';
-        }
-
-        function showCreateUserModal() {
-            document.getElementById('create-user-form').reset();
-            document.getElementById('create-user-modal').style.display = 'block';
-        }
-
-        function showEditUserModal(id, username, role) {
-            document.getElementById('edit-user-id').value = id;
-            document.getElementById('edit-username-display').textContent = username;
-            document.getElementById('edit-role').value = '';
-            document.getElementById('edit-password').value = '';
-            document.getElementById('edit-confirm-password').value = '';
-            // Pre-select the current role
-            const roleSelect = document.getElementById('edit-role');
-            for (let opt of roleSelect.options) {
-                if (opt.value === role) {
-                    opt.selected = true;
-                    break;
-                }
-            }
-            document.getElementById('edit-user-modal').style.display = 'block';
-        }
-
-        function showCreateRoleModal() {
-            document.getElementById('create-role-form').reset();
-            renderPermissionCheckboxes('create-perm-grid', []);
-            document.getElementById('create-role-modal').style.display = 'block';
-        }
-
-        function showEditRoleModal(roleId, roleName, roleDesc, rolePerms) {
-            document.getElementById('edit-role-id').value = roleId;
-            document.getElementById('edit-role-name-display').textContent = roleName;
-            document.getElementById('edit-role-description').value = roleDesc || '';
-            renderPermissionCheckboxes('edit-perm-grid', rolePerms);
-            document.getElementById('edit-role-modal').style.display = 'block';
-        }
-
-        // Close modal on outside click
-        window.onclick = function (event) {
-            if (event.target.classList.contains('modal')) {
-                event.target.style.display = 'none';
-            }
-        };
-
-        // ---- Format helpers ----
-        function formatDate(dateStr) {
-            if (!dateStr) return '—';
-            const d = new Date(dateStr);
-            if (isNaN(d.getTime())) return dateStr;
-            return d.toLocaleString();
-        }
-
-        function roleBadgeClass(role) {
-            const builtIn = ['admin', 'operator', 'viewer'];
-            if (builtIn.includes(role)) return 'role-badge role-' + role;
-            return 'role-badge role-custom';
-        }
-
-        // ---- Populate role <select> dropdowns ----
-        function populateRoleSelects(roles) {
-            const createSelect = document.getElementById('new-role');
-            const editSelect = document.getElementById('edit-role');
-
-            // Clear existing options (keep "keep current" in edit)
-            createSelect.innerHTML = '';
-            editSelect.innerHTML = '<option value="">— Keep current —</option>';
-
-            roles.forEach(r => {
-                const suffix = r.is_builtin ? '' : ' (custom)';
-                const opt1 = new Option(r.name + suffix, r.name);
-                const opt2 = new Option(r.name + suffix, r.name);
-                createSelect.appendChild(opt1);
-                editSelect.appendChild(opt2);
-            });
-        }
-
-        // ---- Permission checkboxes ----
-        function renderPermissionCheckboxes(containerId, selectedPerms) {
-            const container = document.getElementById(containerId);
-            container.innerHTML = '';
-            allPermissions.forEach(p => {
-                const checked = selectedPerms.includes(p.id) ? 'checked' : '';
-                container.innerHTML += `
-                    <div class="perm-checkbox">
-                        <input type="checkbox" id="${escapeHtml(containerId)}-${escapeHtml(p.id)}" value="${escapeHtml(p.id)}" ${checked}>
-                        <label for="${escapeHtml(containerId)}-${escapeHtml(p.id)}">
-                            <strong>${escapeHtml(p.id)}</strong>
-                            <span class="perm-desc">${escapeHtml(p.description)}</span>
-                        </label>
+{{if .CanManageRoles}}
+<!-- Create Custom Role Modal -->
+<div id="create-role-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-lg" role="dialog" aria-modal="true" aria-labelledby="create-role-title">
+        <div class="modal-header">
+            <h3 id="create-role-title">Create Custom Role</h3>
+            <button type="button" class="modal-close" data-modal-close="create-role-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="create-role-form">
+            <div class="modal-body">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="role-name">Role Name</label>
+                        <input type="text" id="role-name" class="form-input" required minlength="2" maxlength="64" pattern="[a-z0-9_\-]+">
+                        <small class="form-help">Lowercase letters, numbers, underscores, hyphens.</small>
                     </div>
-                `;
-            });
-        }
+                    <div class="form-group">
+                        <label class="form-label" for="role-description">Description</label>
+                        <input type="text" id="role-description" class="form-input" maxlength="256" placeholder="Optional description">
+                    </div>
+                </div>
+                <div class="form-group mt-md">
+                    <label class="form-label">Permissions</label>
+                    <div id="create-perm-grid" class="perm-grid"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="create-role-modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Create Role</button>
+            </div>
+        </form>
+    </div>
+</div>
 
-        function getCheckedPermissions(containerId) {
-            const checks = document.querySelectorAll('#' + containerId + ' input[type="checkbox"]:checked');
-            return Array.from(checks).map(cb => cb.value);
-        }
+<!-- Edit Custom Role Modal -->
+<div id="edit-role-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-lg" role="dialog" aria-modal="true" aria-labelledby="edit-role-title">
+        <div class="modal-header">
+            <h3 id="edit-role-title">Edit Role: <span id="edit-role-name-display"></span></h3>
+            <button type="button" class="modal-close" data-modal-close="edit-role-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="edit-role-form">
+            <div class="modal-body">
+                <input type="hidden" id="edit-role-id">
+                <div class="form-group">
+                    <label class="form-label" for="edit-role-description">Description</label>
+                    <input type="text" id="edit-role-description" class="form-input" maxlength="256">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Permissions</label>
+                    <div id="edit-perm-grid" class="perm-grid"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="edit-role-modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+{{end}}
 
-        // ---- API calls ----
-        function loadUsers() {
-            fetch('/api/v1/users')
-                .then(r => {
-                    if (!r.ok) throw new Error('Failed to load users');
-                    return r.json();
-                })
-                .then(users => {
-                    const tbody = document.getElementById('user-list');
-                    if (!users || users.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#999;">No users found.</td></tr>';
-                        document.getElementById('user-count').textContent = '0 users';
-                        return;
-                    }
-                    document.getElementById('user-count').textContent = users.length + ' user' + (users.length !== 1 ? 's' : '');
-                    tbody.innerHTML = '';
-                    users.forEach(u => {
-                        const isSelf = u.username === currentUser;
-                        const tr = document.createElement('tr');
-                        tr.innerHTML = `
-                            <td>${escapeHtml(u.id)}</td>
-                            <td>${escapeHtml(u.username)}${isSelf ? ' <small style="color:#007bff;">(you)</small>' : ''}</td>
-                            <td><span class="${escapeHtml(roleBadgeClass(u.role))}">${escapeHtml(u.role)}</span></td>
-                            <td>${escapeHtml(formatDate(u.created_at))}</td>
-                            <td>${u.last_login ? escapeHtml(formatDate(u.last_login)) : '<span style="color:#999;">Never</span>'}</td>
-                            <td>
-                                <button class="btn btn-sm btn-warning" onclick="showEditUserModal(${Number(u.id)}, '${escapeAttr(u.username)}', '${escapeAttr(u.role)}')">Edit</button>
-                                ${!isSelf ? '<button class="btn btn-sm btn-danger" onclick="deleteUser(' + Number(u.id) + ', \'' + escapeAttr(u.username) + '\')">Delete</button>' : ''}
-                            </td>
-                        `;
-                        tbody.appendChild(tr);
-                    });
-                })
-                .catch(err => {
-                    console.error('Error loading users:', err);
-                    document.getElementById('user-list').innerHTML =
-                        '<tr><td colspan="6" style="text-align:center;color:#dc3545;">Error loading users.</td></tr>';
-                });
-        }
-
-        function createUser(e) {
-            e.preventDefault();
-            const password = document.getElementById('new-password').value;
-            const confirm = document.getElementById('new-confirm-password').value;
-            if (password !== confirm) {
-                showAlert('Passwords do not match', 'danger');
-                return;
-            }
-
-            const data = {
-                username: document.getElementById('new-username').value.trim(),
-                password: password,
-                role: document.getElementById('new-role').value
-            };
-
-            fetch('/api/v1/users', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
-                },
-                body: JSON.stringify(data)
-            })
-                .then(r => r.json().then(body => ({ ok: r.ok, body })))
-                .then(({ ok, body }) => {
-                    if (!ok) {
-                        showAlert(body.error || 'Failed to create user', 'danger');
-                        return;
-                    }
-                    showAlert('User created successfully', 'success');
-                    closeModal('create-user-modal');
-                    loadUsers();
-                })
-                .catch(err => {
-                    console.error('Error creating user:', err);
-                    showAlert('Error creating user', 'danger');
-                });
-        }
-
-        function updateUser(e) {
-            e.preventDefault();
-            const id = document.getElementById('edit-user-id').value;
-            const password = document.getElementById('edit-password').value;
-            const confirm = document.getElementById('edit-confirm-password').value;
-            if (password && password !== confirm) {
-                showAlert('Passwords do not match', 'danger');
-                return;
-            }
-
-            const data = {};
-            const role = document.getElementById('edit-role').value;
-            if (role) data.role = role;
-            if (password) data.password = password;
-
-            if (Object.keys(data).length === 0) {
-                showAlert('No changes to save', 'danger');
-                return;
-            }
-
-            fetch('/api/v1/users/' + id, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
-                },
-                body: JSON.stringify(data)
-            })
-                .then(r => r.json().then(body => ({ ok: r.ok, body })))
-                .then(({ ok, body }) => {
-                    if (!ok) {
-                        showAlert(body.error || 'Failed to update user', 'danger');
-                        return;
-                    }
-                    showAlert('User updated successfully', 'success');
-                    closeModal('edit-user-modal');
-                    loadUsers();
-                })
-                .catch(err => {
-                    console.error('Error updating user:', err);
-                    showAlert('Error updating user', 'danger');
-                });
-        }
-
-        function deleteUser(id, username) {
-            if (!confirm('Are you sure you want to delete user "' + username + '"? This cannot be undone.')) return;
-
-            fetch('/api/v1/users/' + id, {
-                method: 'DELETE',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
-                }
-            })
-                .then(r => r.json().then(body => ({ ok: r.ok, body })))
-                .then(({ ok, body }) => {
-                    if (!ok) {
-                        showAlert(body.error || 'Failed to delete user', 'danger');
-                        return;
-                    }
-                    showAlert('User "' + username + '" deleted', 'success');
-                    loadUsers();
-                })
-                .catch(err => {
-                    console.error('Error deleting user:', err);
-                    showAlert('Error deleting user', 'danger');
-                });
-        }
-
-        // ---- Roles reference + select population ----
-        function loadRoles() {
-            fetch('/api/v1/roles')
-                .then(r => r.json())
-                .then(roles => {
-                    allRoles = roles;
-                    populateRoleSelects(roles);
-
-                    // Render role reference
-                    const container = document.getElementById('roles-list');
-                    container.innerHTML = '';
-                    roles.forEach(role => {
-                        let cardClass = 'custom-card';
-                        if (role.name === 'admin') cardClass = 'admin-card';
-                        else if (role.name === 'operator') cardClass = 'operator-card';
-                        else if (role.name === 'viewer') cardClass = 'viewer-card';
-
-                        const badge = role.is_builtin
-                            ? '<span class="badge-builtin">Built-in</span>'
-                            : '<span class="badge-custom">Custom</span>';
-                        const permsHtml = (role.permissions || []).map(p => `<span class="perm-tag">${escapeHtml(p)}</span>`).join('');
-                        const actions = role.is_builtin ? '' : `
-                            <div class="role-actions">
-                                <button class="btn btn-sm btn-warning" onclick="showEditRoleModal(${Number(role.id)}, '${escapeAttr(role.name)}', '${escapeAttr(role.description || '')}', ${escapeHtml(JSON.stringify(role.permissions || []))})">Edit</button>
-                                <button class="btn btn-sm btn-danger" onclick="deleteRole(${Number(role.id)}, '${escapeAttr(role.name)}')">Delete</button>
-                            </div>
-                        `;
-                        container.innerHTML += `
-                            <div class="role-card ${cardClass}">
-                                <h4>${escapeHtml(role.name)} ${badge}</h4>
-                                <p>${escapeHtml(role.description)}</p>
-                                <div class="perm-list">${permsHtml}</div>
-                                ${actions}
-                            </div>
-                        `;
-                    });
-                })
-                .catch(err => console.error('Error loading roles:', err));
-        }
-
-        // ---- Permissions ----
-        function loadPermissions() {
-            return fetch('/api/v1/permissions')
-                .then(r => r.json())
-                .then(data => {
-                    allPermissions = data.permissions || [];
-                })
-                .catch(err => console.error('Error loading permissions:', err));
-        }
-
-        // ---- Custom Roles ----
-        function loadCustomRoles() {
-            fetch('/api/v1/custom-roles')
-                .then(r => r.json())
-                .then(data => {
-                    const roles = data.roles || [];
-                    const container = document.getElementById('custom-roles-list');
-                    const customRoles = roles.filter(r => !r.is_builtin);
-                    if (customRoles.length === 0) {
-                        container.innerHTML = '<p style="color:#999;text-align:center;">No custom roles defined yet.</p>';
-                        return;
-                    }
-                    container.innerHTML = '';
-                    customRoles.forEach(role => {
-                        const permsHtml = (role.permissions || []).map(p => `<span class="perm-tag">${escapeHtml(p)}</span>`).join('');
-                        container.innerHTML += `
-                            <div class="role-card custom-card">
-                                <h4>${escapeHtml(role.name)} <span class="badge-custom">Custom</span></h4>
-                                <p>${escapeHtml(role.description || '')}</p>
-                                <div class="perm-list">${permsHtml}</div>
-                                <div class="role-actions">
-                                    <button class="btn btn-sm btn-warning" onclick="showEditRoleModal(${Number(role.id)}, '${escapeAttr(role.name)}', '${escapeAttr(role.description || '')}', ${escapeHtml(JSON.stringify(role.permissions || []))})">Edit</button>
-                                    <button class="btn btn-sm btn-danger" onclick="deleteRole(${Number(role.id)}, '${escapeAttr(role.name)}')">Delete</button>
-                                </div>
-                            </div>
-                        `;
-                    });
-                })
-                .catch(err => console.error('Error loading custom roles:', err));
-        }
-
-        function createRole(e) {
-            e.preventDefault();
-            const perms = getCheckedPermissions('create-perm-grid');
-            if (perms.length === 0) {
-                showAlert('Select at least one permission', 'danger');
-                return;
-            }
-
-            const data = {
-                name: document.getElementById('role-name').value.trim(),
-                description: document.getElementById('role-description').value.trim(),
-                permissions: perms
-            };
-
-            fetch('/api/v1/custom-roles', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
-                },
-                body: JSON.stringify(data)
-            })
-                .then(r => r.json().then(body => ({ ok: r.ok, body })))
-                .then(({ ok, body }) => {
-                    if (!ok) {
-                        showAlert(body.error || 'Failed to create role', 'danger');
-                        return;
-                    }
-                    showAlert('Custom role "' + data.name + '" created', 'success');
-                    closeModal('create-role-modal');
-                    refreshAllRoleData();
-                })
-                .catch(err => {
-                    console.error('Error creating role:', err);
-                    showAlert('Error creating role', 'danger');
-                });
-        }
-
-        function updateRole(e) {
-            e.preventDefault();
-            const id = document.getElementById('edit-role-id').value;
-            const perms = getCheckedPermissions('edit-perm-grid');
-            if (perms.length === 0) {
-                showAlert('Select at least one permission', 'danger');
-                return;
-            }
-
-            const data = {
-                description: document.getElementById('edit-role-description').value.trim(),
-                permissions: perms
-            };
-
-            fetch('/api/v1/custom-roles/' + id, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
-                },
-                body: JSON.stringify(data)
-            })
-                .then(r => r.json().then(body => ({ ok: r.ok, body })))
-                .then(({ ok, body }) => {
-                    if (!ok) {
-                        showAlert(body.error || 'Failed to update role', 'danger');
-                        return;
-                    }
-                    showAlert('Role updated successfully', 'success');
-                    closeModal('edit-role-modal');
-                    refreshAllRoleData();
-                })
-                .catch(err => {
-                    console.error('Error updating role:', err);
-                    showAlert('Error updating role', 'danger');
-                });
-        }
-
-        function deleteRole(id, name) {
-            if (!confirm('Delete custom role "' + name + '"? Users assigned this role will need to be reassigned.')) return;
-
-            fetch('/api/v1/custom-roles/' + id, { 
-                method: 'DELETE',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_csrf"]').value
-                }
-            })
-                .then(r => r.json().then(body => ({ ok: r.ok, body })))
-                .then(({ ok, body }) => {
-                    if (!ok) {
-                        showAlert(body.error || 'Failed to delete role', 'danger');
-                        return;
-                    }
-                    showAlert('Role "' + name + '" deleted', 'success');
-                    refreshAllRoleData();
-                })
-                .catch(err => {
-                    console.error('Error deleting role:', err);
-                    showAlert('Error deleting role', 'danger');
-                });
-        }
-
-        function refreshAllRoleData() {
-            loadRoles();
-            loadCustomRoles();
-        }
-
-        function escapeHtml(str) {
-            if (str === null || str === undefined) return '';
-            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-        }
-
-        function escapeAttr(str) {
-            if (str === null || str === undefined) return '';
-            return escapeHtml(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r'));
-        }
-
-        // ---- Init ----
-        document.addEventListener('DOMContentLoaded', function () {
-            // Load permissions first (needed for role modals), then everything else
-            loadPermissions().then(() => {
-                loadUsers();
-                loadRoles();
-                loadCustomRoles();
-            });
-        });
-    </script>
 {{ template "footer.html" . }}

@@ -1,6 +1,9 @@
 package routes
 
 import (
+	"io/fs"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"github.com/twooding/anthesis/internal/web/handlers"
 	"github.com/twooding/anthesis/internal/web/middleware"
@@ -59,9 +62,9 @@ type ServerAPI interface {
 }
 
 // SetupRoutes configures the API routes
-func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, loginRL *middleware.RateLimiter, inactivityTimeout, sessionTimeout int, sessionSecret string) {
-	// Serve static files (CSS, JS, etc.)
-	router.Static("/static", "./internal/web/static")
+func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, staticFS fs.FS, loginRL *middleware.RateLimiter, inactivityTimeout, sessionTimeout int, sessionSecret string) {
+	// Serve static files (CSS, JS) directly from the embedded binary
+	router.StaticFS("/static", http.FS(staticFS))
 
 	// Inject the setup-required middleware before auth routes
 	router.Use(s.SetupRequiredMiddleware())

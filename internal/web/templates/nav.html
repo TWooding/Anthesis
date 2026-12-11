@@ -1,24 +1,42 @@
 {{ define "nav.html" }}
 </head>
-
 <body>
-    <div class="header">
-        <h1>Anthesis Web Panel</h1>
-        <form action="/logout" method="POST" style="margin: 0;">
-            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-            <button type="submit" class="logout-btn">Logout</button>
-        </form>
-    </div>
+<div class="app-shell">
+    <header class="mobile-bar">
+        <a href="/" class="sidebar-brand">
+            <span class="brand-mark">A</span>
+            <span>Anthesis</span>
+        </a>
+        <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-label="Toggle navigation">Menu</button>
+    </header>
 
-    <div class="nav">
-        {{if .CanReadDashboard}}<a href="/">Dashboard</a>{{end}}
-        {{if .CanReadPlaybooks}}<a href="/manage/playbooks">Playbooks</a>{{end}}
-        {{if .CanReadInventory}}<a href="/manage/inventory">Inventory</a>{{end}}
-        {{if .CanReadExecutions}}<a href="/manage/executions">Executions</a>{{end}}
-        {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs">Scheduled Jobs</a>{{end}}
-        {{if .CanManageSettings}}<a href="/manage/settings">Settings</a>{{end}}
-        {{if .CanManageUsers}}<a href="/manage/users">Users</a>{{end}}
-    </div>
+    <aside id="sidebar" class="sidebar">
+        <a href="/" class="sidebar-brand">
+            <span class="brand-mark">A</span>
+            <span>Anthesis</span>
+        </a>
 
-    <div class="container">
+        <nav class="sidebar-nav" aria-label="Primary">
+            {{if .CanReadDashboard}}<a href="/" class="nav-link{{if eq .ActiveNav "dashboard"}} active{{end}}">Dashboard</a>{{end}}
+            {{if .CanReadPlaybooks}}<a href="/manage/playbooks" class="nav-link{{if eq .ActiveNav "playbooks"}} active{{end}}">Playbooks</a>{{end}}
+            {{if .CanReadInventory}}<a href="/manage/inventory" class="nav-link{{if eq .ActiveNav "inventory"}} active{{end}}">Inventory</a>{{end}}
+            {{if .CanReadExecutions}}<a href="/manage/executions" class="nav-link{{if eq .ActiveNav "executions"}} active{{end}}">Executions</a>{{end}}
+            {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs" class="nav-link{{if eq .ActiveNav "jobs"}} active{{end}}">Scheduled Jobs</a>{{end}}
+            {{if .CanManageUsers}}<a href="/manage/users" class="nav-link{{if eq .ActiveNav "users"}} active{{end}}">Users &amp; Roles</a>{{end}}
+            {{if .CanManageSettings}}<a href="/manage/settings" class="nav-link{{if eq .ActiveNav "settings"}} active{{end}}">Settings</a>{{end}}
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="sidebar-user">
+                <div class="sidebar-username">{{if .User}}{{.User}}{{else}}Signed in{{end}}</div>
+                {{if .Role}}<div class="sidebar-role">{{.Role}}</div>{{end}}
+            </div>
+            <form action="/logout" method="POST">
+                <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+                <button type="submit" class="btn-logout">Logout</button>
+            </form>
+        </div>
+    </aside>
+
+    <main class="app-main">
 {{ end }}
