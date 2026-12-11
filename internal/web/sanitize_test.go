@@ -1,8 +1,17 @@
 package web
 
 import (
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestSanitizeAndFormatJSONRedactsNestedSecrets(t *testing.T) {
@@ -25,75 +34,130 @@ func TestSanitizeAndFormatJSONRedactsNestedSecrets(t *testing.T) {
 	}
 }
 
-func TestTemplatesEscapeDynamicInnerHTML(t *testing.T) {
-	manageBytes, err := templateFS.ReadFile("templates/manage.html")
-	if err != nil {
-		t.Fatalf("failed to read manage.html: %v", err)
-	}
-	manageSrc := string(manageBytes)
+func TestTemplatesEnforceStrictCSPAndSafeEscaping(t *testing.T) {
+	inlineHandlerRe := regexp.MustCompile(`(?i)\bon(click|change|input|submit|keydown|keyup|focus|blur|load)\s*=\s*["']`)
+	inlineScriptRe := regexp.MustCompile(`(?i)<script(?:\s[^>]*)?>\s*[^<\s]`)
+	inlineStyleAttrRe := regexp.MustCompile(`(?i)\bstyle\s*=\s*["']`)
 
-	jobsBytes, err := templateFS.ReadFile("templates/scheduled-jobs.html")
-	if err != nil {
-		t.Fatalf("failed to read scheduled-jobs.html: %v", err)
-	}
-	jobsSrc := string(jobsBytes)
+	templateEntries, err := fs.Glob(templateFS, "templates/*.html")
+	require.NoError(t, err)
+	require.NotEmpty(t, templateEntries)
 
-	usersBytes, err := templateFS.ReadFile("templates/users.html")
-	if err != nil {
-		t.Fatalf("failed to read users.html: %v", err)
-	}
-	usersSrc := string(usersBytes)
+	for _, path := range templateEntries {
+		raw, err := templateFS.ReadFile(path)
+		require.NoError(t, err)
+		src := string(raw)
 
-	// Unsafe unescaped patterns that previously allowed Stored XSS
-	forbiddenInManage := []string{
-		"<h3>${pb.name}</h3>",
-		"<p>${pb.description}</p>",
-		"${pb.owner_name || 'Unknown'}",
-		`value="${hop.host || ''}"`,
-		`value="${hop.user || ''}"`,
-		`value="${hop.key_file || ''}"`,
-		`<span style="color: #dcdcaa; font-weight: bold;">${stepName}</span>`,
-		`<span style="color: #808080;">(${r.ModuleName})</span>`,
-		`<div style="margin-left: 74px; color: #ce9178;">${line}</div>`,
-		`<div style="margin-left: 74px; color: #f44747;">Error: ${r.ErrorMessage}</div>`,
-		`<div style="margin-left: 74px; color: #f44747;">Error: ${errStr}</div>`,
-		`<div style="color: #f44747;">${data.error}</div>`,
-		`<p><strong>Playbook:</strong> ${exec.playbook_name || 'Unknown'}`,
-		`<p><strong>Executed By:</strong> ${exec.executed_by || 'Unknown'}</p>`,
-		`'<br>&bull; ' + m[1].trim()`,
-	}
-	for _, pat := range forbiddenInManage {
-		if strings.Contains(manageSrc, pat) {
-			t.Errorf("manage.html contains unescaped XSS sink: %s", pat)
-		}
+		assert.False(t, inlineHandlerRe.MatchString(src), "%s contains inline event handler (breaks strict CSP / XSS risk)", path)
+		assert.False(t, inlineScriptRe.MatchString(src), "%s contains inline <script> body (breaks strict CSP)", path)
+		assert.False(t, strings.Contains(strings.ToLower(src), "<style"), "%s contains inline <style> block (breaks strict CSP)", path)
+		assert.False(t, inlineStyleAttrRe.MatchString(src), "%s contains inline style= attribute (breaks strict CSP)", path)
 	}
 
-	forbiddenInJobs := []string{
-		"<h3>${job.name}</h3>",
-		"<p>${job.description || 'No description'}</p>",
-		"<code>${job.cron_expr}</code>",
-	}
-	for _, pat := range forbiddenInJobs {
-		if strings.Contains(jobsSrc, pat) {
-			t.Errorf("scheduled-jobs.html contains unescaped XSS sink: %s", pat)
-		}
-	}
-	if !strings.Contains(jobsSrc, "function escapeHtml(") {
-		t.Errorf("scheduled-jobs.html is missing escapeHtml helper")
-	}
+	appJS, err := templateFS.ReadFile("static/app.js")
+	require.NoError(t, err)
+	assert.Contains(t, string(appJS), "function escapeHtml(")
+	assert.Contains(t, string(appJS), "&#39;")
 
-	// users.html must not use textContent->innerHTML trick which fails to escape quotes in attributes
-	if strings.Contains(usersSrc, "div.textContent = text;\n            return div.innerHTML;") {
-		t.Errorf("users.html uses quote-unsafe div.textContent escapeHtml implementation")
-	}
-	forbiddenInUsers := []string{
-		`onclick="showEditUserModal(${u.id}, '${escapeHtml(u.username)}', '${u.role}')"`,
-		`onclick='showEditRoleModal(${role.id}, ${JSON.stringify(role.name)}`,
-	}
-	for _, pat := range forbiddenInUsers {
-		if strings.Contains(usersSrc, pat) {
-			t.Errorf("users.html contains attribute/onclick XSS sink: %s", pat)
-		}
+	jsEntries, err := fs.Glob(templateFS, "static/*.js")
+	require.NoError(t, err)
+	require.NotEmpty(t, jsEntries)
+
+	for _, path := range jsEntries {
+		raw, err := templateFS.ReadFile(path)
+		require.NoError(t, err)
+		src := string(raw)
+
+		assert.False(t, inlineHandlerRe.MatchString(src), "%s injects inline event handler into HTML", path)
+		assert.False(t, inlineStyleAttrRe.MatchString(src), "%s injects inline style= attribute into HTML", path)
 	}
 }
 
+func TestStaticAssetsAndPagesRenderCleanly(t *testing.T) {
+	s := makeTestServer(t)
+	defer s.Stop()
+
+	// Embedded static assets load even before initial setup completes.
+	for _, asset := range []string{
+		"/static/app.css",
+		"/static/app.js",
+		"/static/playbooks.js",
+		"/static/inventory.js",
+		"/static/executions.js",
+		"/static/jobs.js",
+		"/static/settings.js",
+		"/static/users.js",
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, asset, nil)
+		s.router.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code, "asset %s", asset)
+		assert.NotEmpty(t, w.Body.Bytes(), "asset %s empty", asset)
+	}
+
+	// Setup page renders with strict CSP and CSRF field.
+	wSetup := httptest.NewRecorder()
+	s.router.ServeHTTP(wSetup, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	assert.Equal(t, http.StatusOK, wSetup.Code)
+	assert.Contains(t, wSetup.Body.String(), `name="_csrf"`)
+	csp := wSetup.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "script-src 'self'")
+	assert.NotContains(t, csp, "unsafe-inline")
+
+	// Seed an admin user, log in, and render every authenticated page template.
+	pwHash, err := bcrypt.GenerateFromPassword([]byte("AdminPass1!"), bcrypt.MinCost)
+	require.NoError(t, err)
+	_, err = s.db.Exec(
+		"INSERT INTO users (username, password_hash, role, session_token) VALUES (?, ?, ?, ?)",
+		"admin", string(pwHash), "admin", "tok-admin",
+	)
+	require.NoError(t, err)
+
+	wLogin := httptest.NewRecorder()
+	s.router.ServeHTTP(wLogin, httptest.NewRequest(http.MethodGet, "/login", nil))
+	require.Equal(t, http.StatusOK, wLogin.Code)
+	csrfMatch := regexp.MustCompile(`name="_csrf"\s+value="([^"]+)"`).FindStringSubmatch(wLogin.Body.String())
+	require.Len(t, csrfMatch, 2, "login page must include hidden _csrf token")
+
+	form := url.Values{
+		"username": {"admin"},
+		"password": {"AdminPass1!"},
+		"_csrf":    {csrfMatch[1]},
+	}
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range wLogin.Result().Cookies() {
+		loginReq.AddCookie(c)
+	}
+	wPost := httptest.NewRecorder()
+	s.router.ServeHTTP(wPost, loginReq)
+	require.Equal(t, http.StatusFound, wPost.Code, "login should redirect on success")
+	sessionCookies := wPost.Result().Cookies()
+	require.NotEmpty(t, sessionCookies)
+
+	pages := []struct {
+		path       string
+		wantScript string
+	}{
+		{"/", "/static/app.js"},
+		{"/manage/playbooks", "/static/playbooks.js"},
+		{"/manage/inventory", "/static/inventory.js"},
+		{"/manage/executions", "/static/executions.js"},
+		{"/manage/scheduled-jobs", "/static/jobs.js"},
+		{"/manage/settings", "/static/settings.js"},
+		{"/manage/users", "/static/users.js"},
+	}
+	for _, p := range pages {
+		req := httptest.NewRequest(http.MethodGet, p.path, nil)
+		for _, c := range sessionCookies {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		s.router.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code, "page %s", p.path)
+		body := w.Body.String()
+		assert.Contains(t, body, `name="_csrf"`, "page %s missing _csrf", p.path)
+		assert.Contains(t, body, p.wantScript, "page %s missing script %s", p.path, p.wantScript)
+		assert.NotContains(t, w.Header().Get("Content-Security-Policy"), "unsafe-inline", "page %s CSP", p.path)
+	}
+}

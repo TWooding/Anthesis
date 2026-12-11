@@ -30,14 +30,13 @@ func SecurityHeaders() gin.HandlerFunc {
 		// Restrict referrer information leakage
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
-		// Basic Content-Security-Policy: restrict to same-origin by default,
-		// allow inline styles/scripts for the dashboard templates, and
-		// permit CDN resources commonly used for CSS frameworks.
+		// Strict same-origin Content-Security-Policy: all CSS/JS is embedded
+		// under /static with no inline scripts, inline styles, or external CDNs.
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "+
-				"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com; "+
-				"font-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.gstatic.com; "+
+				"script-src 'self'; "+
+				"style-src 'self'; "+
+				"font-src 'self'; "+
 				"img-src 'self' data:; "+
 				"connect-src 'self'")
 
