@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type Connection struct {
 	user         string
 	password     string
 	client       *ssh.Client
+	jumpClients  []*ssh.Client
 	config       *ssh.ClientConfig
 	agentConn    net.Conn
 	done         chan struct{}
@@ -84,6 +86,16 @@ func NewConnectionManagerWithConfigAndInteractive(logger logger.Logger, timeout,
 	return manager
 }
 
+// dialSSHAgent connects to the local ssh-agent socket.
+// shortcut: dials SSH_AUTH_SOCK as a unix socket, add Windows named-pipe support if running ssh-agent on Windows.
+func dialSSHAgent() (net.Conn, error) {
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" {
+		return nil, fmt.Errorf("SSH_AUTH_SOCK is not set")
+	}
+	return net.Dial("unix", sock)
+}
+
 // createConnection creates a new SSH connection
 func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connection, error) {
 	sshConfig := &ssh.ClientConfig{
@@ -120,11 +132,14 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	// reconnects) and closed in Connection.Close; on error paths below it is
 	// closed before returning.
 	var agentConn net.Conn
-	if config.UseAgent {
-		if ac, dialErr := net.Dial("unix", os.Getenv("SSH_AUTH_SOCK")); dialErr == nil {
+	var agentErr error
+	if config.UseAgent || strings.EqualFold(config.AuthMethod, "agent") {
+		if ac, dialErr := dialSSHAgent(); dialErr == nil {
 			agentConn = ac
 			agentClient := agent.NewClient(agentConn)
 			authMethods = append(authMethods, ssh.PublicKeysCallback(agentClient.Signers))
+		} else {
+			agentErr = dialErr
 		}
 	}
 	closeAgentConn := func() {
@@ -134,7 +149,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	}
 
 	// Private key authentication
-	if config.AuthMethod != "password" && config.PrivateKeyPath != "" {
+	if !strings.EqualFold(config.AuthMethod, "password") && config.PrivateKeyPath != "" {
 		key, err := os.ReadFile(config.PrivateKeyPath)
 		if err != nil {
 			closeAgentConn()
@@ -143,7 +158,7 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 		config.PrivateKeyData = key
 	}
 
-	if config.AuthMethod != "password" && len(config.PrivateKeyData) > 0 {
+	if !strings.EqualFold(config.AuthMethod, "password") && len(config.PrivateKeyData) > 0 {
 		signer, err := ssh.ParsePrivateKey(config.PrivateKeyData)
 		if err != nil {
 			closeAgentConn()
@@ -223,16 +238,22 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 		}))
 	}
 
+	if len(authMethods) == 0 && agentErr != nil {
+		closeAgentConn()
+		return nil, fmt.Errorf("host %s requires ssh-agent auth, but agent is unavailable: %w", config.Host, agentErr)
+	}
+
 	sshConfig.Auth = authMethods
 
 	var client *ssh.Client
+	var jumpClients []*ssh.Client
 	var err error
 
 	if len(config.SSHJump) > 0 {
-		client, err = cm.dialWithJump(config, sshConfig)
+		client, jumpClients, err = cm.dialWithJump(config, sshConfig)
 	} else {
 		// Establish connection directly
-		address := fmt.Sprintf("%s:%d", config.Host, config.Port)
+		address := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 		client, err = ssh.Dial("tcp", address, sshConfig)
 	}
 
@@ -242,15 +263,16 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	}
 
 	conn := &Connection{
-		host:      config.Host,
-		port:      config.Port,
-		user:      config.User,
-		password:  config.Password,
-		client:    client,
-		config:    sshConfig,
-		agentConn: agentConn,
-		done:      make(chan struct{}),
-		logger:    cm.logger,
+		host:        config.Host,
+		port:        config.Port,
+		user:        config.User,
+		password:    config.Password,
+		client:      client,
+		jumpClients: jumpClients,
+		config:      sshConfig,
+		agentConn:   agentConn,
+		done:        make(chan struct{}),
+		logger:      cm.logger,
 	}
 	conn.startKeepAlive(cm.keepAlive)
 
@@ -258,12 +280,25 @@ func (cm *ConnectionManager) createConnection(config ConnectionConfig) (*Connect
 	return conn, nil
 }
 
-func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *ssh.ClientConfig) (*ssh.Client, error) {
+func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *ssh.ClientConfig) (*ssh.Client, []*ssh.Client, error) {
 	if len(config.SSHJump) == 0 {
-		return nil, fmt.Errorf("no jump hosts provided")
+		return nil, nil, fmt.Errorf("no jump hosts provided")
 	}
 
 	var currentClient *ssh.Client
+	var jumpClients []*ssh.Client
+	closeJumps := func() {
+		for i := len(jumpClients) - 1; i >= 0; i-- {
+			_ = jumpClients[i].Close()
+		}
+	}
+
+	var agentConn net.Conn
+	defer func() {
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+	}()
 
 	for i, jump := range config.SSHJump {
 		jumpSshConfig := &ssh.ClientConfig{
@@ -277,66 +312,94 @@ func (cm *ConnectionManager) dialWithJump(config ConnectionConfig, finalConfig *
 		}
 
 		var jumpAuths []ssh.AuthMethod
+		var agentErr error
+		if jump.UseAgent || strings.EqualFold(jump.AuthMethod, "agent") {
+			if agentConn == nil {
+				agentConn, agentErr = dialSSHAgent()
+			}
+			if agentConn != nil {
+				jumpAuths = append(jumpAuths, ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers))
+			}
+		}
+
 		// If private key is configured, it must load: silently degrading to
 		// password auth would connect with weaker credentials than configured.
-		if jump.PrivateKeyPath != "" {
-			keyData, err := os.ReadFile(jump.PrivateKeyPath)
-			if err != nil {
-				return nil, fmt.Errorf("failed to read jump host private key for %s: %w", jump.Host, err)
+		if !strings.EqualFold(jump.AuthMethod, "password") {
+			if jump.PrivateKeyPath != "" {
+				keyData, err := os.ReadFile(jump.PrivateKeyPath)
+				if err != nil {
+					closeJumps()
+					return nil, nil, fmt.Errorf("failed to read jump host private key for %s: %w", jump.Host, err)
+				}
+				signer, err := ssh.ParsePrivateKey(keyData)
+				if err != nil {
+					closeJumps()
+					return nil, nil, fmt.Errorf("failed to parse jump host private key for %s: %w", jump.Host, err)
+				}
+				jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
+			} else if len(jump.PrivateKeyData) > 0 {
+				signer, err := ssh.ParsePrivateKey(jump.PrivateKeyData)
+				if err != nil {
+					closeJumps()
+					return nil, nil, fmt.Errorf("failed to parse jump host private key data for %s: %w", jump.Host, err)
+				}
+				jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
 			}
-			signer, err := ssh.ParsePrivateKey(keyData)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse jump host private key for %s: %w", jump.Host, err)
-			}
-			jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
-		} else if len(jump.PrivateKeyData) > 0 {
-			signer, err := ssh.ParsePrivateKey(jump.PrivateKeyData)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse jump host private key data for %s: %w", jump.Host, err)
-			}
-			jumpAuths = append(jumpAuths, ssh.PublicKeys(signer))
 		}
 
 		if jump.Password != "" {
 			jumpAuths = append(jumpAuths, ssh.Password(jump.Password))
 		}
+		if len(jumpAuths) == 0 && agentErr != nil {
+			closeJumps()
+			return nil, nil, fmt.Errorf("jump host %s requires ssh-agent auth, but agent is unavailable: %w", jump.Host, agentErr)
+		}
+
 		jumpSshConfig.Auth = jumpAuths
-		jumpAddr := fmt.Sprintf("%s:%d", jump.Host, jump.Port)
+		jumpAddr := net.JoinHostPort(jump.Host, strconv.Itoa(jump.Port))
 
 		if i == 0 {
 			// First jump connects via internet/LAN
 			c, err := ssh.Dial("tcp", jumpAddr, jumpSshConfig)
 			if err != nil {
-				return nil, fmt.Errorf("failed to dial first jump host %s: %w", jump.Host, err)
+				closeJumps()
+				return nil, nil, fmt.Errorf("failed to dial first jump host %s: %w", jump.Host, err)
 			}
 			currentClient = c
 		} else {
 			// Subsequent jumps dial through previous client
 			conn, err := currentClient.Dial("tcp", jumpAddr)
 			if err != nil {
-				return nil, fmt.Errorf("failed to dial intermediate jump host %s: %w", jump.Host, err)
+				closeJumps()
+				return nil, nil, fmt.Errorf("failed to dial intermediate jump host %s: %w", jump.Host, err)
 			}
 
 			c, chans, reqs, err := ssh.NewClientConn(conn, jumpAddr, jumpSshConfig)
 			if err != nil {
-				return nil, fmt.Errorf("failed to create SSH client for jump host %s: %w", jump.Host, err)
+				_ = conn.Close()
+				closeJumps()
+				return nil, nil, fmt.Errorf("failed to create SSH client for jump host %s: %w", jump.Host, err)
 			}
 			currentClient = ssh.NewClient(c, chans, reqs)
 		}
+		jumpClients = append(jumpClients, currentClient)
 	}
 
 	// Finally, dial the actual target through the last jump client
-	targetAddr := fmt.Sprintf("%s:%d", config.Host, config.Port)
+	targetAddr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	finalConn, err := currentClient.Dial("tcp", targetAddr)
 	if err != nil {
-		return nil, fmt.Errorf("failed to dial target host %s through jump hosts: %w", targetAddr, err)
+		closeJumps()
+		return nil, nil, fmt.Errorf("failed to dial target host %s through jump hosts: %w", targetAddr, err)
 	}
 
 	c, chans, reqs, err := ssh.NewClientConn(finalConn, targetAddr, finalConfig)
 	if err != nil {
-		return nil, fmt.Errorf("failed to establish ssh connection for target host %s: %w", targetAddr, err)
+		_ = finalConn.Close()
+		closeJumps()
+		return nil, nil, fmt.Errorf("failed to establish ssh connection for target host %s: %w", targetAddr, err)
 	}
-	return ssh.NewClient(c, chans, reqs), nil
+	return ssh.NewClient(c, chans, reqs), jumpClients, nil
 }
 
 // ExecuteCommand executes a command on the remote host
@@ -866,13 +929,17 @@ func (c *Connection) Close() error {
 		c.agentConn = nil
 	}
 
+	var closeErr error
 	if c.client != nil {
-		err := c.client.Close()
+		closeErr = c.client.Close()
 		c.client = nil
-		return err
 	}
+	for i := len(c.jumpClients) - 1; i >= 0; i-- {
+		_ = c.jumpClients[i].Close()
+	}
+	c.jumpClients = nil
 
-	return nil
+	return closeErr
 }
 
 // startKeepAlive periodically sends the keepalive@openssh.com global request
