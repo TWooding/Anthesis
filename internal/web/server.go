@@ -2242,6 +2242,7 @@ func (s *Server) AddHost(c *gin.Context) {
 		if err := s.executor.CloseConnection(req.ID); err != nil {
 			s.logger.Warn("Failed to close cached connection for updated host", "host_id", req.ID, "error", err)
 		}
+		s.closeDependentJumpConnections(req.ID)
 
 		// Reload inventory from database to reflect changes
 		if err := s.loadDatabaseHostsIntoInventory(); err != nil {
@@ -2356,6 +2357,10 @@ func (s *Server) UpdateHost(c *gin.Context) {
 	if err := s.executor.CloseConnection(id); err != nil {
 		s.logger.Warn("Failed to close cached connection for updated host", "host_id", id, "error", err)
 	}
+	s.closeDependentJumpConnections(id)
+	if updateID != id {
+		s.closeDependentJumpConnections(updateID)
+	}
 
 	// Reload inventory from database to reflect changes
 	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
@@ -2383,6 +2388,7 @@ func (s *Server) DeleteHost(c *gin.Context) {
 	if err := s.executor.CloseConnection(id); err != nil {
 		s.logger.Warn("Failed to close cached connection for deleted host", "host_id", id, "error", err)
 	}
+	s.closeDependentJumpConnections(id)
 
 	// Reload inventory from database to reflect changes
 	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
@@ -2390,6 +2396,22 @@ func (s *Server) DeleteHost(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Host deleted successfully"})
+}
+
+// closeDependentJumpConnections drops pooled connections for hosts that jump
+// through hostID so address or credential edits on the bastion take effect.
+func (s *Server) closeDependentJumpConnections(hostID string) {
+	if s.inventoryManager == nil || hostID == "" {
+		return
+	}
+	for _, h := range s.inventoryManager.GetAllHosts() {
+		for _, hop := range h.SSHJump {
+			if strings.EqualFold(strings.TrimSpace(hop.Host), hostID) {
+				_ = s.executor.CloseConnection(h.ID)
+				break
+			}
+		}
+	}
 }
 
 // getRangeStatus determines the overall status for a group of hosts in a range
@@ -2505,6 +2527,7 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		Metadata      string `json:"metadata"`
 		Tags          string `json:"tags"`
 		ConnectorType string `json:"connector_type"`
+		SSHJump       string `json:"ssh_jump"`
 	}
 
 	if !s.bindJSON(c, &req) {
@@ -2586,6 +2609,12 @@ func (s *Server) AddHostRange(c *gin.Context) {
 		return
 	}
 
+	sshJump, err := sealJumpHosts(s.config.Get().CredentialSecret, req.SSHJump, "")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	created := 0
 	skipped := 0
 	for i := startInt; i <= endInt; i += req.Step {
@@ -2602,9 +2631,9 @@ func (s *Server) AddHostRange(c *gin.Context) {
 			continue
 		}
 
-		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			hostID, hostAddress, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+		_, err = s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			hostID, hostAddress, req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, sshJump)
 		if err != nil {
 			s.logger.Error("Failed to create host in range", "host_id", hostID, "error", err)
 			continue
@@ -2665,6 +2694,7 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		Metadata      string  `json:"metadata"`
 		Tags          string  `json:"tags"`
 		ConnectorType string  `json:"connector_type"`
+		SSHJump       *string `json:"ssh_jump"`
 	}
 
 	if !s.bindJSON(c, &req) {
@@ -2762,6 +2792,13 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		newIDs[formatRangeHostID(prefix, i, newPadLen)] = struct{}{}
 	}
 
+	if req.SSHJump != nil {
+		if _, err := sealJumpHosts(s.config.Get().CredentialSecret, *req.SSHJump, ""); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
 	updated := 0
 	credsCleared := 0
 	for hostID := range newIDs {
@@ -2770,11 +2807,23 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 			s.logger.Error("Failed to load credentials for host in range", "host_id", hostID, "error", credErr)
 			continue
 		}
-		// Range updates don't touch address or ssh_jump, so only port and
-		// connector type can move the target.
 		target := hostTarget{ID: hostID, Port: req.Port, ConnectorType: req.ConnectorType}
+		storedJump := ""
 		if existing != nil {
-			target.Address, target.SSHJump = existing.Target.Address, existing.Target.SSHJump
+			target.Address = existing.Target.Address
+			storedJump = existing.Target.SSHJump
+		}
+		sshJump := storedJump
+		if req.SSHJump != nil {
+			var jumpErr error
+			sshJump, jumpErr = sealJumpHosts(s.config.Get().CredentialSecret, *req.SSHJump, storedJump)
+			if jumpErr != nil {
+				s.logger.Error("Failed to seal jump hosts for host in range", "host_id", hostID, "error", jumpErr)
+				continue
+			}
+			target.SSHJump = *req.SSHJump
+		} else {
+			target.SSHJump = storedJump
 		}
 		creds, credErr := resolveCredentialWriteValues(s.logger, s.config.Get().CredentialSecret, req.Password, req.SudoPassword, existing, target)
 		if credErr != nil {
@@ -2788,8 +2837,8 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 			s.logger.Warn("Failed to close cached connection for host in range", "host_id", hostID, "error", err)
 		}
 
-		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, hostID)
+		result, err := s.db.Exec(`UPDATE hosts SET port = ?, user = ?, ssh_password_enc = ?, sudo_password_enc = ?, key_file = ?, auth_method = ?, groups = ?, metadata = ?, tags = ?, connector_type = ?, ssh_jump = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, sshJump, hostID)
 		if err != nil {
 			s.logger.Error("Failed to update host in range", "host_id", hostID, "error", err)
 			continue
@@ -2797,9 +2846,9 @@ func (s *Server) UpdateHostRange(c *gin.Context) {
 		if rows, _ := result.RowsAffected(); rows > 0 {
 			updated++
 		} else {
-			_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				hostID, "", req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType)
+			_, err := s.db.Exec(`INSERT INTO hosts (id, address, port, user, ssh_password_enc, sudo_password_enc, key_file, auth_method, groups, metadata, tags, connector_type, ssh_jump)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				hostID, "", req.Port, req.User, creds.Password, creds.SudoPassword, req.KeyFile, req.AuthMethod, req.Groups, metadataJSON, tagsJSON, req.ConnectorType, sshJump)
 			if err == nil {
 				updated++
 			}

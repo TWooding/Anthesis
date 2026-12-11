@@ -517,3 +517,86 @@ func TestUpdateHostRange_ChangesRangeBoundaries(t *testing.T) {
 		t.Fatalf("expected updated range definition x-[09..13], got %q", meta["_range_def"])
 	}
 }
+
+func TestHostRange_SavesAndUpdatesSSHJump(t *testing.T) {
+	s := makeTestServer(t)
+	s.config.Get().CredentialSecret = "0123456789abcdef0123456789abcdef"
+
+	addPayload := map[string]interface{}{
+		"prefix":         "jump-",
+		"start":          "1",
+		"end":            "2",
+		"connector_type": "ssh",
+		"auth_method":    "password",
+		"password":       "hostpw",
+		"ssh_jump":       `[{"host":"bastion-1","port":22,"user":"ops","auth_method":"password","password":"jumppw"}]`,
+	}
+	body, _ := json.Marshal(addPayload)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/inventory/range", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	s.AddHostRange(c)
+	if w.Code != 201 {
+		t.Fatalf("expected 201, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var storedJump string
+	if err := s.db.QueryRow("SELECT ssh_jump FROM hosts WHERE id = ?", "jump-1").Scan(&storedJump); err != nil {
+		t.Fatalf("query ssh_jump failed: %v", err)
+	}
+	if !bytes.Contains([]byte(storedJump), []byte("bastion-1")) {
+		t.Fatalf("expected bastion-1 in ssh_jump, got %q", storedJump)
+	}
+	if bytes.Contains([]byte(storedJump), []byte("jumppw")) {
+		t.Fatalf("expected jump password to be encrypted, got %q", storedJump)
+	}
+
+	// Updating without ssh_jump preserves existing ssh_jump and credentials.
+	updKeep := map[string]interface{}{"port": 22, "connector_type": "ssh", "auth_method": "password"}
+	bodyKeep, _ := json.Marshal(updKeep)
+	wKeep := httptest.NewRecorder()
+	cKeep, _ := gin.CreateTestContext(wKeep)
+	cKeep.Params = gin.Params{{Key: "id", Value: "jump-[1..2]"}}
+	cKeep.Request = httptest.NewRequest("PUT", "/api/v1/inventory/range/jump-[1..2]", bytes.NewReader(bodyKeep))
+	cKeep.Request.Header.Set("Content-Type", "application/json")
+	s.UpdateHostRange(cKeep)
+	if wKeep.Code != 200 {
+		t.Fatalf("expected 200, got %d body=%s", wKeep.Code, wKeep.Body.String())
+	}
+	var afterKeep string
+	if err := s.db.QueryRow("SELECT ssh_jump FROM hosts WHERE id = ?", "jump-1").Scan(&afterKeep); err != nil {
+		t.Fatalf("query ssh_jump failed: %v", err)
+	}
+	if afterKeep != storedJump {
+		t.Fatalf("expected ssh_jump preserved, got %q vs %q", afterKeep, storedJump)
+	}
+
+	// Changing ssh_jump updates it and clears stored host password per target binding.
+	updChange := map[string]interface{}{
+		"port":           22,
+		"connector_type": "ssh",
+		"auth_method":    "password",
+		"ssh_jump":       `[{"host":"bastion-2","port":22,"user":"ops","auth_method":"key","key_file":"/keys/b2"}]`,
+	}
+	bodyChange, _ := json.Marshal(updChange)
+	wChange := httptest.NewRecorder()
+	cChange, _ := gin.CreateTestContext(wChange)
+	cChange.Params = gin.Params{{Key: "id", Value: "jump-[1..2]"}}
+	cChange.Request = httptest.NewRequest("PUT", "/api/v1/inventory/range/jump-[1..2]", bytes.NewReader(bodyChange))
+	cChange.Request.Header.Set("Content-Type", "application/json")
+	s.UpdateHostRange(cChange)
+	if wChange.Code != 200 {
+		t.Fatalf("expected 200, got %d body=%s", wChange.Code, wChange.Body.String())
+	}
+	var afterChange, hostPw string
+	if err := s.db.QueryRow("SELECT ssh_jump, ssh_password_enc FROM hosts WHERE id = ?", "jump-1").Scan(&afterChange, &hostPw); err != nil {
+		t.Fatalf("query after change failed: %v", err)
+	}
+	if !bytes.Contains([]byte(afterChange), []byte("bastion-2")) {
+		t.Fatalf("expected bastion-2 in updated ssh_jump, got %q", afterChange)
+	}
+	if hostPw != "" {
+		t.Fatalf("expected stored host password cleared when ssh_jump changed, got %q", hostPw)
+	}
+}
