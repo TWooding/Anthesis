@@ -560,6 +560,24 @@ Import hosts and groups from an uploaded YAML inventory file into the database (
 - `401 Unauthorized` - Authentication required
 - `500 Internal Server Error` - Database error
 
+### Export Inventory
+
+Download a YAML backup (`anthesis/v1` `Inventory`, `metadata.name: inventory-backup`) of all database-managed hosts and groups. All host, sudo, and jump-host passwords are excluded, and internal metadata keys (`_*`) are stripped. The downloaded file can be used directly with `anthesis apply -i` or re-imported via `POST /api/v1/inventory/import`.
+
+**Endpoint:** `GET /api/v1/inventory/export`
+
+**Authentication:** Required (`inventory.export` — granted to `admin` by default; assignable to custom roles)
+
+**Response:**
+- `Content-Type: application/x-yaml; charset=utf-8`
+- `Content-Disposition: attachment; filename="anthesis-inventory-YYYY-MM-DD.yaml"`
+
+**Status Codes:**
+- `200 OK` - YAML backup generated
+- `401 Unauthorized` - Authentication required
+- `403 Forbidden` - Insufficient permissions (`inventory.export`)
+- `500 Internal Server Error` - Database or YAML serialization error
+
 ### Add Host Range
 
 Create a numeric sequence of hosts in the database (up to 1,000 hosts per range).
@@ -596,6 +614,7 @@ Create a numeric sequence of hosts in the database (up to 1,000 hosts per range)
 **Optional Fields:**
 - `step` (integer) - Increment step (default `1`)
 - `port`, `user`, `password`, `sudo_password`, `key_file`, `auth_method`, `groups`, `connector_type`
+- `ssh_jump` (string) - JSON-encoded array of jump host config objects (hop passwords encrypted at rest)
 - `metadata` (string) - JSON object string of key/value metadata
 - `tags` (string) - JSON object string of key/value tags
 
@@ -616,7 +635,7 @@ Create a numeric sequence of hosts in the database (up to 1,000 hosts per range)
 
 ### Update & Delete Host Range
 
-- `PUT /api/v1/inventory/range/:id` — Updates an existing range identified by its range expression (e.g. `staging-server-[01..10]`). Accepts optional `start`, `end`, `step` (prefix cannot change) plus host fields (`port`, `user`, `password`, `sudo_password`, `key_file`, `auth_method`, `groups`, `metadata`, `tags`, `connector_type`). Returns `200 OK` with `{"message": "...", "updated": N}`.
+- `PUT /api/v1/inventory/range/:id` — Updates an existing range identified by its range expression (e.g. `staging-server-[01..10]`). Accepts optional `start`, `end`, `step` (prefix cannot change) plus host fields (`port`, `user`, `password`, `sudo_password`, `key_file`, `auth_method`, `groups`, `metadata`, `tags`, `connector_type`, `ssh_jump`). Omitting `ssh_jump` preserves existing jump hosts; changing it clears stored host passwords unless re-supplied. Returns `200 OK` with `{"message": "...", "updated": N}`.
 - `DELETE /api/v1/inventory/range/:id` — Deletes all database hosts expanded from range `:id`. Returns `200 OK` with `{"message": "...", "deleted": N}`.
 
 ### Inventory Groups
