@@ -37,6 +37,7 @@ type ServerAPI interface {
 	UpdateHostRange(*gin.Context)
 	DeleteHostRange(*gin.Context)
 	ImportInventory(*gin.Context)
+	ExportInventory(*gin.Context)
 	AddInventoryGroup(*gin.Context)
 	UpdateInventoryGroup(*gin.Context)
 	DeleteInventoryGroup(*gin.Context)
@@ -136,6 +137,7 @@ func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, loginRL 
 
 		// Inventory read operations
 		protectedAPI.GET("/inventory", middleware.RequirePermission(models.PermInventoryRead), s.GetInventory)
+		protectedAPI.GET("/inventory/export", middleware.RequirePermission(models.PermInventoryExport), s.ExportInventory)
 
 		// Execution read operations
 		protectedAPI.GET("/executions", middleware.RequirePermission(models.PermExecutionsRead), s.GetExecutions)

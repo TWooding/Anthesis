@@ -1398,6 +1398,206 @@ func (s *Server) ImportInventory(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// ExportInventory exports the database-managed inventory (hosts and groups) as
+// a downloadable anthesis/v1 YAML document. All host, sudo, and jump-host
+// passwords are excluded by construction.
+func (s *Server) ExportInventory(c *gin.Context) {
+	type exportHop struct {
+		Host       string `yaml:"host"`
+		Port       int    `yaml:"port,omitempty"`
+		User       string `yaml:"user,omitempty"`
+		AuthMethod string `yaml:"auth_method,omitempty"`
+		KeyFile    string `yaml:"key_file,omitempty"`
+	}
+	type exportHost struct {
+		ID            string            `yaml:"hostname"`
+		Address       string            `yaml:"address,omitempty"`
+		Port          int               `yaml:"port,omitempty"`
+		User          string            `yaml:"user,omitempty"`
+		KeyFile       string            `yaml:"key_file,omitempty"`
+		AuthMethod    string            `yaml:"auth_method,omitempty"`
+		ConnectorType string            `yaml:"connector_type,omitempty"`
+		SSHJump       []exportHop       `yaml:"ssh_jump,omitempty"`
+		Groups        []string          `yaml:"groups,omitempty"`
+		Metadata      map[string]string `yaml:"metadata,omitempty"`
+		Tags          map[string]string `yaml:"tags,omitempty"`
+	}
+	type exportGroup struct {
+		Selector []string       `yaml:"selector,omitempty"`
+		Vars     map[string]any `yaml:"vars,omitempty"`
+	}
+	type exportInventory struct {
+		APIVersion string                 `yaml:"apiVersion"`
+		Kind       string                 `yaml:"kind"`
+		Metadata   inventory.Metadata     `yaml:"metadata"`
+		Groups     map[string]exportGroup `yaml:"groups,omitempty"`
+		Hosts      []exportHost           `yaml:"hosts,omitempty"`
+	}
+
+	hostRows, err := s.db.Query(`
+		SELECT id, address, port, COALESCE(user, ''), COALESCE(key_file, ''),
+		       COALESCE(auth_method, ''), COALESCE(groups, ''), COALESCE(metadata, ''),
+		       COALESCE(tags, ''), COALESCE(connector_type, ''), COALESCE(ssh_jump, '')
+		FROM hosts
+		ORDER BY id ASC`)
+	if err != nil {
+		s.logger.Error("Failed to query hosts for export", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to export inventory"})
+		return
+	}
+
+	var hosts []exportHost
+	for hostRows.Next() {
+		var (
+			id, address, user, keyFile, authMethod, groupsStr string
+			metadataStr, tagsStr, connectorType, sshJumpStr   string
+			port                                              int
+		)
+		if err := hostRows.Scan(&id, &address, &port, &user, &keyFile, &authMethod, &groupsStr, &metadataStr, &tagsStr, &connectorType, &sshJumpStr); err != nil {
+			hostRows.Close()
+			s.logger.Error("Failed to scan host for export", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to export inventory"})
+			return
+		}
+
+		eh := exportHost{
+			ID:            id,
+			Address:       address,
+			Port:          port,
+			User:          user,
+			KeyFile:       keyFile,
+			AuthMethod:    authMethod,
+			ConnectorType: connectorType,
+		}
+
+		if groupsStr != "" {
+			for _, g := range strings.Split(groupsStr, ",") {
+				if g = strings.TrimSpace(g); g != "" {
+					eh.Groups = append(eh.Groups, g)
+				}
+			}
+		}
+
+		if metadataStr != "" {
+			var meta map[string]string
+			if err := json.Unmarshal([]byte(metadataStr), &meta); err == nil {
+				for k := range meta {
+					if strings.HasPrefix(k, "_") {
+						delete(meta, k)
+					}
+				}
+				if len(meta) > 0 {
+					eh.Metadata = meta
+				}
+			}
+		}
+
+		if tagsStr != "" {
+			var tags map[string]string
+			if err := json.Unmarshal([]byte(tagsStr), &tags); err == nil && len(tags) > 0 {
+				eh.Tags = tags
+			}
+		}
+
+		if sshJumpStr != "" {
+			var hops []inventory.SSHHop
+			if err := json.Unmarshal([]byte(sshJumpStr), &hops); err == nil && len(hops) > 0 {
+				eh.SSHJump = make([]exportHop, 0, len(hops))
+				for _, hop := range hops {
+					eh.SSHJump = append(eh.SSHJump, exportHop{
+						Host:       hop.Host,
+						Port:       hop.Port,
+						User:       hop.User,
+						AuthMethod: hop.AuthMethod,
+						KeyFile:    hop.KeyFile,
+					})
+				}
+			}
+		}
+
+		hosts = append(hosts, eh)
+	}
+	if err := hostRows.Err(); err != nil {
+		hostRows.Close()
+		s.logger.Error("Failed to iterate hosts for export", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to export inventory"})
+		return
+	}
+	// Close hostRows before querying inventory_groups (single-connection SQLite pool).
+	hostRows.Close()
+
+	groupRows, err := s.db.Query(`
+		SELECT name, COALESCE(selector, ''), COALESCE(vars, '')
+		FROM inventory_groups
+		ORDER BY name ASC`)
+	if err != nil {
+		s.logger.Error("Failed to query inventory groups for export", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to export inventory"})
+		return
+	}
+
+	groups := make(map[string]exportGroup)
+	for groupRows.Next() {
+		var name, selectorStr, varsStr string
+		if err := groupRows.Scan(&name, &selectorStr, &varsStr); err != nil {
+			groupRows.Close()
+			s.logger.Error("Failed to scan inventory group for export", "error", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to export inventory"})
+			return
+		}
+		eg := exportGroup{}
+		if selectorStr != "" {
+			var sel []string
+			if err := json.Unmarshal([]byte(selectorStr), &sel); err == nil && len(sel) > 0 {
+				eg.Selector = sel
+			}
+		}
+		if varsStr != "" {
+			var vars map[string]any
+			if err := json.Unmarshal([]byte(varsStr), &vars); err == nil && len(vars) > 0 {
+				eg.Vars = vars
+			}
+		}
+		groups[name] = eg
+	}
+	if err := groupRows.Err(); err != nil {
+		groupRows.Close()
+		s.logger.Error("Failed to iterate inventory groups for export", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to export inventory"})
+		return
+	}
+	groupRows.Close()
+
+	doc := exportInventory{
+		APIVersion: "anthesis/v1",
+		Kind:       "Inventory",
+		Metadata: inventory.Metadata{
+			Name:        "inventory-backup",
+			Description: "Backup of Anthesis inventory hosts and groups (passwords excluded)",
+			Version:     "1.0.0",
+		},
+		Hosts: hosts,
+	}
+	if len(groups) > 0 {
+		doc.Groups = groups
+	}
+
+	rawYAML, err := yaml.Marshal(doc)
+	if err != nil {
+		s.logger.Error("Failed to marshal inventory YAML", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate inventory YAML"})
+		return
+	}
+
+	now := time.Now().UTC()
+	header := fmt.Sprintf("# Anthesis Inventory Backup — hosts and groups only (passwords excluded)\n# Generated: %s\n", now.Format(time.RFC3339))
+	payload := append([]byte(header), rawYAML...)
+
+	filename := fmt.Sprintf("anthesis-inventory-%s.yaml", now.Format("2006-01-02"))
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Data(http.StatusOK, "application/x-yaml; charset=utf-8", payload)
+}
+
 // getPlaybook retrieves a single playbook
 func (s *Server) GetPlaybook(c *gin.Context) {
 	id := c.Param("id")
