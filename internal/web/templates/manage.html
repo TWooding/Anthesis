@@ -614,14 +614,21 @@
                 <!-- Playbooks will be loaded here -->
             </div>
             {{else if eq .Title "Inventory Management"}}
-            {{if .CanWriteInventory}}
+            {{if or .CanWriteInventory .CanExportInventory}}
             <div class="page-toolbar">
+                {{if .CanWriteInventory}}
                 <button class="btn" style="background-color: #6f42c1;" onclick="showAddGroupModal()">+ Group</button>
                 <button class="btn" onclick="showAddHostModal()">+ Host</button>
                 <button class="btn" style="background-color: #17a2b8;" onclick="showAddHostRangeModal()">+
                     Range</button>
                 <button class="btn" style="background-color: #28a745;" onclick="showImportInventoryModal()">Import
                     YAML</button>
+                {{end}}
+                {{if .CanExportInventory}}
+                <a class="btn" style="background-color: #495057; text-decoration: none;"
+                    href="/api/v1/inventory/export"
+                    title="Download a YAML backup of database-managed hosts and groups (passwords excluded)">Export YAML</a>
+                {{end}}
             </div>
             {{end}}
 
