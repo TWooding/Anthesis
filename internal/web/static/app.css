@@ -904,8 +904,8 @@ code {
 }
 
 .code-gutter {
-  width: 40px;
-  padding: 0.5rem 0.4rem;
+  width: 44px;
+  padding: 0.5rem 0;
   background: var(--surface-subtle);
   border-right: 1px solid var(--border);
   color: var(--text-muted);
@@ -916,6 +916,128 @@ code {
   user-select: none;
   overflow: hidden;
   white-space: pre;
+}
+
+.gutter-line {
+  padding: 0 0.45rem;
+}
+
+.gutter-line-error {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-weight: 700;
+}
+
+.gutter-line-warning {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  font-weight: 600;
+}
+
+.code-editor-invalid {
+  border-color: var(--danger);
+}
+
+.code-editor-valid {
+  border-color: var(--success);
+}
+
+.code-editor-warning {
+  border-color: var(--warning);
+}
+
+.editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.editor-header .form-label {
+  margin-bottom: 0;
+}
+
+.validation-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.diagnostics-panel {
+  margin-top: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.diagnostic-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.diagnostic-item:last-child {
+  border-bottom: none;
+}
+
+.diagnostic-item:hover {
+  background: var(--surface-subtle);
+}
+
+.diagnostic-item-error {
+  border-left: 3px solid var(--danger);
+}
+
+.diagnostic-item-warning {
+  border-left: 3px solid var(--warning);
+}
+
+.diagnostic-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.diagnostic-loc {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.diagnostic-msg {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.diagnostic-help {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+  margin-left: 0.25rem;
+}
+
+.diagnostic-fix {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  padding: 0.35rem 0.5rem;
+  border-radius: 4px;
+  margin: 0.2rem 0 0 0;
+  white-space: pre-wrap;
+  max-height: 96px;
+  overflow: auto;
 }
 
 .code-textarea {

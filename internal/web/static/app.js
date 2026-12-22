@@ -171,23 +171,58 @@
     }
   }
 
-  function updateLineNumbers(textareaId, gutterId) {
+  function serializeLineMarkers(lineMarkers) {
+    if (!lineMarkers) return '';
+    const errs = lineMarkers.errors ? Array.from(lineMarkers.errors).sort((a, b) => a - b).join(',') : '';
+    const warns = lineMarkers.warnings ? Array.from(lineMarkers.warnings).sort((a, b) => a - b).join(',') : '';
+    if (!errs && !warns) return '';
+    return errs + '|' + warns;
+  }
+
+  function updateLineNumbers(textareaId, gutterId, lineMarkers) {
     const textarea = document.getElementById(textareaId);
     const gutter = document.getElementById(gutterId);
     if (!textarea || !gutter) return;
-    const count = textarea.value.split('\n').length;
-    gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n');
+
+    const val = textarea.value;
+    let count = 1;
+    for (let i = 0; i < val.length; i++) {
+      if (val.charCodeAt(i) === 10) count++;
+    }
+
+    const markerSig = serializeLineMarkers(lineMarkers);
+    const renderKey = count + ':' + markerSig;
+    if (gutter.dataset.renderKey !== renderKey) {
+      gutter.dataset.renderKey = renderKey;
+      if (markerSig) {
+        const errs = lineMarkers.errors || new Set();
+        const warns = lineMarkers.warnings || new Set();
+        const lines = new Array(count);
+        for (let i = 1; i <= count; i++) {
+          let cls = 'gutter-line';
+          if (errs.has(i)) cls += ' gutter-line-error';
+          else if (warns.has(i)) cls += ' gutter-line-warning';
+          lines[i - 1] = '<div class="' + cls + '">' + i + '</div>';
+        }
+        gutter.innerHTML = lines.join('');
+      } else {
+        gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n');
+      }
+    }
     gutter.scrollTop = textarea.scrollTop;
   }
 
-  function initCodeEditor(textareaId, gutterId) {
+  function initCodeEditor(textareaId, gutterId, opts) {
     const textarea = document.getElementById(textareaId);
     const gutter = document.getElementById(gutterId);
     if (!textarea || !gutter) return;
     const sync = () => {
       gutter.scrollTop = textarea.scrollTop;
     };
-    textarea.addEventListener('input', () => updateLineNumbers(textareaId, gutterId));
+    const manageInput = !(opts && opts.manageInput === false);
+    if (manageInput) {
+      textarea.addEventListener('input', () => updateLineNumbers(textareaId, gutterId));
+    }
     textarea.addEventListener('scroll', sync);
     updateLineNumbers(textareaId, gutterId);
   }

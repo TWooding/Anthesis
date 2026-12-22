@@ -8,6 +8,11 @@
   const canExecute = root.dataset.canExecute === 'true';
   let editingId = null;
   let searchTimer = null;
+  let validateTimer = null;
+  let validateSeq = 0;
+  let validateController = null;
+  let lastValidatedContent = null;
+  let lastLineMarkers = { errors: new Set(), warnings: new Set() };
 
   const DEFAULT_YAML = [
     'apiVersion: anthesis/v1',
@@ -115,6 +120,185 @@
     }
   }
 
+  function jumpToEditorLocation(line, col) {
+    const textarea = document.getElementById('playbook-content');
+    if (!textarea) return;
+    const targetLine = Math.max(1, Number(line) || 1);
+    const targetCol = Math.max(1, Number(col) || 1);
+    const lines = textarea.value.split('\n');
+    let offset = 0;
+    for (let i = 0; i < targetLine - 1 && i < lines.length; i++) {
+      offset += lines[i].length + 1;
+    }
+    const lineText = lines[Math.min(targetLine - 1, lines.length - 1)] || '';
+    const pos = offset + Math.min(targetCol - 1, lineText.length);
+    textarea.focus();
+    textarea.setSelectionRange(pos, pos);
+    const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 18.75;
+    textarea.scrollTop = Math.max(0, (targetLine - 3) * lineHeight);
+    const gutter = document.getElementById('playbook-gutter');
+    if (gutter) gutter.scrollTop = textarea.scrollTop;
+  }
+
+  function resetValidationUI() {
+    clearTimeout(validateTimer);
+    if (validateController) {
+      validateController.abort();
+      validateController = null;
+    }
+    validateSeq++;
+    lastValidatedContent = null;
+    lastLineMarkers = { errors: new Set(), warnings: new Set() };
+    const statusEl = document.getElementById('playbook-validation-status');
+    const panelEl = document.getElementById('playbook-diagnostics');
+    const wrapEl = document.getElementById('playbook-editor-wrap');
+    if (statusEl) statusEl.innerHTML = '';
+    if (panelEl) {
+      panelEl.innerHTML = '';
+      panelEl.hidden = true;
+    }
+    if (wrapEl) {
+      wrapEl.classList.remove('code-editor-invalid', 'code-editor-valid', 'code-editor-warning');
+    }
+  }
+
+  function renderValidationResult(result) {
+    const statusEl = document.getElementById('playbook-validation-status');
+    const panelEl = document.getElementById('playbook-diagnostics');
+    const wrapEl = document.getElementById('playbook-editor-wrap');
+    if (!statusEl || !panelEl || !wrapEl) return;
+
+    const errors = Array.isArray(result.diagnostics) ? result.diagnostics : [];
+    const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+    const summary = result.summary || {};
+
+    const errLines = new Set();
+    const warnLines = new Set();
+    errors.forEach((d) => {
+      if (d.location && d.location.Line > 0) errLines.add(d.location.Line);
+    });
+    warnings.forEach((d) => {
+      if (d.location && d.location.Line > 0) warnLines.add(d.location.Line);
+    });
+    lastLineMarkers = { errors: errLines, warnings: warnLines };
+    App.updateLineNumbers('playbook-content', 'playbook-gutter', lastLineMarkers);
+
+    wrapEl.classList.remove('code-editor-invalid', 'code-editor-valid', 'code-editor-warning');
+    if (errors.length > 0) {
+      wrapEl.classList.add('code-editor-invalid');
+      statusEl.innerHTML = '<span class="badge badge-danger">' + errors.length + ' error' + (errors.length === 1 ? '' : 's') + '</span>' +
+        (warnings.length > 0 ? '<span class="badge badge-warning">' + warnings.length + ' warning' + (warnings.length === 1 ? '' : 's') + '</span>' : '');
+    } else if (warnings.length > 0) {
+      wrapEl.classList.add('code-editor-warning');
+      const stepsNote = typeof summary.steps === 'number' ? ' · ' + summary.steps + ' step' + (summary.steps === 1 ? '' : 's') : '';
+      statusEl.innerHTML = '<span class="badge badge-warning">' + warnings.length + ' warning' + (warnings.length === 1 ? '' : 's') + '</span>' +
+        '<span>Syntax valid' + App.escapeHtml(stepsNote) + '</span>';
+    } else {
+      wrapEl.classList.add('code-editor-valid');
+      const parts = [];
+      if (typeof summary.steps === 'number') parts.push(summary.steps + ' step' + (summary.steps === 1 ? '' : 's'));
+      if (typeof summary.resolved_hosts === 'number') parts.push(summary.resolved_hosts + ' host' + (summary.resolved_hosts === 1 ? '' : 's'));
+      statusEl.innerHTML = '<span class="badge badge-success">Valid</span>' +
+        (parts.length ? '<span>' + App.escapeHtml(parts.join(' · ')) + '</span>' : '');
+    }
+
+    const items = [
+      ...errors.map((d) => ({ kind: 'error', data: d })),
+      ...warnings.map((d) => ({ kind: 'warning', data: d }))
+    ];
+
+    if (items.length === 0) {
+      panelEl.innerHTML = '';
+      panelEl.hidden = true;
+      return;
+    }
+
+    panelEl.innerHTML = items.map(({ kind, data }) => {
+      const loc = data.location || {};
+      const line = loc.Line || 1;
+      const col = loc.Column || 1;
+      const badgeCls = kind === 'error' ? 'badge-danger' : 'badge-warning';
+      const itemCls = kind === 'error' ? 'diagnostic-item-error' : 'diagnostic-item-warning';
+      const code = data.code ? App.escapeHtml(data.code) : (kind === 'error' ? 'ERR' : 'WARN');
+
+      let extra = '';
+      if (Array.isArray(data.notes) && data.notes.length > 0) {
+        extra += '<div class="diagnostic-help">' + App.escapeHtml(data.notes.join(' — ')) + '</div>';
+      }
+      if (data.help) {
+        extra += '<div class="diagnostic-help">' + App.escapeHtml(data.help) + '</div>';
+      }
+      if (Array.isArray(data.suggested_fixes) && data.suggested_fixes.length > 0) {
+        extra += '<pre class="diagnostic-fix">' + App.escapeHtml(data.suggested_fixes.join('\n')) + '</pre>';
+      }
+
+      return '<div class="diagnostic-item ' + itemCls + '" data-line="' + line + '" data-col="' + col + '" title="Click to jump to line ' + line + '">' +
+        '<div class="diagnostic-head">' +
+          '<span class="badge ' + badgeCls + '">' + code + '</span>' +
+          '<span class="diagnostic-loc">Ln ' + line + ', Col ' + col + '</span>' +
+          '<span class="diagnostic-msg">' + App.escapeHtml(data.message || 'Validation error') + '</span>' +
+        '</div>' +
+        extra +
+      '</div>';
+    }).join('');
+    panelEl.hidden = false;
+  }
+
+  async function validateEditorContent() {
+    const textarea = document.getElementById('playbook-content');
+    const statusEl = document.getElementById('playbook-validation-status');
+    if (!textarea) return;
+    const content = textarea.value;
+    if (!content.trim()) {
+      resetValidationUI();
+      App.updateLineNumbers('playbook-content', 'playbook-gutter');
+      return;
+    }
+    if (content === lastValidatedContent) {
+      return;
+    }
+    if (validateController) {
+      validateController.abort();
+    }
+    const controller = new AbortController();
+    validateController = controller;
+    const seq = ++validateSeq;
+    if (statusEl) {
+      statusEl.innerHTML = '<span>Checking syntax…</span>';
+    }
+    try {
+      const res = await App.api('/api/v1/playbooks/validate', {
+        method: 'POST',
+        json: { content: content },
+        signal: controller.signal
+      });
+      if (seq !== validateSeq) return;
+      validateController = null;
+      lastValidatedContent = content;
+      renderValidationResult(res);
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (seq !== validateSeq) return;
+      validateController = null;
+      if (statusEl) {
+        statusEl.innerHTML = '<span class="badge badge-warning">Validation unavailable</span>';
+      }
+    }
+  }
+
+  function scheduleValidation(immediate) {
+    clearTimeout(validateTimer);
+    if (validateController) {
+      validateController.abort();
+      validateController = null;
+    }
+    if (immediate) {
+      validateEditorContent();
+      return;
+    }
+    validateTimer = setTimeout(validateEditorContent, 350);
+  }
+
   function openCreateModal() {
     editingId = null;
     document.getElementById('playbook-modal-title').textContent = 'Create Playbook';
@@ -122,8 +306,10 @@
     document.getElementById('playbook-visibility').value = 'private';
     document.getElementById('playbook-content').value = DEFAULT_YAML;
     updateSharedVisibility();
+    resetValidationUI();
     App.openModal('playbook-modal');
     App.updateLineNumbers('playbook-content', 'playbook-gutter');
+    scheduleValidation(true);
   }
 
   async function openEditModal(id) {
@@ -138,8 +324,10 @@
       document.getElementById('playbook-shared-roles').value = Array.isArray(pb.shared_roles) ? pb.shared_roles.join(', ') : '';
       document.getElementById('playbook-content').value = pb.content || '';
       updateSharedVisibility();
+      resetValidationUI();
       App.openModal('playbook-modal');
       App.updateLineNumbers('playbook-content', 'playbook-gutter');
+      scheduleValidation(true);
     } catch (err) {
       App.toast(err.message, 'error');
     }
@@ -260,7 +448,24 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    App.initCodeEditor('playbook-content', 'playbook-gutter');
+    App.initCodeEditor('playbook-content', 'playbook-gutter', { manageInput: false });
+
+    const contentArea = document.getElementById('playbook-content');
+    if (contentArea) {
+      contentArea.addEventListener('input', () => {
+        App.updateLineNumbers('playbook-content', 'playbook-gutter', lastLineMarkers);
+        scheduleValidation(false);
+      });
+    }
+
+    const diagPanel = document.getElementById('playbook-diagnostics');
+    if (diagPanel) {
+      diagPanel.addEventListener('click', (e) => {
+        const item = e.target.closest('.diagnostic-item');
+        if (!item) return;
+        jumpToEditorLocation(item.dataset.line, item.dataset.col);
+      });
+    }
 
     const createBtn = document.getElementById('btn-create-playbook');
     if (createBtn) createBtn.addEventListener('click', openCreateModal);
