@@ -255,6 +255,105 @@ func (s *Server) handleDiagnosticError(err error) gin.H {
 	return gin.H{"error": err.Error()}
 }
 
+func (s *Server) parsePlaybookForWeb(data []byte) (*playbook.Playbook, error) {
+	opts := playbook.ParseOptions{
+		SourceName:       "playbook.yaml",
+		AllowFileImports: false,
+	}
+	if s.executor != nil {
+		opts.Registry = s.executor.Registry()
+	}
+	res := playbook.ParseBytes(data, opts)
+	if err := res.FirstError(); err != nil {
+		return nil, err
+	}
+	return res.Playbook, nil
+}
+
+// maxPlaybookValidateBytes matches ImportPlaybook's 1MB ceiling so repeated
+// live-editor requests cannot trigger unbounded YAML parsing work.
+const maxPlaybookValidateBytes = 1 << 20
+
+// ValidatePlaybook parses and validates Anthesis playbook YAML for the live web
+// editor, returning all syntax, schema, macro, module, dependency, and target
+// diagnostics in one response.
+func (s *Server) ValidatePlaybook(c *gin.Context) {
+	// Defense-in-depth permission check (route also enforces APIAuthRequired +
+	// RequirePermission(PermPlaybookWrite) + CSRF).
+	role := s.currentRole(c)
+	if !models.RoleHasPermission(role, models.PermPlaybookWrite) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: insufficient permissions"})
+		return
+	}
+
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if len(req.Content) > maxPlaybookValidateBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Playbook content too large. Maximum size is 1MB."})
+		return
+	}
+
+	opts := playbook.ParseOptions{
+		SourceName:       "playbook.yaml",
+		AllowFileImports: false,
+	}
+	if s.executor != nil {
+		opts.Registry = s.executor.Registry()
+	}
+
+	res := playbook.ParseBytes([]byte(req.Content), opts)
+
+	diagnostics := make([]diagnostic.DiagnosticData, 0, len(res.Diagnostics))
+	for _, d := range res.Diagnostics {
+		diagnostics = append(diagnostics, d.ToStructuredData())
+	}
+
+	warnings := make([]diagnostic.DiagnosticData, 0, len(res.Warnings))
+	for _, w := range res.Warnings {
+		warnings = append(warnings, w.ToStructuredData())
+	}
+
+	summary := gin.H{}
+	if res.Playbook != nil {
+		summary["name"] = res.Playbook.Metadata.Name
+		summary["version"] = res.Playbook.Metadata.Version
+		summary["steps"] = len(res.Playbook.Steps)
+		summary["targets"] = len(res.Playbook.Targets)
+
+		// Only resolve against inventory (which suggests available groups/hosts
+		// on mismatch) if the caller is permitted to read inventory.
+		// Reuse the in-memory inventoryManager (kept synced on startup and on
+		// every host mutation) instead of re-querying SQLite on every edit check.
+		if models.RoleHasPermission(role, models.PermInventoryRead) && s.inventoryManager != nil {
+			resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, s.config.Get().DisallowLocal)
+			hosts, err := resolver.Resolve(res.Playbook)
+			if err != nil {
+				if diag, ok := diagnostic.As(err); ok {
+					diag.Severity = diagnostic.SeverityWarning
+					warnings = append(warnings, diag.ToStructuredData())
+				} else {
+					w := diagnostic.NewWarning(diagnostic.ErrCodePlaybookInvalidTargets, err.Error())
+					warnings = append(warnings, w.ToStructuredData())
+				}
+			} else {
+				summary["resolved_hosts"] = len(hosts)
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"valid":       len(diagnostics) == 0,
+		"diagnostics": diagnostics,
+		"warnings":    warnings,
+		"summary":     summary,
+	})
+}
+
 // pageContext builds a gin.H with standard fields (Role, IsAdmin, and all
 // permission booleans) for any page template. Extra key/values can be passed
 // in via the pairs vararg (key string, value any, key string, value any, …).
@@ -1003,8 +1102,8 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 		return
 	}
 
-	// Validate YAML content
-	pb, err := playbook.LoadFromBytes([]byte(req.Content))
+	// Validate YAML content (syntax, schema, macros, and static module checks)
+	pb, err := s.parsePlaybookForWeb([]byte(req.Content))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
@@ -1117,7 +1216,7 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	content := string(data)
 
 	// Validate YAML content by parsing it as a playbook
-	pb, err := playbook.LoadFromBytes(data)
+	pb, err := s.parsePlaybookForWeb(data)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
@@ -1737,8 +1836,8 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 		return
 	}
 
-	// Validate YAML content
-	pb, err := playbook.LoadFromBytes([]byte(req.Content))
+	// Validate YAML content (syntax, schema, macros, and static module checks)
+	pb, err := s.parsePlaybookForWeb([]byte(req.Content))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return

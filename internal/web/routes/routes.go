@@ -29,6 +29,7 @@ type ServerAPI interface {
 	UpdatePlaybook(*gin.Context)
 	DeletePlaybook(*gin.Context)
 	ImportPlaybook(*gin.Context)
+	ValidatePlaybook(*gin.Context)
 	ExecutePlaybook(*gin.Context)
 	PlanPlaybook(*gin.Context)
 	ManagePlaybooks(*gin.Context)
@@ -158,6 +159,7 @@ func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, staticFS
 		// Playbook write operations (admin + operator)
 		protectedAPI.POST("/playbooks", middleware.RequirePermission(models.PermPlaybookWrite), s.CreatePlaybook)
 		protectedAPI.POST("/playbooks/import", middleware.RequirePermission(models.PermPlaybookWrite), s.ImportPlaybook)
+		protectedAPI.POST("/playbooks/validate", middleware.RequirePermission(models.PermPlaybookWrite), s.ValidatePlaybook)
 		protectedAPI.PUT("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.UpdatePlaybook)
 		protectedAPI.DELETE("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.DeletePlaybook)
 
