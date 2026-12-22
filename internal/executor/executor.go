@@ -183,6 +183,11 @@ func (e *Executor) CloseConnection(hostID string) error {
 	return errors.Join(errs...)
 }
 
+// Registry returns the module registry used by this executor.
+func (e *Executor) Registry() *module.Registry {
+	return e.registry
+}
+
 // RedactString masks registered secret values. The container binds the
 // modules' RedactingLogger to this so every log line is safe by construction.
 func (e *Executor) RedactString(s string) string {
