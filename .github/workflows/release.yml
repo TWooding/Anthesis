@@ -1,0 +1,292 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional tag name to publish a GitHub Release (leave empty to only upload workflow artifacts)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "0"
+  VERSION_PKG: github.com/twooding/anthesis/internal/version.Version
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Test & Vet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
+
+  package-windows:
+    name: Build & Package (Windows)
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RAW="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            RAW="${INPUT_TAG}"
+          else
+            RAW="v0.0.0-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+          fi
+          TAG="${RAW#v}"
+          echo "tag=v${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & archive Windows binaries (amd64 + arm64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ldflags = "-s -w -X $env:VERSION_PKG=$tag"
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+
+          foreach ($arch in @("amd64", "arm64")) {
+            $bundleName = "anthesis-$version-windows-$arch"
+            $bundleDir = "release-assets/_tmp_windows_$arch/$bundleName"
+            New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+
+            $env:GOOS = "windows"
+            $env:GOARCH = $arch
+            go build -trimpath -ldflags="$ldflags" -o "$bundleDir/anthesis.exe" ./cmd/anthesis
+            if ($LASTEXITCODE -ne 0) { throw "go build failed for windows/$arch" }
+
+            if ($arch -eq "amd64") {
+              $out = & "$bundleDir/anthesis.exe" --version
+              if ($LASTEXITCODE -ne 0) { throw "anthesis --version failed" }
+              Write-Host "Verified binary: $out"
+            }
+
+            Copy-Item "LICENSE", "README.md" $bundleDir
+            Compress-Archive -Path $bundleDir -DestinationPath "release-assets/$bundleName.zip" -Force
+          }
+
+          Remove-Item -Recurse -Force "release-assets/_tmp_windows_*"
+          Get-ChildItem "release-assets"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: anthesis-windows
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  package-macos:
+    name: Build & Package (macOS)
+    needs: check
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RAW="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            RAW="${INPUT_TAG}"
+          else
+            RAW="v0.0.0-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+          fi
+          TAG="${RAW#v}"
+          echo "tag=v${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & archive macOS binaries (amd64 + arm64)
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          LDFLAGS="-s -w -X ${VERSION_PKG}=${TAG}"
+          mkdir -p release-assets
+
+          for arch in amd64 arm64; do
+            BUNDLE_NAME="anthesis-${VERSION}-darwin-${arch}"
+            BUNDLE_DIR="release-assets/${BUNDLE_NAME}"
+            mkdir -p "$BUNDLE_DIR"
+
+            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$BUNDLE_DIR/anthesis" ./cmd/anthesis
+            chmod +x "$BUNDLE_DIR/anthesis"
+
+            if [[ "$arch" == "arm64" ]]; then
+              "$BUNDLE_DIR/anthesis" --version
+            fi
+
+            cp LICENSE README.md "$BUNDLE_DIR/"
+            tar -C release-assets -czf "release-assets/${BUNDLE_NAME}.tar.gz" "$BUNDLE_NAME"
+            rm -rf "$BUNDLE_DIR"
+          done
+
+          ls -la release-assets/
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: anthesis-macos
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  package-linux:
+    name: Build & Package (Linux)
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RAW="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            RAW="${INPUT_TAG}"
+          else
+            RAW="v0.0.0-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+          fi
+          TAG="${RAW#v}"
+          echo "tag=v${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & archive Linux binaries (amd64 + arm64)
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          LDFLAGS="-s -w -X ${VERSION_PKG}=${TAG}"
+          mkdir -p release-assets
+
+          for arch in amd64 arm64; do
+            BUNDLE_NAME="anthesis-${VERSION}-linux-${arch}"
+            BUNDLE_DIR="release-assets/${BUNDLE_NAME}"
+            mkdir -p "$BUNDLE_DIR/deploy/systemd" "$BUNDLE_DIR/scripts"
+
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$BUNDLE_DIR/anthesis" ./cmd/anthesis
+            chmod +x "$BUNDLE_DIR/anthesis"
+
+            if [[ "$arch" == "amd64" ]]; then
+              "$BUNDLE_DIR/anthesis" --version
+            fi
+
+            cp LICENSE README.md "$BUNDLE_DIR/"
+            cp deploy/systemd/anthesis.service "$BUNDLE_DIR/deploy/systemd/"
+            cp scripts/install-systemd.sh "$BUNDLE_DIR/scripts/"
+            chmod +x "$BUNDLE_DIR/scripts/install-systemd.sh"
+
+            tar -C release-assets -czf "release-assets/${BUNDLE_NAME}.tar.gz" "$BUNDLE_NAME"
+            rm -rf "$BUNDLE_DIR"
+          done
+
+          ls -la release-assets/
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: anthesis-linux
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [package-windows, package-macos, package-linux]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release-assets/*
+          body: |
+            ## Downloads
+
+            - **Linux (`amd64` & `arm64`):** Download `anthesis-*-linux-<arch>.tar.gz` (includes the `anthesis` binary plus `deploy/systemd/anthesis.service` and `scripts/install-systemd.sh`).
+            - **macOS (`amd64` & `arm64`):** Download `anthesis-*-darwin-<arch>.tar.gz`.
+            - **Windows (`amd64` & `arm64`):** Download `anthesis-*-windows-<arch>.zip`.
+            - **Docker:** Multi-arch (`linux/amd64`, `linux/arm64`) images are published separately to `ghcr.io/twooding/anthesis` by the Docker Image workflow.
+
+            Verify downloads against `SHA256SUMS.txt`.
+
+            > **Note on unsigned builds:** Binaries are currently unsigned. On Windows, SmartScreen may prompt "Windows protected your PC" (click *More info → Run anyway*). On macOS, Gatekeeper may block unsigned binaries (remove quarantine with `xattr -d com.apple.quarantine ./anthesis`).
