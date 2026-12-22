@@ -10,12 +10,15 @@ type Severity int
 
 const (
 	SeverityError Severity = iota
+	SeverityWarning
 )
 
 func (s Severity) String() string {
 	switch s {
 	case SeverityError:
 		return "error"
+	case SeverityWarning:
+		return "warning"
 	default:
 		return "unknown"
 	}
@@ -69,6 +72,16 @@ func NewError(code, message string) *Diagnostic {
 	return &Diagnostic{
 		Code:     code,
 		Severity: SeverityError,
+		Message:  message,
+		Notes:    []string{},
+	}
+}
+
+// NewWarning creates a new warning diagnostic
+func NewWarning(code, message string) *Diagnostic {
+	return &Diagnostic{
+		Code:     code,
+		Severity: SeverityWarning,
 		Message:  message,
 		Notes:    []string{},
 	}
@@ -176,6 +189,8 @@ func (d *Diagnostic) RenderWithVerbose(useColor bool, verbose bool) string {
 		switch d.Severity {
 		case SeverityError:
 			return color(ColorRed)
+		case SeverityWarning:
+			return color(ColorYellow)
 		default:
 			return color(ColorWhite)
 		}

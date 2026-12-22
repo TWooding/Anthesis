@@ -1,10 +1,8 @@
 package playbook
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,117 +112,15 @@ func LoadFromBytes(data []byte) (*Playbook, error) {
 }
 
 func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets bool, allowFileImports bool) (*Playbook, error) {
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	source := string(data)
-	invalidKind := ""
-
-	// Loop through documents to find the Playbook
-	for {
-		var doc any
-		if err := decoder.Decode(&doc); err != nil {
-			if err == io.EOF {
-				break
-			}
-			_, line, col := extractYamlErrorInfo(err)
-			return nil, diagnostic.PlaybookParseError(sourceName, line, col, err, source)
-		}
-
-		docMap, ok := doc.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		kind, hasKind := docMap["kind"].(string)
-		if hasKind {
-			switch kind {
-			case "Playbook":
-				// Continue below and parse this document.
-			case "Inventory":
-				// Skip inventory documents in mixed YAML files.
-				continue
-			default:
-				if invalidKind == "" {
-					invalidKind = kind
-				}
-				continue
-			}
-		} else {
-			if _, ok := docMap["metadata"]; !ok {
-				continue
-			}
-			if _, ok := docMap["targets"]; !ok {
-				if !allowMissingTargets {
-					continue
-				}
-			}
-			if _, ok := docMap["steps"]; !ok {
-				continue
-			}
-		}
-
-		// Found a playbook candidate, decode with strict field checking.
-		docBytes, err := yaml.Marshal(docMap)
-		if err != nil {
-			return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, err, source)
-		}
-
-		var pb Playbook
-		pb.source = data
-		if filepath.IsAbs(sourceName) {
-			pb.Filename = sourceName
-		} else {
-			if abs, err := filepath.Abs(sourceName); err == nil {
-				pb.Filename = abs
-			} else {
-				pb.Filename = sourceName
-			}
-		}
-		pb.allowMissingTargets = allowMissingTargets
-
-		decoder2 := yaml.NewDecoder(bytes.NewReader(docBytes), yaml.DisallowUnknownField())
-		if err := decoder2.Decode(&pb); err != nil {
-			// Try to extract field name and position from goccy's
-			// UnknownFieldError for a richer diagnostic with suggestions.
-			fieldName, line, col := extractYamlErrorInfo(err)
-			if fieldName != "" {
-				return nil, diagnostic.PlaybookUnknownFieldError(sourceName, fieldName, line, col, source)
-			}
-			return nil, diagnostic.PlaybookParseError(sourceName, line, col, err, source)
-		}
-
-		if len(pb.ImportMacros) > 0 && !allowFileImports {
-			return nil, diagnostic.PlaybookValidationError(sourceName, "import_macros is only supported when loading playbooks from a local file", source)
-		}
-
-		if err := resolveImportMacros(&pb); err != nil {
-			if diag, ok := diagnostic.As(err); ok {
-				return nil, diag
-			}
-			return nil, diagnostic.PlaybookValidationError(sourceName, err.Error(), source)
-		}
-
-		if err := ExpandMacros(&pb); err != nil {
-			if diag, ok := diagnostic.As(err); ok {
-				return nil, diag
-			}
-			return nil, diagnostic.PlaybookValidationError(sourceName, err.Error(), source)
-		}
-
-		if err := pb.Validate(); err != nil {
-			if diag, ok := diagnostic.As(err); ok {
-				return nil, diag
-			}
-			return nil, err
-		}
-
-		return &pb, nil
+	res := ParseBytes(data, ParseOptions{
+		SourceName:          sourceName,
+		AllowMissingTargets: allowMissingTargets,
+		AllowFileImports:    allowFileImports,
+	})
+	if err := res.FirstError(); err != nil {
+		return nil, err
 	}
-
-	if invalidKind != "" {
-		return nil, diagnostic.PlaybookInvalidKindError(sourceName, invalidKind, 1, source)
-	}
-
-	return nil, diagnostic.PlaybookParseError(sourceName, 1, 1, fmt.Errorf("no Playbook document found in YAML"), source)
+	return res.Playbook, nil
 }
 
 func resolveImportMacros(pb *Playbook) error {
@@ -512,7 +408,10 @@ func extractYamlErrorInfo(err error) (fieldName string, line int, col int) {
 
 	// Extract field name from the message. goccy formats unknown field errors
 	// as: unknown field "run_as" — possibly prefixed with [line:col].
-	msg := gErr.GetMessage()
+	var msg string
+	if gErr != nil {
+		msg = gErr.GetMessage()
+	}
 	if msg == "" {
 		msg = err.Error()
 	}
