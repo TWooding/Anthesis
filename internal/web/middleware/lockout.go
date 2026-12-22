@@ -30,6 +30,7 @@ type AccountLockout struct {
 	window      time.Duration // sliding window for counting failures
 	baseLockout time.Duration // initial lockout duration
 	stopCh      chan struct{} // closed by Stop to end the cleanup goroutine
+	stopOnce    sync.Once
 }
 
 // NewAccountLockout creates a new AccountLockout tracker.
@@ -65,12 +66,9 @@ func NewAccountLockout(maxAttempts int, window, baseLockout time.Duration) *Acco
 // Stop terminates the background cleanup goroutine. It is safe to call
 // multiple times.
 func (al *AccountLockout) Stop() {
-	al.mu.Lock()
-	defer al.mu.Unlock()
-	if al.stopCh != nil {
+	al.stopOnce.Do(func() {
 		close(al.stopCh)
-		al.stopCh = nil
-	}
+	})
 }
 
 // IsLocked reports whether the account is currently locked out.

@@ -64,6 +64,7 @@ type RateLimiter struct {
 	limit    int           // max attempts within the window
 	window   time.Duration // sliding window size
 	stopCh   chan struct{} // closed by Stop to end the cleanup goroutine
+	stopOnce sync.Once
 }
 
 // NewRateLimiter creates a RateLimiter that allows at most `limit` requests
@@ -97,12 +98,9 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 // Stop terminates the background cleanup goroutine. It is safe to call
 // multiple times.
 func (rl *RateLimiter) Stop() {
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	if rl.stopCh != nil {
+	rl.stopOnce.Do(func() {
 		close(rl.stopCh)
-		rl.stopCh = nil
-	}
+	})
 }
 
 // Allow reports whether the given key (typically an IP) is under the limit.
