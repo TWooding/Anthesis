@@ -63,9 +63,18 @@ func (t *TransferModule) Name() string {
 	return "transfer"
 }
 
+func (t *TransferModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"src", "dest", "mode", "owner", "group", "recursive"},
+	}
+}
+
 func (t *TransferModule) Validate(config any) error {
 	cfg, err := module.ValidateConfigMap("transfer", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("transfer", cfg, t.ConfigSchema()); err != nil {
 		return err
 	}
 

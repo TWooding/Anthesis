@@ -34,10 +34,20 @@ func (h *HostnameModule) Name() string {
 	return "hostname"
 }
 
+// ConfigSchema declares the supported configuration fields for the hostname module.
+func (h *HostnameModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"name"},
+	}
+}
+
 // Validate validates the module configuration.
 func (h *HostnameModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("hostname", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("hostname", cfgMap, h.ConfigSchema()); err != nil {
 		return err
 	}
 

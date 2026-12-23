@@ -40,9 +40,18 @@ func (r *RebootModule) Name() string {
 	return "reboot"
 }
 
+func (r *RebootModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"delay", "timeout", "message", "force", "wait_timeout"},
+	}
+}
+
 func (r *RebootModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("reboot", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("reboot", cfgMap, r.ConfigSchema()); err != nil {
 		return err
 	}
 

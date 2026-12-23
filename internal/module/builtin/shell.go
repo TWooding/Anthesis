@@ -41,38 +41,20 @@ func (s *ShellModule) Name() string {
 	return "shell"
 }
 
+func (s *ShellModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"command", "shell", "chdir", "changed_when", "environment"},
+	}
+}
+
 func (s *ShellModule) Validate(config any) error {
 	cfg, err := module.ValidateConfigMap("shell", config)
 	if err != nil {
 		return err
 	}
 
-	allowedFields := map[string]struct{}{
-		"command":         {},
-		"shell":           {},
-		"chdir":           {},
-		"changed_when":    {},
-		"environment":     {},
-		"_host":           {},
-		"_host_address":   {},
-		"_host_key":       {},
-		"_host_os_family": {},
-	}
-
-	unsupportedFields := make([]string, 0)
-	for key := range cfg {
-		if _, allowed := allowedFields[key]; !allowed {
-			unsupportedFields = append(unsupportedFields, key)
-		}
-	}
-
-	if len(unsupportedFields) > 0 {
-		sort.Strings(unsupportedFields)
-		return diagnostic.ModuleUnsupportedFieldsError(
-			"shell",
-			unsupportedFields,
-			[]string{"command", "shell", "chdir", "changed_when", "environment"},
-		)
+	if err := module.ValidateConfigSchema("shell", cfg, s.ConfigSchema()); err != nil {
+		return err
 	}
 
 	if _, err := module.ParseRequiredStringField("shell", cfg, "command"); err != nil {

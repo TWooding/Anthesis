@@ -48,8 +48,25 @@ func (f *FirewallModule) Name() string {
 	return "firewall"
 }
 
+func (f *FirewallModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"provider", "rules"},
+		ListItemFields: map[string][]string{
+			"rules": {"name", "state", "action", "direction", "protocol", "port", "source", "destination", "insert"},
+		},
+	}
+}
+
 func (f *FirewallModule) Validate(config any) error {
-	cfg, err := f.parseConfig(config)
+	cfgMap, err := module.ValidateConfigMap("firewall", config)
+	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("firewall", cfgMap, f.ConfigSchema()); err != nil {
+		return err
+	}
+
+	cfg, err := f.parseConfig(cfgMap)
 	if err != nil {
 		return err
 	}

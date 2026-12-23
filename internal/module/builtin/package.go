@@ -172,9 +172,21 @@ func (p *PackageModule) Name() string {
 	return "package"
 }
 
+func (p *PackageModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"packages", "name", "state", "version", "batch", "update_cache", "allow_restart", "package_manager", "options"},
+		ListItemFields: map[string][]string{
+			"packages": {"name", "state", "version", "update_cache", "allow_restart", "package_manager", "options"},
+		},
+	}
+}
+
 func (p *PackageModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("package", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("package", configMap, p.ConfigSchema()); err != nil {
 		return err
 	}
 

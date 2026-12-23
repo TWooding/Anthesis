@@ -40,9 +40,18 @@ func (g *GroupModule) Name() string {
 	return "group"
 }
 
+func (g *GroupModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"name", "state", "gid", "system", "members", "append"},
+	}
+}
+
 func (g *GroupModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("group", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("group", configMap, g.ConfigSchema()); err != nil {
 		return err
 	}
 

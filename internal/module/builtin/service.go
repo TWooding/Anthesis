@@ -39,9 +39,18 @@ func (s *ServiceModule) Name() string {
 	return "service"
 }
 
+func (s *ServiceModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"name", "state", "enabled", "handler", "run_as"},
+	}
+}
+
 func (s *ServiceModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("service", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("service", configMap, s.ConfigSchema()); err != nil {
 		return err
 	}
 

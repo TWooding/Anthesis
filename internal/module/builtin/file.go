@@ -85,9 +85,18 @@ func (f *FileModule) Name() string {
 	return "file"
 }
 
+func (f *FileModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"path", "state", "src", "mode", "owner", "group", "content", "backup", "recursive", "force"},
+	}
+}
+
 func (f *FileModule) Validate(config any) error {
 	cfg, err := module.ValidateConfigMap("file", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("file", cfg, f.ConfigSchema()); err != nil {
 		return err
 	}
 

@@ -43,8 +43,22 @@ func (c *CronModule) Name() string {
 	return "cron"
 }
 
+func (c *CronModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"name", "state", "user", "schedule", "minute", "hour", "day", "month", "weekday", "job"},
+	}
+}
+
 func (c *CronModule) Validate(config any) error {
-	cfg, err := c.parseConfig(config)
+	cfgMap, err := module.ValidateConfigMap("cron", config)
+	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("cron", cfgMap, c.ConfigSchema()); err != nil {
+		return err
+	}
+
+	cfg, err := c.parseConfig(cfgMap)
 	if err != nil {
 		return err
 	}

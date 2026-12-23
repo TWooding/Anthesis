@@ -57,9 +57,18 @@ func (u *UserModule) Name() string {
 	return "user"
 }
 
+func (u *UserModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"name", "state", "uid", "gid", "group", "groups", "append", "comment", "home", "create_home", "shell", "password", "system", "expires", "remove", "force", "move_home"},
+	}
+}
+
 func (u *UserModule) Validate(config any) error {
 	configMap, err := module.ValidateConfigMap("user", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("user", configMap, u.ConfigSchema()); err != nil {
 		return err
 	}
 

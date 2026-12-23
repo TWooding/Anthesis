@@ -26,6 +26,12 @@ func (d *DebugModule) Name() string {
 	return "debug"
 }
 
+func (d *DebugModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"message"},
+	}
+}
+
 func (d *DebugModule) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
 	configMap, err := module.ValidateConfigMap("debug", config)
 	if err != nil {
@@ -61,6 +67,15 @@ func (d *DebugModule) Plan(ctx context.Context, config any) (*module.PlanResult,
 }
 
 func (d *DebugModule) Validate(config any) error {
-	_, err := module.ValidateConfigMap("debug", config)
-	return err
+	cfgMap, err := module.ValidateConfigMap("debug", config)
+	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("debug", cfgMap, d.ConfigSchema()); err != nil {
+		return err
+	}
+	if _, err := module.ParseOptionalStringField("debug", cfgMap, "message"); err != nil {
+		return err
+	}
+	return nil
 }

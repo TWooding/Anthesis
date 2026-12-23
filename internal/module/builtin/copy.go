@@ -41,15 +41,39 @@ func (c *CopyModule) Name() string {
 	return "copy"
 }
 
+func (c *CopyModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"src", "dest", "mode", "owner", "group", "recursive", "force"},
+	}
+}
+
 func (c *CopyModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("copy", config)
 	if err != nil {
+		return err
+	}
+	if err := module.ValidateConfigSchema("copy", cfgMap, c.ConfigSchema()); err != nil {
 		return err
 	}
 	if _, err := module.ParseRequiredStringField("copy", cfgMap, "src"); err != nil {
 		return err
 	}
 	if _, err := module.ParseRequiredStringField("copy", cfgMap, "dest"); err != nil {
+		return err
+	}
+	if _, err := module.ParseOptionalStringField("copy", cfgMap, "mode"); err != nil {
+		return err
+	}
+	if _, err := module.ParseOptionalStringField("copy", cfgMap, "owner"); err != nil {
+		return err
+	}
+	if _, err := module.ParseOptionalStringField("copy", cfgMap, "group"); err != nil {
+		return err
+	}
+	if _, err := module.ParseOptionalBoolField("copy", cfgMap, "recursive"); err != nil {
+		return err
+	}
+	if _, err := module.ParseOptionalBoolField("copy", cfgMap, "force"); err != nil {
 		return err
 	}
 	return nil

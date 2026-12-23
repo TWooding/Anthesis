@@ -64,6 +64,26 @@ func (m *EditModule) Name() string {
 	return "edit"
 }
 
+func (m *EditModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: editConfigFields,
+		ListItemFieldsFunc: map[string]func(item map[string]any) ([]string, bool){
+			"edits": func(item map[string]any) ([]string, bool) {
+				var kinds []string
+				for _, kind := range []string{"line", "absent", "replace"} {
+					if _, ok := item[kind]; ok {
+						kinds = append(kinds, kind)
+					}
+				}
+				if len(kinds) != 1 {
+					return nil, false
+				}
+				return editOpFields[kinds[0]], true
+			},
+		},
+	}
+}
+
 func (m *EditModule) Validate(config any) error {
 	_, err := parseEditConfig(config)
 	return err

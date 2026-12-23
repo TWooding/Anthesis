@@ -43,39 +43,20 @@ func (s *SysctlModule) Name() string {
 	return "sysctl"
 }
 
+func (s *SysctlModule) ConfigSchema() module.ConfigSchema {
+	return module.ConfigSchema{
+		Fields: []string{"name", "value", "params", "persist", "reload", "config_file"},
+	}
+}
+
 func (s *SysctlModule) Validate(config any) error {
 	cfgMap, err := module.ValidateConfigMap("sysctl", config)
 	if err != nil {
 		return err
 	}
 
-	allowedFields := map[string]struct{}{
-		"name":            {},
-		"value":           {},
-		"params":          {},
-		"persist":         {},
-		"reload":          {},
-		"config_file":     {},
-		"_host":           {},
-		"_host_address":   {},
-		"_host_key":       {},
-		"_host_os_family": {},
-	}
-
-	unsupportedFields := make([]string, 0)
-	for key := range cfgMap {
-		if _, allowed := allowedFields[key]; !allowed {
-			unsupportedFields = append(unsupportedFields, key)
-		}
-	}
-
-	if len(unsupportedFields) > 0 {
-		sort.Strings(unsupportedFields)
-		return diagnostic.ModuleUnsupportedFieldsError(
-			"sysctl",
-			unsupportedFields,
-			[]string{"name", "value", "params", "persist", "reload", "config_file"},
-		)
+	if err := module.ValidateConfigSchema("sysctl", cfgMap, s.ConfigSchema()); err != nil {
+		return err
 	}
 
 	cfg, err := parseSysctlConfig(cfgMap)
