@@ -177,6 +177,35 @@ steps:
 		assert.NotContains(t, w.Body.String(), "web-1")
 	})
 
+	t.Run("unknown module config field is rejected with exact line even when templated", func(t *testing.T) {
+		yaml := `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: bad-config-key
+  version: "1.0.0"
+targets:
+  - web-1
+steps:
+  - name: greet
+    module: debug
+    config:
+      message: "{{ vars.greeting }}"
+      bogus_key: "nope"
+`
+		c, w := newAuthedContext(http.MethodPost, "/api/v1/playbooks/validate", map[string]string{"content": yaml}, userID, "alice", "operator", nil)
+		s.ValidatePlaybook(c)
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var resp validateResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.False(t, resp.Valid)
+		require.Len(t, resp.Diagnostics, 1)
+		assert.Equal(t, diagnostic.ErrCodeModuleConfig, resp.Diagnostics[0].Code)
+		assert.Contains(t, resp.Diagnostics[0].Message, "bogus_key")
+		require.NotNil(t, resp.Diagnostics[0].Location)
+		assert.Equal(t, 13, resp.Diagnostics[0].Location.Line)
+	})
+
 	t.Run("oversized payload returns 413", func(t *testing.T) {
 		huge := strings.Repeat("a", maxPlaybookValidateBytes+1)
 		c, w := newAuthedContext(http.MethodPost, "/api/v1/playbooks/validate", map[string]string{"content": huge}, userID, "alice", "operator", nil)

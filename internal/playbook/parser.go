@@ -647,14 +647,23 @@ func validateSteps(
 					WithLocation(diagnostic.Location{File: sourceName, Line: l, Column: c}).
 					WithSource(source)
 				diags = append(diags, d)
-			} else if !configHasTemplates(step.Config) {
-				cfgCopy := make(map[string]any, len(step.Config)+1)
-				for k, v := range step.Config {
-					cfgCopy[k] = v
+			} else {
+				var stepAST *ast.MappingNode
+				if i < len(stepASTNodes) && len(stepASTNodes) == len(pb.Steps) {
+					stepAST = stepASTNodes[i]
 				}
-				if err := mod.Validate(cfgCopy); err != nil {
-					l, c := stepPos(i, step.Name, "config")
-					diags = append(diags, wrapWithLocation(err, sourceName, l, c, source))
+				schemaDiags := validateModuleConfigFields(mod, step.Module, step.Config, stepAST, i, step.Name, stepPos, sourceName, source)
+				diags = append(diags, schemaDiags...)
+
+				if len(schemaDiags) == 0 && !configHasTemplates(step.Config) {
+					cfgCopy := make(map[string]any, len(step.Config)+1)
+					for k, v := range step.Config {
+						cfgCopy[k] = v
+					}
+					if err := mod.Validate(cfgCopy); err != nil {
+						l, c := stepPos(i, step.Name, "config")
+						diags = append(diags, wrapWithLocation(err, sourceName, l, c, source))
+					}
 				}
 			}
 		}
@@ -756,6 +765,64 @@ func validateStepDetailed(
 		}
 	}
 
+	return diags
+}
+
+// validateModuleConfigFields checks a step's `config` keys against the
+// module's declared ConfigSchema (when the module implements
+// module.ConfigSchemaProvider). Unlike value validation, key names are static
+// YAML structure and are checked even when field values contain `{{ ... }}`
+// templates. Each unknown key is reported with its exact YAML key position
+// when the pre-expansion step AST is available.
+func validateModuleConfigFields(
+	mod module.Module,
+	moduleName string,
+	cfg map[string]any,
+	stepAST *ast.MappingNode,
+	stepIdx int,
+	stepName string,
+	stepPos func(int, string, string) (int, int),
+	sourceName, source string,
+) []*diagnostic.Diagnostic {
+	provider, ok := mod.(module.ConfigSchemaProvider)
+	if !ok || len(cfg) == 0 {
+		return nil
+	}
+	findings := module.FindUnknownFields(cfg, provider.ConfigSchema())
+	if len(findings) == 0 {
+		return nil
+	}
+
+	var configAST *ast.MappingNode
+	if stepAST != nil {
+		if cfgMV := findMapValue(stepAST, "config"); cfgMV != nil {
+			configAST, _ = unwrapMapping(cfgMV.Value)
+		}
+	}
+
+	diags := make([]*diagnostic.Diagnostic, 0, len(findings))
+	for _, f := range findings {
+		line, col := stepPos(stepIdx, stepName, "config")
+		if configAST != nil {
+			if f.ListField == "" {
+				if mv := findMapValue(configAST, f.Key); mv != nil {
+					line, col = nodePos(mv.Key)
+				}
+			} else if listMV := findMapValue(configAST, f.ListField); listMV != nil {
+				if seq, ok := unwrapSequence(listMV.Value); ok && f.ListIndex < len(seq.Values) {
+					if itemMap, ok := unwrapMapping(seq.Values[f.ListIndex]); ok {
+						if mv := findMapValue(itemMap, f.Key); mv != nil {
+							line, col = nodePos(mv.Key)
+						}
+					}
+				}
+			}
+		}
+		d := diagnostic.ModuleUnsupportedFieldsError(moduleName, []string{f.Path}, f.Supported).
+			WithLocation(diagnostic.Location{File: sourceName, Line: line, Column: col}).
+			WithSource(source)
+		diags = append(diags, d)
+	}
 	return diags
 }
 
