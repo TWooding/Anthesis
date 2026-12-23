@@ -2,6 +2,7 @@ package module
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/twooding/anthesis/internal/diagnostic"
@@ -15,6 +16,155 @@ func ValidateConfigMap(moduleName string, config any) (map[string]any, error) {
 		return nil, diagnostic.ModuleValidationError(moduleName, "configuration must be a map")
 	}
 	return cfgMap, nil
+}
+
+// UnknownFieldFinding describes an unsupported key discovered in a module's
+// configuration map (either at the top level or inside a list item).
+type UnknownFieldFinding struct {
+	// Key is the raw unknown key name in its containing map.
+	Key string
+	// Path is either Key (for top-level fields) or "<listField>[<index>].<key>"
+	// for nested list-item fields.
+	Path string
+	// ListField is non-empty when the finding came from a list item.
+	ListField string
+	// ListIndex is the 0-based index within ListField when ListField != "".
+	ListIndex int
+	// Supported lists the valid keys for the scope where Key appeared.
+	Supported []string
+}
+
+// FindUnknownFields inspects cfgMap against schema and returns every
+// unrecognized key (ignoring executor-injected keys starting with "_").
+// Results are sorted deterministically by scope and key name.
+func FindUnknownFields(cfgMap map[string]any, schema ConfigSchema) []UnknownFieldFinding {
+	if len(cfgMap) == 0 {
+		return nil
+	}
+
+	var findings []UnknownFieldFinding
+
+	if len(schema.Fields) > 0 {
+		var topUnknown []string
+		for k := range cfgMap {
+			if strings.HasPrefix(k, "_") {
+				continue
+			}
+			if !slices.Contains(schema.Fields, k) {
+				topUnknown = append(topUnknown, k)
+			}
+		}
+		slices.Sort(topUnknown)
+		for _, k := range topUnknown {
+			findings = append(findings, UnknownFieldFinding{
+				Key:       k,
+				Path:      k,
+				Supported: schema.Fields,
+			})
+		}
+	}
+
+	// Collect list field names in deterministic order.
+	listFields := make([]string, 0, len(schema.ListItemFields)+len(schema.ListItemFieldsFunc))
+	for name := range schema.ListItemFields {
+		listFields = append(listFields, name)
+	}
+	for name := range schema.ListItemFieldsFunc {
+		if !slices.Contains(listFields, name) {
+			listFields = append(listFields, name)
+		}
+	}
+	slices.Sort(listFields)
+
+	for _, listField := range listFields {
+		rawList, exists := cfgMap[listField]
+		if !exists || rawList == nil {
+			continue
+		}
+		items, ok := rawList.([]any)
+		if !ok {
+			continue
+		}
+		staticAllowed := schema.ListItemFields[listField]
+		dynamicAllowed := schema.ListItemFieldsFunc[listField]
+
+		for idx, rawItem := range items {
+			itemMap, ok := rawItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			allowed := staticAllowed
+			if dynamicAllowed != nil {
+				dyn, ok := dynamicAllowed(itemMap)
+				if !ok {
+					continue
+				}
+				allowed = dyn
+			}
+			if len(allowed) == 0 {
+				continue
+			}
+
+			var itemUnknown []string
+			for k := range itemMap {
+				if strings.HasPrefix(k, "_") {
+					continue
+				}
+				if !slices.Contains(allowed, k) {
+					itemUnknown = append(itemUnknown, k)
+				}
+			}
+			slices.Sort(itemUnknown)
+			for _, k := range itemUnknown {
+				findings = append(findings, UnknownFieldFinding{
+					Key:       k,
+					Path:      fmt.Sprintf("%s[%d].%s", listField, idx, k),
+					ListField: listField,
+					ListIndex: idx,
+					Supported: allowed,
+				})
+			}
+		}
+	}
+
+	return findings
+}
+
+// ValidateConfigSchema checks that cfgMap contains only keys allowed by schema
+// (ignoring executor-injected keys starting with "_"). On mismatch it returns a
+// diagnostic.ModuleUnsupportedFieldsError pointing to the offending keys and
+// suggesting the closest valid field names.
+func ValidateConfigSchema(moduleName string, cfgMap map[string]any, schema ConfigSchema) error {
+	findings := FindUnknownFields(cfgMap, schema)
+	if len(findings) == 0 {
+		return nil
+	}
+
+	// Group by first failing scope so the reported "supported fields" list
+	// always matches the exact scope of the offending keys.
+	first := findings[0]
+	var unsupported []string
+	for _, f := range findings {
+		if f.ListField == first.ListField && f.ListIndex == first.ListIndex {
+			unsupported = append(unsupported, f.Path)
+		}
+	}
+	return diagnostic.ModuleUnsupportedFieldsError(moduleName, unsupported, first.Supported)
+}
+
+// ValidateModuleConfigFields validates config against a module's declared
+// ConfigSchema if the module implements ConfigSchemaProvider. Modules without
+// a ConfigSchemaProvider are skipped (returns nil).
+func ValidateModuleConfigFields(mod Module, config any) error {
+	provider, ok := mod.(ConfigSchemaProvider)
+	if !ok {
+		return nil
+	}
+	cfgMap, err := ValidateConfigMap(mod.Name(), config)
+	if err != nil {
+		return err
+	}
+	return ValidateConfigSchema(mod.Name(), cfgMap, provider.ConfigSchema())
 }
 
 // ParseRequiredStringField parses a required string field from the config map.

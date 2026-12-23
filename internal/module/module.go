@@ -30,6 +30,33 @@ type Module interface {
 	Validate(config any) error
 }
 
+// ConfigSchema declares the valid configuration keys for a module.
+//
+// Fields lists valid top-level keys inside a step's `config:` block.
+// ListItemFields optionally declares valid keys for maps inside named list
+// fields (e.g., `packages` for the package module, `rules` for firewall).
+// For polymorphic list items (e.g., `edit` module `edits` items whose allowed
+// keys depend on which action key is set), modules may additionally implement
+// ListItemFieldsFunc.
+//
+// Keys starting with "_" are reserved for executor-injected metadata
+// (such as "_host" or "_host_os_family") and are always ignored during
+// unknown-field checks.
+type ConfigSchema struct {
+	Fields             []string
+	ListItemFields     map[string][]string
+	ListItemFieldsFunc map[string]func(item map[string]any) ([]string, bool)
+}
+
+// ConfigSchemaProvider is an optional interface implemented by modules that
+// declare their supported config keys. When implemented, both static playbook
+// validation (even when values contain `{{ ... }}` templates) and runtime
+// validation can reject unknown/misspelled config keys uniformly for every
+// module.
+type ConfigSchemaProvider interface {
+	ConfigSchema() ConfigSchema
+}
+
 // ApplyResult contains the result of a module execution
 type ApplyResult struct {
 	Changed bool
