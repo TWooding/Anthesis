@@ -312,7 +312,13 @@ func ModuleUnsupportedFieldsError(moduleName string, unsupportedFields, supporte
 		WithDocs(fmt.Sprintf("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules/%s.md", moduleName))
 
 	for _, field := range unsupported {
-		matches := findClosestMatches(field, supported, 1)
+		// For nested paths like "packages[0].versin", compare only the leaf
+		// key against supported field names so fuzzy matching finds "version".
+		matchTarget := field
+		if dot := strings.LastIndex(field, "."); dot >= 0 && dot+1 < len(field) {
+			matchTarget = field[dot+1:]
+		}
+		matches := findClosestMatches(matchTarget, supported, 1)
 		if len(matches) > 0 {
 			diag.WithSuggestedFix(fmt.Sprintf("Replace '%s' with '%s'", field, matches[0]))
 		}
