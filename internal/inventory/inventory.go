@@ -500,7 +500,6 @@ func (c *InventoryConfig) UnmarshalYAML(unmarshal func(any) error) error {
 				}
 				newHost.Tags = newTags
 
-
 				if host.Vars != nil {
 					newVars := make(map[string]any, len(host.Vars))
 					for k, v := range host.Vars {
@@ -1026,12 +1025,13 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 	return m.LoadInventoriesFromBytes(data, filename)
 }
 
-// LoadInventoriesFromBytes loads multiple inventories from a byte slice
-func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source string) error {
+// ParseInventoryConfigs extracts the Inventory documents from a
+// multi-document YAML stream without modifying any manager.
+func ParseInventoryConfigs(data []byte, source string) ([]*InventoryConfig, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	sourceText := string(data)
 
-	inventoryCount := 0
+	configs := []*InventoryConfig{}
 	invalidKind := ""
 	for {
 		var config InventoryConfig
@@ -1039,55 +1039,59 @@ func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source str
 			if err == io.EOF {
 				break
 			}
-			return diagnostic.InventoryParseError(source, err, sourceText)
+			return nil, diagnostic.InventoryParseError(source, err, sourceText)
 		}
 
 		if config.Kind != "Inventory" {
-			if config.Kind != "" && config.Kind != "Playbook" {
-				if invalidKind == "" {
-					invalidKind = config.Kind
-				}
+			if config.Kind != "" && config.Kind != "Playbook" && invalidKind == "" {
+				invalidKind = config.Kind
 			}
 			continue // Skip non-inventory documents
 		}
 
-		if err := m.AddInventoryConfig(&config); err != nil {
+		configs = append(configs, &config)
+	}
+
+	if len(configs) == 0 && invalidKind != "" {
+		return nil, diagnostic.InventoryInvalidKindError(source, invalidKind, 1, sourceText)
+	}
+	return configs, nil
+}
+
+// LoadInventoriesFromBytes loads multiple inventories from a byte slice
+func (m *MultiInventoryManager) LoadInventoriesFromBytes(data []byte, source string) error {
+	configs, err := ParseInventoryConfigs(data, source)
+	if err != nil {
+		return err
+	}
+
+	for _, config := range configs {
+		if err := m.AddInventoryConfig(config); err != nil {
 			if diag, ok := diagnostic.As(err); ok {
 				return diag
 			}
 			return fmt.Errorf("failed to add inventory config %s: %w", config.Metadata.Name, err)
 		}
-		inventoryCount++
 	}
 
-	if inventoryCount == 0 && invalidKind != "" {
-		return diagnostic.InventoryInvalidKindError(source, invalidKind, 1, sourceText)
-	}
-
-	if inventoryCount > 0 {
-		m.logger.Debug("Inventories loaded successfully", "source", source, "count", inventoryCount)
+	if len(configs) > 0 {
+		m.logger.Debug("Inventories loaded successfully", "source", source, "count", len(configs))
 	}
 	return nil
 }
 
-// AddInventoryConfig adds an inventory configuration and creates the corresponding inventory
-func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) error {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-
+// newInventoryFromConfig builds an inventory instance from its configuration
+// without mutating any manager.
+func newInventoryFromConfig(config *InventoryConfig, log logger.Logger) (*Inventory, error) {
 	name := config.Metadata.Name
 	if name == "" {
-		return diagnostic.InventoryValidationError("", "inventory metadata.name is required", "").
+		return nil, diagnostic.InventoryValidationError("", "inventory metadata.name is required", "").
 			WithHelp("Add a name under metadata. Example:\nmetadata:\n  name: my-inventory")
 	}
 
-	m.logger.Debug("Adding inventory configuration", "name", name, "description", config.Metadata.Description)
+	log.Debug("Adding inventory configuration", "name", name, "description", config.Metadata.Description)
 
-	// Store the configuration
-	m.configs[name] = config
-
-	// Create the inventory instance
-	inventory := NewInventory(m.logger)
+	inventory := NewInventory(log)
 	inventory.metadata = &config.Metadata
 
 	// Initialize groups from configuration first so explicit host membership is preserved
@@ -1115,23 +1119,66 @@ func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) erro
 		inventory.groups[groupName] = group
 	}
 
-	m.logger.Debug("Initialized groups", "inventory", name, "count", len(config.Groups))
+	log.Debug("Initialized groups", "inventory", name, "count", len(config.Groups))
 
 	// Add hosts (after groups are initialized) so hosts appended to existing groups
 	for _, host := range config.Hosts {
 		inventory.AddHost(&host)
 	}
 
-	m.logger.Debug("Added hosts", "inventory", name, "count", len(config.Hosts))
+	log.Debug("Added hosts", "inventory", name, "count", len(config.Hosts))
 
 	// Apply selectors to populate groups with matching hosts
 	if err := inventory.ApplySelectors(); err != nil {
-		return fmt.Errorf("failed to apply selectors for inventory %s: %w", name, err)
+		return nil, fmt.Errorf("failed to apply selectors for inventory %s: %w", name, err)
+	}
+	return inventory, nil
+}
+
+// AddInventoryConfig adds an inventory configuration and creates the corresponding inventory
+func (m *MultiInventoryManager) AddInventoryConfig(config *InventoryConfig) error {
+	inventory, err := newInventoryFromConfig(config, m.logger)
+	if err != nil {
+		return err
 	}
 
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	name := config.Metadata.Name
+	m.configs[name] = config
 	m.inventories[name] = inventory
 	m.rebuildIndexesLocked()
 	m.logger.Debug("Inventory configuration added successfully", "name", name)
+	return nil
+}
+
+// ReplaceInventories atomically removes the named inventories and adds configs.
+// All configs are built before anything changes, so an invalid config leaves
+// the manager untouched.
+func (m *MultiInventoryManager) ReplaceInventories(remove []string, configs []*InventoryConfig) error {
+	built := make(map[string]*Inventory, len(configs))
+	for _, config := range configs {
+		inv, err := newInventoryFromConfig(config, m.logger)
+		if err != nil {
+			return err
+		}
+		built[config.Metadata.Name] = inv
+	}
+
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	for _, name := range remove {
+		delete(m.inventories, name)
+		delete(m.configs, name)
+	}
+	for _, config := range configs {
+		name := config.Metadata.Name
+		m.configs[name] = config
+		m.inventories[name] = built[name]
+	}
+	m.rebuildIndexesLocked()
 	return nil
 }
 
