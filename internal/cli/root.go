@@ -28,6 +28,8 @@ var rootCmd = &cobra.Command{
 	Long: `Anthesis is a modern infrastructure automation tool built with Go,
 designed to improve upon traditional configuration management approaches
 with better performance, developer experience, and reliability.`,
+	// Errors are logged once by main after Execute returns.
+	SilenceErrors: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		if versionFlag {
 			fmt.Printf("Anthesis %s -- next-generation infrastructure automation\n", version.Get())
@@ -36,6 +38,9 @@ with better performance, developer experience, and reliability.`,
 		_ = cmd.Usage()
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// Past flag/argument validation, runtime errors should not dump usage.
+		cmd.Root().SilenceUsage = true
+
 		// --version only prints version information: skip the full container
 		// initialization (config load/validation, inventory loading, module
 		// registration) and any config-file side effects it may cause.
