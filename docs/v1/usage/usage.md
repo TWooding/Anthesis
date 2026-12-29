@@ -134,24 +134,32 @@ anthesis plan deploy.yaml
 
 ### `anthesis agent`
 
-Run Anthesis in "Pull Mode" as a long-running agent. The agent fetches the source (a local file or an HTTP(S) URL) immediately on start and then once per interval. Each run loads any inventory documents bundled in the source, plans the playbook, and applies it only if the plan reports changes for at least one host. A planning error on any host aborts that run without applying.
+Run Anthesis in "Pull Mode" as a long-running agent. The agent watches one source revision (a local file, an HTTPS URL, or a git branch/tag via `git+https://`/`git+ssh://`) and records the converged revision in a state file. It reconciles when the revision changes, retries failures with backoff, and periodically re-plans the last converged revision to repair drift. Inventory documents bundled in the source are loaded per revision. A planning error on any host aborts that run without applying. See [Agent Mode](agent-mode.md) for details.
 
 **Flags:**
-- `--source string`: Source URL or file path for the playbook (required)
-- `--interval duration`: Polling interval (default: 5m)
+- `--source string`: Local path, `https://` URL, or `git+https://`/`git+ssh://` repository URL (required)
+- `--interval duration`: Polling/reconciliation interval (default: 5m)
+- `--drift-interval duration`: Drift reconciliation interval (default: same as `--interval`)
+- `--state-file string`: State file path (default `~/.anthesis/agent-state.json`)
+- `--ref string`, `--path string`: Full git ref (`refs/heads/...`/`refs/tags/...`) and playbook path inside the repository (git sources only)
+- `--git-token-file`, `--git-username`, `--ssh-key-file`, `--ssh-key-passphrase-file`, `--known-hosts-file`, `--ca-file`: Git authentication and transport options
+- `--once`: Run one reconcile cycle and exit
 
 **Examples:**
 ```bash
 # Run agent against a local file, checking every minute
 anthesis agent --source /etc/anthesis/site.yaml --interval 1m
 
-# Run agent against a remote URL
-anthesis agent --source https://config-repo.corp/webserver.yaml --interval 10m
+# Track a git branch with a token
+anthesis agent \
+  --source git+https://git.example.com/org/infra.git \
+  --ref refs/heads/dev --path hosts/web-01/playbook.yaml \
+  --git-token-file /etc/anthesis/git-token --interval 1m --drift-interval 1h
 ```
 
 #### Agent and CLI
 
-The agent and the CLI run independently: there is no locking or state shared between them. If a host is managed by an agent, any manual `anthesis apply` against it should use the same playbook source, or the agent will revert the change on its next run.
+The agent and the CLI run independently: manual `anthesis apply` does not update the agent state file. If a host is managed by an agent, any manual `anthesis apply` against it should use the same playbook source, or the agent will revert the change on its next drift check.
 
 ### `anthesis inventories`
 

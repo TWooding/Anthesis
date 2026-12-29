@@ -69,7 +69,7 @@ For full details and manual installation steps, see the [Usage Guide](https://tw
 - **Typed Variables**: Runtime validation of variable references — invalid paths, missing fields/tags, and type mismatches fail with explicit diagnostics instead of silent defaults
 - **Rust-like Error Messages**: Rich, helpful error messages with suggestions and documentation links
 - **True Plan / Dry Run**: Dedicated `plan` command showing exact changes per host before execution (Terraform-style)
-- **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments, the agent polls a local file or HTTP URL on an interval and applies only when the plan reports changes
+- **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments; the agent tracks a local file, HTTPS URL, or git branch/tag, records the converged revision in a state file, applies only when the plan reports changes, and periodically repairs drift
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
 - **Connection Pooling**: Efficient session reuse across multiple operations
 - **Modular Design**: 16 composable built-in modules (`debug`, `file`, `stat`, `edit`, `copy`, `package`, `service`, `shell`, `transfer`, `user`, `group`, `cron`, `firewall`, `sysctl`, `hostname`, `reboot`)
