@@ -1,0 +1,62 @@
+[Unit]
+Description=Anthesis Agent (Pull Mode)
+Documentation=https://github.com/TWooding/Anthesis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=anthesis
+Group=anthesis
+StateDirectory=anthesis-agent
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/anthesis-agent
+
+# Defaults; override in /etc/default/anthesis-agent or /etc/sysconfig/anthesis-agent.
+# ANTHESIS_AGENT_SOURCE is required. REF, PATH, and git transport settings apply to git sources.
+Environment="ANTHESIS_CONFIG=/var/lib/anthesis-agent/anthesis.yaml"
+Environment="ANTHESIS_AGENT_SOURCE="
+Environment="ANTHESIS_AGENT_REF="
+Environment="ANTHESIS_AGENT_PATH="
+Environment="ANTHESIS_AGENT_INTERVAL=1m"
+Environment="ANTHESIS_AGENT_DRIFT_INTERVAL=1h"
+Environment="ANTHESIS_AGENT_STATE_FILE=/var/lib/anthesis-agent/state.json"
+Environment="ANTHESIS_AGENT_GIT_USERNAME=x-access-token"
+Environment="ANTHESIS_AGENT_KNOWN_HOSTS_FILE="
+Environment="ANTHESIS_AGENT_CA_FILE="
+EnvironmentFile=-/etc/default/anthesis-agent
+EnvironmentFile=-/etc/sysconfig/anthesis-agent
+ExecStart=/usr/local/bin/anthesis agent --config=${ANTHESIS_CONFIG} --source=${ANTHESIS_AGENT_SOURCE} --ref=${ANTHESIS_AGENT_REF} --path=${ANTHESIS_AGENT_PATH} --interval=${ANTHESIS_AGENT_INTERVAL} --drift-interval=${ANTHESIS_AGENT_DRIFT_INTERVAL} --state-file=${ANTHESIS_AGENT_STATE_FILE} --git-username=${ANTHESIS_AGENT_GIT_USERNAME} --known-hosts-file=${ANTHESIS_AGENT_KNOWN_HOSTS_FILE} --ca-file=${ANTHESIS_AGENT_CA_FILE}
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=15s
+UMask=0077
+LimitNOFILE=65535
+
+# Credentials are exposed read-only under $CREDENTIALS_DIRECTORY/<name>.
+# Uncomment the ones the source needs (files must be root-owned, mode 0600):
+# LoadCredential=git-token:/etc/anthesis/git-token
+# LoadCredential=git-ssh-key:/etc/anthesis/git-ssh-key
+# LoadCredential=git-ssh-key-passphrase:/etc/anthesis/git-ssh-key-passphrase
+
+# Service hardening. NoNewPrivileges=true, empty CapabilityBoundingSet=, and
+# ProtectSystem=strict block sudo escalation and writes outside StateDirectory;
+# relax those three directives deliberately (and add narrow ReadWritePaths= and
+# sudoers rules) if the agent must manage system resources on this host.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target
