@@ -57,5 +57,5 @@ nav:
       - Web Dashboard: v1/usage/web-dashboard.md
       - Security Considerations: v1/usage/security.md
       - Environment Variables: v1/usage/environment-variables.md
-      - Inventory Best Practices: v1/usage/best_practices.md
+      - Best Practices: v1/usage/best_practices.md
       - Error Guide: v1/usage/error-guide.md

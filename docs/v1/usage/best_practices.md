@@ -1,6 +1,53 @@
-# Inventory best practices
+# Best practices
 
-Short, practical guidance for keeping Anthesis inventories compact, and maintainable.
+Short, practical guidance for keeping Anthesis playbooks and inventories compact and maintainable.
+
+## Keep reusable macros in a macro library
+
+Put reusable macros in a separate macro library file and import them with `import_macros` instead of declaring large `macros:` blocks inside the playbook. Inline macro definitions bury the playbook's actual orchestration in `steps:` and make it hard to read; a separate library also lets multiple playbooks share the same macros.
+
+```text
+.
+├── playbook.yml
+└── macros/
+    └── dokuwiki.yaml
+```
+
+`macros/dokuwiki.yaml`:
+
+```yaml
+macros:
+  migrate_dokuwiki_dir:
+    params: [kind, src, dest, src_rel]
+    steps:
+      - name: "Check if {{ kind }} directory is a symlink"
+        module: stat
+        register: migrate_dir_stat
+        config:
+          path: "{{ src }}"
+      # ...
+```
+
+`playbook.yml`:
+
+```yaml
+import_macros:
+  - ./macros/dokuwiki.yaml
+
+steps:
+  - use: migrate_dokuwiki_dir
+    args:
+      kind: data
+      src: /var/www/dokuwiki/data
+      dest: /mnt/data/dokuwiki_data
+      src_rel: data
+```
+
+Guidance:
+
+- Prefer a library under `macros/` for reusable macros; keep the playbook focused on vars, targeting, and `steps`.
+- `import_macros` paths are resolved relative to the playbook file.
+- A locally defined macro overrides an imported macro with the same name; reserve inline `macros:` for small, playbook-specific helpers or intentional overrides.
 
 ## Tag-first grouping (recommended)
 

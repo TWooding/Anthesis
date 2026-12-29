@@ -143,7 +143,7 @@ Full documentation is published at **[twooding.github.io/Anthesis](https://twood
   - [Usage Guide](https://twooding.github.io/Anthesis/v1/usage/usage/) — CLI commands (`apply`, `plan`, `agent`, `web`), flags, and systemd service setup
   - [Environment Variables](https://twooding.github.io/Anthesis/v1/usage/environment-variables/) — `ANTHESIS_*` configuration overrides
   - [Multi-Inventory Support](https://twooding.github.io/Anthesis/v1/usage/multi-inventory/) — combining multiple inventory files and host groups
-  - [Inventory Best Practices](https://twooding.github.io/Anthesis/v1/usage/best_practices/) — organizing hosts, groups, and credentials
+  - [Best Practices](https://twooding.github.io/Anthesis/v1/usage/best_practices/) — macro libraries, organizing hosts, groups, and credentials
   - [Security Considerations](https://twooding.github.io/Anthesis/v1/usage/security/) — privilege escalation, credential encryption, and key management
   - [Error Guide](https://twooding.github.io/Anthesis/v1/usage/error-guide/) — diagnostic error codes (`E1xxx`–`E5xxx`) and remediation
 - **Playbook & Inventory Syntax** ([Overview](https://twooding.github.io/Anthesis/v1/usage/syntax/))

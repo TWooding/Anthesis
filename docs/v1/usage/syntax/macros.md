@@ -103,7 +103,7 @@ Invocation-level `when` conditions are AND-combined with each expanded step's `w
 
 ## Shared Macro Libraries (`import_macros`)
 
-Macros can be defined in external files and shared across multiple playbooks using the `import_macros` array.
+Macros can be defined in external files and shared across multiple playbooks using the `import_macros` array. Prefer this layout for reusable macros instead of embedding large `macros:` blocks in a playbook: inline definitions make the playbook's `steps` hard to read.
 
 Since imported macro files are extracted before strict execution validation, they do not need `steps` or `targets` blocks—a simple standalone `macros:` map is fully valid. Anthesis will map the imported macros directly into the calling playbook.
 
@@ -143,6 +143,7 @@ steps:
 ## Notes and recommendations
 
 - Macro expansion happens before validation and execution, so macros are best understood as compile-time step templates.
+- Keep reusable macros in a separate library imported with `import_macros`; keep any inline `macros:` definitions small, playbook-specific, or intentional overrides.
 - Keep macro bodies small and focused to maintain readability.
 - Use explicit `args:` fields and avoid relying on implicit module-specific shorthand.
 - Macros mapped in `import_macros` can be safely overwritten locally if the calling playbook defines a macro with the same name.
@@ -150,7 +151,7 @@ steps:
 
 ## Example: Multi-step service setup
 
-The true power of a macro lies in grouping multiple repetitive steps (like installing a package, writing a configuration file, and restarting a service) into a single reusable call.
+The true power of a macro lies in grouping multiple repetitive steps (like installing a package, writing a configuration file, and restarting a service) into a single reusable call. The example below shows the macro inline for brevity; in a real playbook, keep it in a macro library and import it with `import_macros`.
 
 ```yaml
 apiVersion: anthesis/v1
