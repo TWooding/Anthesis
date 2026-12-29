@@ -117,6 +117,12 @@ steps:
 - `facts.connection_type`: Connection protocol used (`ssh`, `winrm`, `local`)
 - `facts.user`: Username configured for the connection
 - `facts.tags.<key>`: Value of the host's inventory tag `<key>` (see [Host Tags](#host-tags))
+- `facts.date_time.<field>`: UTC timestamp captured once when facts are collected:
+  - `facts.date_time.iso8601`: RFC3339 timestamp (e.g. `2026-12-29T13:45:12Z`)
+  - `facts.date_time.iso8601_basic_short`: compact timestamp for filenames (e.g. `20261229T134512`)
+  - `facts.date_time.epoch`: Unix epoch seconds
+  - `facts.date_time.date`: UTC date (`YYYY-MM-DD`)
+  - `facts.date_time.time`: UTC time (`HH:MM:SS`)
 
 ## Host Tags
 

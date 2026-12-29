@@ -28,6 +28,7 @@ steps:
         - Distribution: {{ facts.distribution }} {{ facts.distribution_version }}
         - IP Address: {{ facts.ip_address }}
         - Connection: {{ facts.connection_type }} as {{ facts.user }}
+        - Collected (UTC): {{ facts.date_time.iso8601 }}
 
   - name: conditional-linux-task
     module: debug

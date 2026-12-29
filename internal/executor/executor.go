@@ -1017,6 +1017,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 				ConnectionType:    string(config.ConnectorType),
 				User:              h.User,
 				Tags:              maps.Clone(h.Tags),
+				DateTime:          newDateTimeFacts(time.Now()),
 			}
 
 			var facts *SystemFacts

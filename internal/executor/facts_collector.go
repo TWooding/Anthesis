@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/twooding/anthesis/internal/connector"
@@ -25,6 +26,26 @@ type FactsCollector struct {
 func NewFactsCollector(logger logger.Logger) *FactsCollector {
 	return &FactsCollector{
 		logger: logger,
+	}
+}
+
+// DateTimeFacts holds UTC timestamps captured once during fact gathering.
+type DateTimeFacts struct {
+	ISO8601           string `json:"iso8601"`
+	ISO8601BasicShort string `json:"iso8601_basic_short"`
+	Epoch             int64  `json:"epoch"`
+	Date              string `json:"date"`
+	Time              string `json:"time"`
+}
+
+func newDateTimeFacts(now time.Time) DateTimeFacts {
+	utc := now.UTC()
+	return DateTimeFacts{
+		ISO8601:           utc.Format(time.RFC3339),
+		ISO8601BasicShort: utc.Format("20060102T150405"),
+		Epoch:             utc.Unix(),
+		Date:              utc.Format("2006-01-02"),
+		Time:              utc.Format("15:04:05"),
 	}
 }
 
@@ -54,19 +75,30 @@ type SystemFacts struct {
 	ConnectionType    string            `json:"connection_type"`
 	User              string            `json:"user"`
 	Tags              map[string]string `json:"tags"`
+	DateTime          DateTimeFacts     `json:"date_time"`
 }
 
 // ToMap converts SystemFacts to a map[string]any without JSON reflection.
-// Tags become a nested map (facts.tags.<key>); it is never nil so a missing tag
-// is reported as an unknown key rather than a type error.
+// Tags and date_time become nested maps (facts.tags.<key>,
+// facts.date_time.<field>); tags is never nil so a missing tag is reported as
+// an unknown key rather than a type error.
 func (f *SystemFacts) ToMap() map[string]any {
 	tags := make(map[string]any, len(f.Tags))
 	for k, v := range f.Tags {
 		tags[k] = v
 	}
 
+	dateTime := map[string]any{
+		"iso8601":             f.DateTime.ISO8601,
+		"iso8601_basic_short": f.DateTime.ISO8601BasicShort,
+		"epoch":               f.DateTime.Epoch,
+		"date":                f.DateTime.Date,
+		"time":                f.DateTime.Time,
+	}
+
 	return map[string]any{
 		"tags":                 tags,
+		"date_time":            dateTime,
 		"hostname":             f.Hostname,
 		"os":                   f.OS,
 		"os_family":            f.OSFamily,
@@ -93,6 +125,7 @@ func (fc *FactsCollector) CollectFacts(ctx context.Context, host *inventory.Host
 		ConnectionType:    string(connector.ConnectionType(host.ConnectorType)),
 		User:              host.User,
 		Tags:              maps.Clone(host.Tags),
+		DateTime:          newDateTimeFacts(time.Now()),
 	}
 
 	// For local connections, use Go runtime information first
