@@ -2113,35 +2113,65 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 	return partialRes
 }
 
-// String returns a string representation of the execution plan
+// String returns a full string representation of the execution plan.
 func (p *Plan) String() string {
-	result := "Execution Plan:\n"
-	result += "==============\n\n"
+	return p.Render(true)
+}
 
+// Render formats the plan. When includeUnchanged is false, steps and hosts
+// with no changes and no errors are omitted.
+func (p *Plan) Render(includeUnchanged bool) string {
+	hostSet := make(map[string]struct{})
+	var changed, errored, unchanged int
 	for _, module := range p.Modules {
-		result += fmt.Sprintf("Step: %s (Module: %s)\n", module.Name, module.Type)
-
 		for hostID, hostPlan := range module.HostPlans {
-			result += fmt.Sprintf("  Host: %s\n", hostID)
-
-			if hostPlan.Error != nil {
-				result += fmt.Sprintf("    Error: %v\n", hostPlan.Error)
-				continue
-			}
-
-			if hostPlan.WillChange {
-				result += "    Changes:\n"
-				for _, change := range hostPlan.Changes {
-					result += fmt.Sprintf("      + %s\n", change)
-				}
-			} else {
-				result += "    No changes required\n"
+			hostSet[hostID] = struct{}{}
+			switch {
+			case hostPlan.Error != nil:
+				errored++
+			case hostPlan.WillChange:
+				changed++
+			default:
+				unchanged++
 			}
 		}
-		result += "\n"
 	}
 
-	return result
+	var b strings.Builder
+	b.WriteString("Execution Plan:\n")
+	b.WriteString("==============\n")
+	fmt.Fprintf(&b, "Steps: %d | Hosts: %d | Changed: %d | Errors: %d | Unchanged: %d\n",
+		len(p.Modules), len(hostSet), changed, errored, unchanged)
+
+	for _, module := range p.Modules {
+		var block strings.Builder
+		fmt.Fprintf(&block, "\nStep: %s (Module: %s)\n", module.Name, module.Type)
+
+		shown := false
+		for _, hostID := range slices.Sorted(maps.Keys(module.HostPlans)) {
+			hostPlan := module.HostPlans[hostID]
+			switch {
+			case hostPlan.Error != nil:
+				fmt.Fprintf(&block, "  Host: %s\n    Error: %v\n", hostID, hostPlan.Error)
+				shown = true
+			case hostPlan.WillChange:
+				fmt.Fprintf(&block, "  Host: %s\n    Changes:\n", hostID)
+				for _, change := range hostPlan.Changes {
+					fmt.Fprintf(&block, "      + %s\n", change)
+				}
+				shown = true
+			case includeUnchanged:
+				fmt.Fprintf(&block, "  Host: %s\n    No changes required\n", hostID)
+				shown = true
+			}
+		}
+
+		if shown {
+			b.WriteString(block.String())
+		}
+	}
+
+	return b.String()
 }
 
 // lookupJumpHost resolves a jump host reference against the loaded inventories
