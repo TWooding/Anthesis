@@ -15,6 +15,7 @@ The File module handles file and directory operations across different operating
     owner: root                        # Optional: File owner (Unix only)
     group: root                        # Optional: File group (Unix only)
     content: "# Configuration content" # Optional: File content
+    content_file: templates/app.conf   # Optional: Local file rendered as content (relative to the playbook)
     backup: false                      # Optional: Validated in config (not yet implemented in Apply)
     recursive: true                    # Optional: Apply chmod/chown recursively (-R); on Windows, also required for recursive directory removal
     force: false                       # Optional: Force overwrite for file, link, and hard states
@@ -58,6 +59,27 @@ The File module handles file and directory operations across different operating
     state: file
     content: "{{ my_lines }}"
 ```
+
+### Content from a local file (`content_file`)
+
+Use `content_file` to keep file content in a template on the controller instead of embedding it in YAML:
+
+```yaml
+- name: deploy-config
+  module: file
+  config:
+    path: /etc/myapp/app.conf
+    state: file
+    owner: root
+    group: root
+    mode: "0644"
+    content_file: templates/app.conf
+```
+
+- Relative paths resolve against the playbook file's directory.
+- The file is read from the controller and rendered per host with the same `{{ }}` variable and fact substitution as `content`.
+- `content` and `content_file` are mutually exclusive.
+- The remaining `file` behavior (`state`, `mode`, `owner`, `group`, and content comparison) is unchanged.
 
 ## Home Directory Expansion (`~`)
 

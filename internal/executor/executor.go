@@ -402,6 +402,32 @@ func (e *Executor) buildConditionVariables(hostID string) map[string]any {
 	return vars
 }
 
+// withContentFileContext supplies modules such as `file` with the playbook
+// directory and per-host variable rendering for `content_file` templates.
+func (e *Executor) withContentFileContext(ctx context.Context, pb *playbook.Playbook, hostScope map[string]any, planMode bool, stepName, hostID string) context.Context {
+	playbookDir := ""
+	if pb != nil && pb.Filename != "" {
+		playbookDir = filepath.Dir(pb.Filename)
+	}
+	render := func(content string) (string, error) {
+		rendered, err := e.variableSubstitutor.SubstituteText(content, hostScope, planMode)
+		if err != nil {
+			if planMode {
+				if diag, ok := diagnostic.As(err); ok && diag.Code == diagnostic.ErrCodeVariableNotFound {
+					e.logger.Warn("Variable not available during planning in content_file (will resolve at apply time)", "step", stepName, "host", hostID, "error", err)
+					return content, nil
+				}
+			}
+			return "", err
+		}
+		return rendered, nil
+	}
+	return module.WithContentFileContext(ctx, module.ContentFileContext{
+		PlaybookDir: playbookDir,
+		Render:      render,
+	})
+}
+
 // registerInventoryHostVars registers group vars, host metadata, and host vars
 // for each targeted host so `{{ var }}` and `when` conditions can resolve them.
 func (e *Executor) registerInventoryHostVars(hosts []*inventory.Host) {
@@ -737,6 +763,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 			// Attach the resolved privilege declaration. Plan never decrypts host
 			// credentials, so the escalation password stays empty here.
 			stepCtx := connector.WithEscalation(ctx, escalationContextConfig(resolvedAs, ""))
+			stepCtx = e.withContentFileContext(stepCtx, pb, hostScope, true, stepName, host.ID)
 
 			// Validate module configuration
 			if err := mod.Validate(config); err != nil {
@@ -1887,6 +1914,7 @@ func (e *Executor) executeModule(ctx context.Context, pb *playbook.Playbook, mod
 
 			sudoPass := e.hostEscalationPassword(h)
 			stepCtx := connector.WithEscalation(ctx, escalationContextConfig(resolvedAs, sudoPass))
+			stepCtx = e.withContentFileContext(stepCtx, pb, hostScope, false, stepName, h.ID)
 
 			// Validate module configuration
 			if err := mod.Validate(configMapCopy); err != nil {

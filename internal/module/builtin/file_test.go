@@ -3,6 +3,9 @@ package builtin
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/module"
 )
 
 func TestPosixFileHandlerSetPermissionsNoopWithoutRecursive(t *testing.T) {
@@ -194,6 +198,63 @@ func TestFileContentFieldAcceptsVariablesAndLists(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "content must be a string")
+}
+
+func TestFileContentFileValidation(t *testing.T) {
+	mod := NewFileModule(nil, logger.New())
+
+	require.NoError(t, mod.Validate(map[string]any{
+		"path":         "/etc/app.conf",
+		"state":        "file",
+		"content_file": "templates/app.conf",
+	}))
+
+	for name, cfg := range map[string]map[string]any{
+		"empty": {
+			"path":         "/etc/app.conf",
+			"state":        "file",
+			"content_file": " ",
+		},
+		"both content and content_file": {
+			"path":         "/etc/app.conf",
+			"state":        "file",
+			"content":      "inline",
+			"content_file": "templates/app.conf",
+		},
+		"non-string content_file": {
+			"path":         "/etc/app.conf",
+			"state":        "file",
+			"content_file": 42,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, mod.Validate(cfg))
+		})
+	}
+}
+
+func TestResolveFileContentReadsPlaybookRelativeFileAndRenders(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "templates"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "templates", "app.conf"), []byte("hello {{ who }}\n"), 0644))
+
+	ctx := module.WithContentFileContext(context.Background(), module.ContentFileContext{
+		PlaybookDir: dir,
+		Render: func(s string) (string, error) {
+			return strings.ReplaceAll(s, "{{ who }}", "world"), nil
+		},
+	})
+	cfg := &FileConfig{ContentFile: "templates/app.conf"}
+
+	require.NoError(t, resolveFileContent(ctx, cfg))
+	assert.Equal(t, "hello world\n", cfg.Content)
+}
+
+func TestResolveFileContentMissingFileErrors(t *testing.T) {
+	cfg := &FileConfig{ContentFile: "does-not-exist.conf"}
+	err := resolveFileContent(context.Background(), cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read content_file")
 }
 
 func TestWindowsFileHandlerSetPermissionsPropagatesOwnerError(t *testing.T) {

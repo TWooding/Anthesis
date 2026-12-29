@@ -60,7 +60,7 @@ func TestAllBuiltinModules_ConfigSchemaAndRejectUnknownFields(t *testing.T) {
 		{
 			name:        "file",
 			mod:         NewFileModule(nil, log),
-			validConfig: map[string]any{"path": "/tmp/a", "state": "file", "mode": "0644"},
+			validConfig: map[string]any{"path": "/tmp/a", "state": "file", "mode": "0644", "content_file": "templates/app.conf"},
 			badKey:      "dest",
 		},
 		{

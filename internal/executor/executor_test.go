@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -430,6 +431,20 @@ hosts:
 	assert.Contains(t, planErr.Error(), "cyclic nested playbook")
 }
 
+type contentFileContextProbe struct {
+	apply func(ctx context.Context, cfg map[string]any) (*module.ApplyResult, error)
+}
+
+func (m *contentFileContextProbe) Name() string              { return "file" }
+func (m *contentFileContextProbe) Validate(config any) error { return nil }
+func (m *contentFileContextProbe) Plan(_ context.Context, _ any) (*module.PlanResult, error) {
+	return &module.PlanResult{}, nil
+}
+func (m *contentFileContextProbe) Apply(ctx context.Context, config any) (*module.ApplyResult, error) {
+	cfg, _ := config.(map[string]any)
+	return m.apply(ctx, cfg)
+}
+
 type hostRecordingModule struct {
 	onApply func(host string, cfg map[string]any) (*module.ApplyResult, error)
 }
@@ -782,6 +797,73 @@ steps:
 	require.NoError(t, err)
 	assert.True(t, res.Success)
 	assert.Equal(t, []string{"hello:alpha:8080", "hello:beta:8080"}, contents)
+}
+
+func TestApply_ContentFileContextUsesPlaybookDirAndRendersVariables(t *testing.T) {
+	log := logger.New()
+	invMgr := inventory.NewMultiInventoryManager(log)
+	require.NoError(t, invMgr.LoadInventoriesFromBytes([]byte(`apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: single
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    connector_type: ssh
+`), "test"))
+
+	playbookDir := t.TempDir()
+	var gotDir string
+	var gotRendered []string
+	reg := module.NewRegistry()
+	require.NoError(t, reg.Register("file", &contentFileContextProbe{
+		apply: func(ctx context.Context, cfg map[string]any) (*module.ApplyResult, error) {
+			env, ok := module.ContentFileContextFromContext(ctx)
+			if !ok {
+				return nil, errors.New("missing content_file context")
+			}
+			if env.Render == nil {
+				return nil, errors.New("missing content_file renderer")
+			}
+			rendered, err := env.Render("hello {{ who }}")
+			if err != nil {
+				return nil, err
+			}
+			gotDir = env.PlaybookDir
+			gotRendered = append(gotRendered, rendered)
+			return &module.ApplyResult{Changed: true, Message: "ok"}, nil
+		},
+	}))
+
+	exec := New(log, invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyConnectionManager{},
+	}, 1, false)
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: content-file-context
+  version: "1.0.0"
+targets: [single]
+vars:
+  who: world
+steps:
+  - name: write-config
+    module: file
+    config:
+      path: /etc/app.conf
+      state: file
+      content_file: templates/app.conf
+`))
+	require.NoError(t, err)
+	pb.Filename = filepath.Join(playbookDir, "playbook.yml")
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.NoError(t, err)
+	assert.True(t, res.Success)
+	assert.Equal(t, playbookDir, gotDir)
+	assert.Equal(t, []string{"hello world"}, gotRendered)
 }
 
 func TestApply_ConcurrentExecutionsIsolatePlaybookVariables(t *testing.T) {

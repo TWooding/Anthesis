@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,17 +31,18 @@ type FileModule struct {
 
 // FileConfig represents configuration for file operations
 type FileConfig struct {
-	Path       string            `yaml:"path" json:"path"`
-	State      string            `yaml:"state" json:"state"`                   // file, directory, absent, link, hard
-	Src        string            `yaml:"src,omitempty" json:"src,omitempty"`   // Source path for link and hard states
-	Mode       string            `yaml:"mode,omitempty" json:"mode,omitempty"` // File permissions (e.g., "0644", "755")
-	Owner      string            `yaml:"owner,omitempty" json:"owner,omitempty"`
-	Group      string            `yaml:"group,omitempty" json:"group,omitempty"`
-	Content    string            `yaml:"content,omitempty" json:"content,omitempty"`
-	Backup     bool              `yaml:"backup,omitempty" json:"backup,omitempty"`
-	Recursive  bool              `yaml:"recursive,omitempty" json:"recursive,omitempty"`
-	Force      bool              `yaml:"force,omitempty" json:"force,omitempty"`
-	Attributes map[string]string `yaml:"attributes,omitempty" json:"attributes,omitempty"`
+	Path        string            `yaml:"path" json:"path"`
+	State       string            `yaml:"state" json:"state"`                   // file, directory, absent, link, hard
+	Src         string            `yaml:"src,omitempty" json:"src,omitempty"`   // Source path for link and hard states
+	Mode        string            `yaml:"mode,omitempty" json:"mode,omitempty"` // File permissions (e.g., "0644", "755")
+	Owner       string            `yaml:"owner,omitempty" json:"owner,omitempty"`
+	Group       string            `yaml:"group,omitempty" json:"group,omitempty"`
+	Content     string            `yaml:"content,omitempty" json:"content,omitempty"`
+	ContentFile string            `yaml:"content_file,omitempty" json:"content_file,omitempty"` // Local controller file used to render content
+	Backup      bool              `yaml:"backup,omitempty" json:"backup,omitempty"`
+	Recursive   bool              `yaml:"recursive,omitempty" json:"recursive,omitempty"`
+	Force       bool              `yaml:"force,omitempty" json:"force,omitempty"`
+	Attributes  map[string]string `yaml:"attributes,omitempty" json:"attributes,omitempty"`
 }
 
 // NewFileModule creates a new file module
@@ -87,7 +89,7 @@ func (f *FileModule) Name() string {
 
 func (f *FileModule) ConfigSchema() module.ConfigSchema {
 	return module.ConfigSchema{
-		Fields: []string{"path", "state", "src", "mode", "owner", "group", "content", "backup", "recursive", "force"},
+		Fields: []string{"path", "state", "src", "mode", "owner", "group", "content", "content_file", "backup", "recursive", "force"},
 	}
 }
 
@@ -133,6 +135,9 @@ func (f *FileModule) Validate(config any) error {
 	if _, err := parseFileContentField(cfg); err != nil {
 		return err
 	}
+	if err := validateFileContentFileField(cfg); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -140,6 +145,9 @@ func (f *FileModule) Validate(config any) error {
 func (f *FileModule) Plan(ctx context.Context, config any) (*module.PlanResult, error) {
 	cfg, err := f.parseConfig(config)
 	if err != nil {
+		return nil, err
+	}
+	if err := resolveFileContent(ctx, cfg); err != nil {
 		return nil, err
 	}
 
@@ -296,6 +304,9 @@ func (f *FileModule) Apply(ctx context.Context, config any) (*module.ApplyResult
 	if err != nil {
 		return nil, err
 	}
+	if err := resolveFileContent(ctx, cfg); err != nil {
+		return nil, err
+	}
 
 	hostCtx, err := module.GetTargetHostCtx(ctx, config, f.connManager, f.logger)
 	if err != nil {
@@ -440,6 +451,13 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 		return nil, err
 	}
 
+	if err := validateFileContentFileField(configMap); err != nil {
+		return nil, err
+	}
+	if cfg.ContentFile, err = module.ParseOptionalStringField("file", configMap, "content_file"); err != nil {
+		return nil, err
+	}
+
 	if cfg.Src, err = module.ParseOptionalStringField("file", configMap, "src"); err != nil {
 		return nil, err
 	}
@@ -501,6 +519,55 @@ func fileContentScalar(value any) (string, error) {
 	default:
 		return "", fmt.Errorf("must be a string or scalar, got %T", value)
 	}
+}
+
+func validateFileContentFileField(configMap map[string]any) error {
+	raw, exists := configMap["content_file"]
+	if !exists || raw == nil {
+		return nil
+	}
+	value, err := module.ParseOptionalStringField("file", configMap, "content_file")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(value) == "" {
+		return diagnostic.ModuleValidationError("file", "content_file must not be empty")
+	}
+	if rawContent, hasContent := configMap["content"]; hasContent && rawContent != nil {
+		return diagnostic.ModuleValidationError("file", "specify only one of 'content' or 'content_file'")
+	}
+	return nil
+}
+
+// resolveFileContent reads content_file from the controller and renders any
+// Anthesis variables through the executor-provided context. Relative paths use
+// the playbook directory when available, otherwise the working directory.
+func resolveFileContent(ctx context.Context, cfg *FileConfig) error {
+	if cfg.ContentFile == "" {
+		return nil
+	}
+	filePath := cfg.ContentFile
+	fileCtx, ok := module.ContentFileContextFromContext(ctx)
+	if ok && fileCtx.PlaybookDir != "" && !filepath.IsAbs(filePath) {
+		filePath = filepath.Join(fileCtx.PlaybookDir, filePath)
+	}
+	if err := checkSingleTransferPath(filePath); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to read content_file %q: %w", cfg.ContentFile, err)
+	}
+	content := string(data)
+	if ok && fileCtx.Render != nil {
+		rendered, err := fileCtx.Render(content)
+		if err != nil {
+			return fmt.Errorf("failed to render content_file %q: %w", cfg.ContentFile, err)
+		}
+		content = rendered
+	}
+	cfg.Content = content
+	return nil
 }
 
 type posixFileHandler struct {
