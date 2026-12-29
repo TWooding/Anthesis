@@ -423,8 +423,9 @@ func (e *Executor) withContentFileContext(ctx context.Context, pb *playbook.Play
 		return rendered, nil
 	}
 	return module.WithContentFileContext(ctx, module.ContentFileContext{
-		PlaybookDir: playbookDir,
-		Render:      render,
+		PlaybookDir:        playbookDir,
+		DisallowLocalFiles: pb != nil && pb.DisallowLocalFiles,
+		Render:             render,
 	})
 }
 
@@ -693,7 +694,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 
 		// If this is a nested playbook step instead of a module:
 		if moduleConfig.Playbook != nil && moduleConfig.Module == "" {
-			nestedPlan, err := e.planPlaybookStep(ctx, moduleConfig, stepHosts, pb.Filename)
+			nestedPlan, err := e.planPlaybookStep(ctx, pb, moduleConfig, stepHosts, pb.Filename)
 			if err != nil {
 				e.logger.Error("Failed to plan nested playbook", "step", stepName, "error", err)
 				return nil, err

@@ -3,7 +3,9 @@ package playbook
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -36,7 +38,8 @@ type Playbook struct {
 	MaxFailPercentage   *float64         `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
 	As                  any              `yaml:"as,omitempty" json:"as,omitempty"` // playbook-level privilege declaration for all steps
 	Steps               []Step           `yaml:"steps" validate:"required,dive"`
-	Filename            string           // internal: source filename for error reporting
+	Filename            string           `yaml:"-" json:"-"` // internal: local filesystem path when loaded from disk
+	DisallowLocalFiles  bool             `yaml:"-" json:"-"` // internal: forbid reading local controller files for remote sources
 	source              []byte           // internal: source content for error reporting
 	allowMissingTargets bool             // internal: allow a playbook with no targets when inheriting from parent
 }
@@ -51,18 +54,18 @@ type Metadata struct {
 
 // Step represents a single step in the playbook
 type Step struct {
-	Name      string         `yaml:"name,omitempty"`
-	Module    string         `yaml:"module,omitempty"`
-	Playbook  any            `yaml:"playbook,omitempty"`
-	Use       string         `yaml:"use,omitempty"`
-	Args      map[string]any `yaml:"args,omitempty"`
-	WithItems any            `yaml:"with_items,omitempty"`
-	Loop      *LoopConfig    `yaml:"loop,omitempty"`
-	Targets   []string       `yaml:"targets,omitempty"`
-	DependsOn []string       `yaml:"depends_on,omitempty"`
-	When      string         `yaml:"when,omitempty"`
-	Register  string         `yaml:"register,omitempty"`
-	Config    map[string]any `yaml:"config,omitempty"`
+	Name              string         `yaml:"name,omitempty"`
+	Module            string         `yaml:"module,omitempty"`
+	Playbook          any            `yaml:"playbook,omitempty"`
+	Use               string         `yaml:"use,omitempty"`
+	Args              map[string]any `yaml:"args,omitempty"`
+	WithItems         any            `yaml:"with_items,omitempty"`
+	Loop              *LoopConfig    `yaml:"loop,omitempty"`
+	Targets           []string       `yaml:"targets,omitempty"`
+	DependsOn         []string       `yaml:"depends_on,omitempty"`
+	When              string         `yaml:"when,omitempty"`
+	Register          string         `yaml:"register,omitempty"`
+	Config            map[string]any `yaml:"config,omitempty"`
 	FailFast          *bool          `yaml:"fail_fast,omitempty" json:"fail_fast,omitempty"`
 	MaxFailPercentage *float64       `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
 	As                any            `yaml:"as,omitempty" json:"as,omitempty"` // step-level privilege declaration (see as.go)
@@ -123,7 +126,7 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 	return res.Playbook, nil
 }
 
-func resolveImportMacros(pb *Playbook) error {
+func resolveImportMacros(pb *Playbook, importFS fs.FS) error {
 	if len(pb.ImportMacros) == 0 {
 		return nil
 	}
@@ -141,12 +144,24 @@ func resolveImportMacros(pb *Playbook) error {
 	}
 
 	for _, importPath := range pb.ImportMacros {
-		fullPath := importPath
-		if !filepath.IsAbs(importPath) {
-			fullPath = filepath.Join(baseDir, importPath)
+		var data []byte
+		var err error
+		if importFS != nil {
+			// ImportFS paths are rooted and slash-separated; resolve relative to
+			// the playbook's directory and refuse anything outside the root.
+			rel := filepath.ToSlash(importPath)
+			fullPath := path.Clean(path.Join(path.Dir(filepath.ToSlash(pb.Filename)), rel))
+			if path.IsAbs(rel) || !fs.ValidPath(fullPath) {
+				return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("imported macro file '%s' escapes the source root", importPath), string(pb.source))
+			}
+			data, err = fs.ReadFile(importFS, fullPath)
+		} else {
+			fullPath := importPath
+			if !filepath.IsAbs(importPath) {
+				fullPath = filepath.Join(baseDir, importPath)
+			}
+			data, err = os.ReadFile(fullPath)
 		}
-
-		data, err := os.ReadFile(fullPath)
 		if err != nil {
 			return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("failed to read imported macro file '%s': %v", importPath, err), string(pb.source))
 		}
@@ -211,7 +226,6 @@ func (p *Playbook) Validate() error {
 		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'as': %v", err), source)
 	}
 
-
 	if err := validateMaxFailPercentage(p.MaxFailPercentage); err != nil {
 		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'max_fail_percentage': %v", err), source)
 	}
@@ -264,7 +278,6 @@ func (s *Step) Validate() error {
 	if err := validateAs(s.As); err != nil {
 		return fmt.Errorf("invalid 'as': %w", err)
 	}
-
 
 	if err := validateMaxFailPercentage(s.MaxFailPercentage); err != nil {
 		return fmt.Errorf("invalid 'max_fail_percentage': %w", err)

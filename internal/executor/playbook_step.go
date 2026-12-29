@@ -49,7 +49,10 @@ func checkAndPushPlaybookChain(ctx context.Context, parentFile, childPath string
 
 // loadNestedPlaybook loads a nested playbook referenced by a step, resolving its
 // path against the parent file, checking for cycles, and evaluating templated vars.
-func (e *Executor) loadNestedPlaybook(ctx context.Context, step playbook.Step, parentFile string, activeParentHosts []*inventory.Host, planMode bool) (context.Context, *playbook.Playbook, error) {
+func (e *Executor) loadNestedPlaybook(ctx context.Context, parentPb *playbook.Playbook, step playbook.Step, parentFile string, activeParentHosts []*inventory.Host, planMode bool) (context.Context, *playbook.Playbook, error) {
+	if parentPb != nil && parentPb.DisallowLocalFiles {
+		return ctx, nil, fmt.Errorf("nested playbook steps cannot read local controller files from a remote playbook source")
+	}
 	ref, err := step.ParsePlaybookRef()
 	if err != nil {
 		return ctx, nil, fmt.Errorf("failed to parse playbook reference: %w", err)
@@ -68,7 +71,10 @@ func (e *Executor) loadNestedPlaybook(ctx context.Context, step playbook.Step, p
 	}
 
 	path := srcPath
-	if !filepath.IsAbs(path) && parentFile != "" {
+	if !filepath.IsAbs(path) {
+		if parentFile == "" {
+			return ctx, nil, fmt.Errorf("relative nested playbook %q requires a local parent playbook file", srcPath)
+		}
 		path = filepath.Join(filepath.Dir(parentFile), path)
 	}
 
@@ -123,7 +129,7 @@ func (e *Executor) executePlaybookStep(ctx context.Context, parentPb *playbook.P
 
 	e.logger.Info("Executing playbook step", "step", stepName)
 
-	nextCtx, childPb, err := e.loadNestedPlaybook(ctx, step, parentFile, activeParentHosts, false)
+	nextCtx, childPb, err := e.loadNestedPlaybook(ctx, parentPb, step, parentFile, activeParentHosts, false)
 	if err != nil {
 		return ModuleResult{
 			StepName:   stepName,
@@ -268,8 +274,8 @@ func (e *Executor) executePlaybookStep(ctx context.Context, parentPb *playbook.P
 }
 
 // planPlaybookStep generates a plan for a nested playbook reference
-func (e *Executor) planPlaybookStep(ctx context.Context, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) (*Plan, error) {
-	nextCtx, childPb, err := e.loadNestedPlaybook(ctx, step, parentFile, activeParentHosts, true)
+func (e *Executor) planPlaybookStep(ctx context.Context, parentPb *playbook.Playbook, step playbook.Step, activeParentHosts []*inventory.Host, parentFile string) (*Plan, error) {
+	nextCtx, childPb, err := e.loadNestedPlaybook(ctx, parentPb, step, parentFile, activeParentHosts, true)
 	if err != nil {
 		return nil, err
 	}

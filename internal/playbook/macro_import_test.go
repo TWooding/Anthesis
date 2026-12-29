@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -112,6 +113,72 @@ steps:
 	assert.Contains(t, pb.Steps[0].Name, "Local step overrides library")
 }
 
+func TestParseBytes_ImportFSResolvesRelativeImportsWithinRoot(t *testing.T) {
+	appData := []byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: fs-import
+  version: "1.0.0"
+targets: [localhost]
+import_macros:
+  - ../macros/shared.yaml
+steps:
+  - use: shared
+`)
+	fsys := fstest.MapFS{
+		"hosts/app.yaml": {Data: appData},
+		"macros/shared.yaml": {Data: []byte(`
+macros:
+  shared:
+    steps:
+      - name: shared-step
+        module: debug
+`),
+		},
+	}
+	res := ParseBytes(appData, ParseOptions{SourceName: "hosts/app.yaml", ImportFS: fsys})
+	require.NoError(t, res.FirstError())
+	require.Len(t, res.Playbook.Steps, 1)
+	assert.Contains(t, res.Playbook.Steps[0].Name, "shared-step")
+	assert.Empty(t, res.Playbook.Filename)
+}
+
+func TestParseBytes_ImportFSRejectsEscapingAndAbsoluteImports(t *testing.T) {
+	tests := []struct {
+		name       string
+		importPath string
+	}{
+		{"parent escape", "../outside.yaml"},
+		{"nested escape", "libs/../../outside.yaml"},
+		{"absolute", "/etc/passwd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			appData := []byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: fs-escape
+  version: "1.0.0"
+targets: [localhost]
+import_macros:
+  - ` + tt.importPath + `
+steps:
+  - name: debug
+    module: debug
+`)
+			fsys := fstest.MapFS{
+				"app.yaml":     {Data: appData},
+				"outside.yaml": {Data: []byte("macros: {}\n")},
+			}
+			res := ParseBytes(appData, ParseOptions{SourceName: "app.yaml", ImportFS: fsys})
+			require.Error(t, res.FirstError())
+			assert.Contains(t, res.FirstError().Error(), "escapes the source root")
+		})
+	}
+}
+
 func TestLoadFromBytesRejectsImportMacros(t *testing.T) {
 	tempDir := t.TempDir()
 	libFile := filepath.Join(tempDir, "shared.yaml")
@@ -135,4 +202,3 @@ steps:
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "import_macros")
 }
-

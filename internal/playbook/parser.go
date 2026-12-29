@@ -2,6 +2,7 @@ package playbook
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -24,6 +25,10 @@ type ParseOptions struct {
 	AllowMissingTargets bool
 	// AllowFileImports enables resolving `import_macros` from disk.
 	AllowFileImports bool
+	// ImportFS, when non-nil, resolves `import_macros` within this filesystem
+	// using slash-separated paths relative to the playbook's directory. Paths
+	// cannot escape the filesystem root.
+	ImportFS fs.FS
 	// Registry enables static module existence and config validation when non-nil.
 	Registry *module.Registry
 }
@@ -199,7 +204,10 @@ func ParseBytes(data []byte, opts ParseOptions) *ParseResult {
 	// Decode the AST directly into Playbook (preserving original node positions on type errors).
 	var pb Playbook
 	pb.source = data
-	if filepath.IsAbs(sourceName) {
+	if !opts.AllowFileImports || opts.ImportFS != nil {
+		// Non-disk playbooks keep sourceName only for diagnostics and ImportFS resolution.
+		pb.Filename = sourceName
+	} else if filepath.IsAbs(sourceName) {
 		pb.Filename = sourceName
 	} else if abs, err := filepath.Abs(sourceName); err == nil {
 		pb.Filename = abs
@@ -229,13 +237,13 @@ func ParseBytes(data []byte, opts ParseOptions) *ParseResult {
 
 	// Expand import_macros and macros/loops into concrete steps.
 	macroErr := false
-	if len(pb.ImportMacros) > 0 && !opts.AllowFileImports {
+	if len(pb.ImportMacros) > 0 && !opts.AllowFileImports && opts.ImportFS == nil {
 		line, col := locIndex.fieldPos("import_macros", 1, 1)
 		res.Diagnostics = append(res.Diagnostics,
 			diagnostic.PlaybookValidationError(sourceName, "import_macros is only supported when loading playbooks from a local file", source).
 				WithLocation(diagnostic.Location{File: sourceName, Line: line, Column: col}))
 		macroErr = true
-	} else if err := resolveImportMacros(&pb); err != nil {
+	} else if err := resolveImportMacros(&pb, opts.ImportFS); err != nil {
 		line, col := locIndex.fieldPos("import_macros", 1, 1)
 		res.Diagnostics = append(res.Diagnostics, wrapWithLocation(err, sourceName, line, col, source))
 		macroErr = true
@@ -272,6 +280,9 @@ func ParseBytes(data []byte, opts ParseOptions) *ParseResult {
 	sortDiagnosticsByLocation(res.Warnings)
 
 	if len(res.Diagnostics) == 0 {
+		if !opts.AllowFileImports {
+			pb.Filename = ""
+		}
 		res.Playbook = &pb
 	}
 	return res

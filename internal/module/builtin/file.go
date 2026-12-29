@@ -548,8 +548,16 @@ func resolveFileContent(ctx context.Context, cfg *FileConfig) error {
 	}
 	filePath := cfg.ContentFile
 	fileCtx, ok := module.ContentFileContextFromContext(ctx)
-	if ok && fileCtx.PlaybookDir != "" && !filepath.IsAbs(filePath) {
-		filePath = filepath.Join(fileCtx.PlaybookDir, filePath)
+	if ok {
+		if fileCtx.DisallowLocalFiles {
+			return fmt.Errorf("failed to read content_file %q: local controller files cannot be read from a remote playbook source", cfg.ContentFile)
+		}
+		if !filepath.IsAbs(filePath) {
+			if fileCtx.PlaybookDir == "" {
+				return fmt.Errorf("failed to read content_file %q: relative content_file requires a local playbook file", cfg.ContentFile)
+			}
+			filePath = filepath.Join(fileCtx.PlaybookDir, filePath)
+		}
 	}
 	if err := checkSingleTransferPath(filePath); err != nil {
 		return err

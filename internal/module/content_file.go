@@ -5,8 +5,9 @@ import "context"
 // ContentFileContext carries controller-side context for modules that read
 // local files relative to the playbook and render them per host.
 type ContentFileContext struct {
-	PlaybookDir string
-	Render      func(string) (string, error)
+	PlaybookDir        string
+	DisallowLocalFiles bool
+	Render             func(string) (string, error)
 }
 
 type contentFileContextKey struct{}
