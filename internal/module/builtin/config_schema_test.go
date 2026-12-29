@@ -29,7 +29,7 @@ func TestAllBuiltinModules_ConfigSchemaAndRejectUnknownFields(t *testing.T) {
 		{
 			name:        "copy",
 			mod:         NewCopyModule(nil, log),
-			validConfig: map[string]any{"src": "/a", "dest": "/b", "mode": "0644", "recursive": true},
+			validConfig: map[string]any{"src": "/a", "dest": "/b", "mode": "0644", "recursive": true, "include_hidden": true},
 			badKey:      "source",
 		},
 		{
