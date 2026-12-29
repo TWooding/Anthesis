@@ -130,6 +130,10 @@ func (f *FileModule) Validate(config any) error {
 		}
 	}
 
+	if _, err := parseFileContentField(cfg); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -432,7 +436,7 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 		return nil, err
 	}
 
-	if cfg.Content, err = module.ParseOptionalStringField("file", configMap, "content"); err != nil {
+	if cfg.Content, err = parseFileContentField(configMap); err != nil {
 		return nil, err
 	}
 
@@ -453,6 +457,50 @@ func (f *FileModule) parseConfig(config any) (*FileConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// parseFileContentField accepts a string, scalar, or list of lines. Lists
+// are joined with newlines so a variable resolved to a list of lines can be
+// used directly as file content by the executor.
+func parseFileContentField(configMap map[string]any) (string, error) {
+	raw, exists := configMap["content"]
+	if !exists || raw == nil {
+		return "", nil
+	}
+	switch v := raw.(type) {
+	case string:
+		return v, nil
+	case []string:
+		return strings.Join(v, "\n"), nil
+	case []any:
+		lines := make([]string, len(v))
+		for i, item := range v {
+			line, err := fileContentScalar(item)
+			if err != nil {
+				return "", diagnostic.ModuleValidationError("file", fmt.Sprintf("content[%d] %v", i, err))
+			}
+			lines[i] = line
+		}
+		return strings.Join(lines, "\n"), nil
+	default:
+		line, err := fileContentScalar(raw)
+		if err != nil {
+			return "", diagnostic.ModuleValidationError("file",
+				"content must be a string, scalar, or list of strings")
+		}
+		return line, nil
+	}
+}
+
+func fileContentScalar(value any) (string, error) {
+	switch v := value.(type) {
+	case string:
+		return v, nil
+	case bool, int, int64, uint64, float64:
+		return fmt.Sprintf("%v", v), nil
+	default:
+		return "", fmt.Errorf("must be a string or scalar, got %T", value)
+	}
 }
 
 type posixFileHandler struct {

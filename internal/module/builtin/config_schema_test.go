@@ -120,6 +120,12 @@ func TestAllBuiltinModules_ConfigSchemaAndRejectUnknownFields(t *testing.T) {
 			badKey:      "cmd",
 		},
 		{
+			name:        "stat",
+			mod:         NewStatModule(nil, log),
+			validConfig: map[string]any{"path": "/etc/hosts", "follow": false},
+			badKey:      "dest",
+		},
+		{
 			name:        "sysctl",
 			mod:         NewSysctlModule(nil, log),
 			validConfig: map[string]any{"name": "vm.swappiness", "value": "10", "persist": true},

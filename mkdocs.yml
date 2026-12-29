@@ -40,6 +40,7 @@ nav:
           - debug: v1/usage/modules/debug.md
           - edit: v1/usage/modules/edit.md
           - file: v1/usage/modules/file.md
+          - stat: v1/usage/modules/stat.md
           - firewall: v1/usage/modules/firewall.md
           - group: v1/usage/modules/group.md
           - hostname: v1/usage/modules/hostname.md

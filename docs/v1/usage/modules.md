@@ -6,6 +6,7 @@ This document describes the built-in modules available in Anthesis. For general 
 
 - [`debug`](modules/debug.md) -- log debug messages (`-v` / `log_level: debug`)
 - [`file`](modules/file.md) -- manage files and directories
+- [`stat`](modules/stat.md) -- inspect path metadata (read-only)
 - [`edit`](modules/edit.md) -- make idempotent line and regex edits to text files
 - [`copy`](modules/copy.md) -- copy files on the remote host (remote-to-remote)
 - [`package`](modules/package.md) -- install/remove software packages

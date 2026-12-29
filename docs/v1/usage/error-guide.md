@@ -99,7 +99,7 @@ error[E001]: failed to parse playbook YAML
 error[E100]: module 'packag' not found
    |
   = note: Referenced in step: install-nginx
-  = help: Available modules: copy, cron, debug, edit, file, firewall, group, hostname, package, reboot, service, shell, sysctl, transfer, user
+  = help: Available modules: copy, cron, debug, edit, file, firewall, group, hostname, package, reboot, service, shell, stat, sysctl, transfer, user
          Check the module name for typos.
   = docs: https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/modules.md
 ```

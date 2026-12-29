@@ -7,7 +7,7 @@
 
 Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and reliability.
 
-**Status:** Beta. Feature-complete. All 15 built-in modules are tested across Linux (SSH) and Windows (WinRM); minor syntax or API adjustments may still occur before `v1.0.0`.
+**Status:** Beta. Feature-complete. All 16 built-in modules are tested across Linux (SSH) and Windows (WinRM); minor syntax or API adjustments may still occur before `v1.0.0`.
 
 ## Quickstart
 
@@ -72,7 +72,7 @@ For full details and manual installation steps, see the [Usage Guide](https://tw
 - **Agent Mode**: Hybrid architecture supporting both "Push" (CLI) and "Pull" (Agent) models for edge/firewalled environments, the agent polls a local file or HTTP URL on an interval and applies only when the plan reports changes
 - **Multi-Protocol Support**: Unified connector architecture supporting SSH, WinRM, and local execution
 - **Connection Pooling**: Efficient session reuse across multiple operations
-- **Modular Design**: 15 composable built-in modules (`debug`, `file`, `edit`, `copy`, `package`, `service`, `shell`, `transfer`, `user`, `group`, `cron`, `firewall`, `sysctl`, `hostname`, `reboot`)
+- **Modular Design**: 16 composable built-in modules (`debug`, `file`, `stat`, `edit`, `copy`, `package`, `service`, `shell`, `transfer`, `user`, `group`, `cron`, `firewall`, `sysctl`, `hostname`, `reboot`)
 - **Declarative State**: Resource modules take a desired `state` (e.g. `present`/`absent`) and compute the diff before changing anything
 - **Inventory**: Static YAML inventories with groups and host ranges, plus hosts managed through the web UI; dynamic (cloud) discovery is planned
 - **Scheduled Jobs**: Automate playbook execution with cron-based scheduling
@@ -149,7 +149,7 @@ Full documentation is published at **[twooding.github.io/Anthesis](https://twood
 - **Playbook & Inventory Syntax** ([Overview](https://twooding.github.io/Anthesis/v1/usage/syntax/))
   - [Playbook Syntax](https://twooding.github.io/Anthesis/v1/usage/syntax/playbook/) · [Inventory Syntax](https://twooding.github.io/Anthesis/v1/usage/syntax/inventory/) · [Variables & Facts](https://twooding.github.io/Anthesis/v1/usage/syntax/variables/) · [Selectors](https://twooding.github.io/Anthesis/v1/usage/syntax/selectors/) · [Ranges](https://twooding.github.io/Anthesis/v1/usage/syntax/ranges/) · [Macros](https://twooding.github.io/Anthesis/v1/usage/syntax/macros/) · [Complete Examples](https://twooding.github.io/Anthesis/v1/usage/syntax/examples/)
 - **Built-in Modules** ([Overview](https://twooding.github.io/Anthesis/v1/usage/modules/))
-  - [`copy`](https://twooding.github.io/Anthesis/v1/usage/modules/copy/) · [`cron`](https://twooding.github.io/Anthesis/v1/usage/modules/cron/) · [`debug`](https://twooding.github.io/Anthesis/v1/usage/modules/debug/) · [`edit`](https://twooding.github.io/Anthesis/v1/usage/modules/edit/) · [`file`](https://twooding.github.io/Anthesis/v1/usage/modules/file/) · [`firewall`](https://twooding.github.io/Anthesis/v1/usage/modules/firewall/) · [`group`](https://twooding.github.io/Anthesis/v1/usage/modules/group/) · [`hostname`](https://twooding.github.io/Anthesis/v1/usage/modules/hostname/) · [`package`](https://twooding.github.io/Anthesis/v1/usage/modules/package/) · [`reboot`](https://twooding.github.io/Anthesis/v1/usage/modules/reboot/) · [`service`](https://twooding.github.io/Anthesis/v1/usage/modules/service/) · [`shell`](https://twooding.github.io/Anthesis/v1/usage/modules/shell/) · [`sysctl`](https://twooding.github.io/Anthesis/v1/usage/modules/sysctl/) · [`transfer`](https://twooding.github.io/Anthesis/v1/usage/modules/transfer/) · [`user`](https://twooding.github.io/Anthesis/v1/usage/modules/user/)
+  - [`copy`](https://twooding.github.io/Anthesis/v1/usage/modules/copy/) · [`cron`](https://twooding.github.io/Anthesis/v1/usage/modules/cron/) · [`debug`](https://twooding.github.io/Anthesis/v1/usage/modules/debug/) · [`edit`](https://twooding.github.io/Anthesis/v1/usage/modules/edit/) · [`file`](https://twooding.github.io/Anthesis/v1/usage/modules/file/) · [`firewall`](https://twooding.github.io/Anthesis/v1/usage/modules/firewall/) · [`group`](https://twooding.github.io/Anthesis/v1/usage/modules/group/) · [`hostname`](https://twooding.github.io/Anthesis/v1/usage/modules/hostname/) · [`package`](https://twooding.github.io/Anthesis/v1/usage/modules/package/) · [`reboot`](https://twooding.github.io/Anthesis/v1/usage/modules/reboot/) · [`service`](https://twooding.github.io/Anthesis/v1/usage/modules/service/) · [`shell`](https://twooding.github.io/Anthesis/v1/usage/modules/shell/) · [`stat`](https://twooding.github.io/Anthesis/v1/usage/modules/stat/) · [`sysctl`](https://twooding.github.io/Anthesis/v1/usage/modules/sysctl/) · [`transfer`](https://twooding.github.io/Anthesis/v1/usage/modules/transfer/) · [`user`](https://twooding.github.io/Anthesis/v1/usage/modules/user/)
 - **Agent & Web Interface**
   - [Agent Mode (Pull Mode)](https://twooding.github.io/Anthesis/v1/usage/agent-mode/) — autonomous polling agent for edge and firewalled hosts
   - [Web Dashboard](https://twooding.github.io/Anthesis/v1/usage/web-dashboard/) — UI for playbooks, inventory, scheduled jobs, and RBAC/SSO

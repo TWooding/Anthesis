@@ -31,7 +31,7 @@ This document describes the architecture and internal design of Anthesis.
 
 **Executor** (`internal/executor/`) -- Orchestrates playbook execution, handles parallel task processing across hosts, and aggregates results.
 
-**Module System** (`internal/module/`) -- Registry-based module lifecycle. All modules implement a standard `Apply`/`Plan`/`Validate` interface. Built-in modules (15): `copy`, `cron`, `debug`, `edit`, `file`, `firewall`, `group`, `hostname`, `package`, `reboot`, `service`, `shell`, `sysctl`, `transfer`, `user`.
+**Module System** (`internal/module/`) -- Registry-based module lifecycle. All modules implement a standard `Apply`/`Plan`/`Validate` interface. Built-in modules (16): `copy`, `cron`, `debug`, `edit`, `file`, `firewall`, `group`, `hostname`, `package`, `reboot`, `service`, `shell`, `stat`, `sysctl`, `transfer`, `user`.
 
 **Inventory** (`internal/inventory/`) -- Parses multi-inventory YAML files, resolves host groups, and manages variables.
 

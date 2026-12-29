@@ -130,6 +130,7 @@ func (c *Container) CreateExecutor(interactive bool) (*executor.Executor, error)
 	}{
 		{"debug", builtin.NewDebugModule(compositeManager, redactingLogger)},
 		{"file", builtin.NewFileModule(compositeManager, redactingLogger)},
+		{"stat", builtin.NewStatModule(compositeManager, redactingLogger)},
 		{"edit", builtin.NewEditModule(compositeManager, redactingLogger)},
 		{"copy", builtin.NewCopyModule(compositeManager, redactingLogger)},
 		{"package", builtin.NewPackageModule(compositeManager, redactingLogger)},

@@ -33,6 +33,32 @@ The File module handles file and directory operations across different operating
 - `force`: Optional bool. When true, skips content comparison to overwrite `file` targets and replaces conflicting existing paths for `link` and `hard` operations (`directory` and `absent` do not use `force`).
 - `backup`: Optional bool. Default false. Not yet implemented in `Apply`, but validated in config.
 
+## Variables in `content`
+
+`content` supports Anthesis variables (`{{ variable }}`), facts (`{{ facts.hostname }}`), registered step results, and `{{ item }}` loop values. Substitution happens per host before the file is written, so one step can render different content for each host:
+
+```yaml
+- name: deploy-config
+  module: file
+  config:
+    path: /etc/myapp/app.conf
+    state: file
+    content: |
+      hostname={{ facts.hostname }}
+      greeting={{ greeting }}
+```
+
+`content` also accepts scalar values (rendered as strings) and lists of lines (joined with newlines), which is useful when a variable resolves to a list of lines:
+
+```yaml
+- name: write-variable-content
+  module: file
+  config:
+    path: /etc/myapp/lines.txt
+    state: file
+    content: "{{ my_lines }}"
+```
+
 ## Home Directory Expansion (`~`)
 
 A leading `~` in `path` and `src` expands to the home directory of the user Anthesis connects to the target as (the SSH, WinRM, or local user), not the home directory of any user the commands are escalated to:

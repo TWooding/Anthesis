@@ -158,6 +158,44 @@ func TestFileModuleApply_AbsentSkipsPermissions(t *testing.T) {
 	assert.Equal(t, "Path /tmp/obsolete.txt ensured absent", result.Message)
 }
 
+func TestFileContentFieldAcceptsVariablesAndLists(t *testing.T) {
+	tests := []struct {
+		name    string
+		content any
+		want    string
+		wantErr bool
+	}{
+		{name: "string", content: "hello", want: "hello"},
+		{name: "scalar number", content: 42, want: "42"},
+		{name: "scalar bool", content: true, want: "true"},
+		{name: "list of strings", content: []any{"line one", "line two"}, want: "line one\nline two"},
+		{name: "list of mixed scalars", content: []any{"port", 8080}, want: "port\n8080"},
+		{name: "invalid list item", content: []any{map[string]any{"a": "b"}}, wantErr: true},
+		{name: "invalid type", content: map[string]any{"a": "b"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseFileContentField(map[string]any{"content": tt.content})
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	// Validate must reject an invalid content value too.
+	err := NewFileModule(nil, logger.New()).Validate(map[string]any{
+		"path":    "/tmp/test",
+		"state":   "file",
+		"content": map[string]any{"nested": "value"},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "content must be a string")
+}
+
 func TestWindowsFileHandlerSetPermissionsPropagatesOwnerError(t *testing.T) {
 	h := &windowsFileHandler{logger: logger.New()}
 	cfg := &FileConfig{Path: `C:\temp\file.txt`, Owner: "Admin"}

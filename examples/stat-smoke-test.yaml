@@ -1,0 +1,137 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: stat-smoke-test
+  version: "1.0.0"
+  description: Create files and directories under ~ and verify the stat module
+
+targets:
+  - localhost
+
+as: none
+
+vars:
+  smoke_message: "hello from stat-smoke-test"
+
+steps:
+  - name: create-test-directory
+    module: file
+    config:
+      path: "~/anthesis-stat-test"
+      state: directory
+      mode: "0755"
+
+  - name: create-test-file
+    module: file
+    depends_on: [create-test-directory]
+    config:
+      path: "~/anthesis-stat-test/hello.txt"
+      state: file
+      mode: "0644"
+      content: |
+        {{ smoke_message }}
+        This file was created by the stat smoke test.
+
+  - name: create-nested-directory
+    module: file
+    depends_on: [create-test-directory]
+    config:
+      path: "~/anthesis-stat-test/nested"
+      state: directory
+      mode: "0755"
+
+  - name: create-nested-file
+    module: file
+    depends_on: [create-nested-directory]
+    config:
+      path: "~/anthesis-stat-test/nested/child.txt"
+      state: file
+      content: "nested child file"
+
+  - name: stat-test-directory
+    module: stat
+    depends_on: [create-test-file, create-nested-file]
+    register: test_dir
+    config:
+      path: "~/anthesis-stat-test"
+
+  - name: stat-test-file
+    module: stat
+    depends_on: [create-test-file]
+    register: test_file
+    config:
+      path: "~/anthesis-stat-test/hello.txt"
+
+  - name: stat-test-file-follow
+    module: stat
+    depends_on: [create-test-file]
+    register: test_file_follow
+    config:
+      path: "~/anthesis-stat-test/hello.txt"
+      follow: true
+
+  - name: stat-nested-directory
+    module: stat
+    depends_on: [create-nested-file]
+    register: nested_dir
+    config:
+      path: "~/anthesis-stat-test/nested"
+
+  - name: stat-nested-file
+    module: stat
+    depends_on: [create-nested-file]
+    register: nested_file
+    config:
+      path: "~/anthesis-stat-test/nested/child.txt"
+
+  - name: stat-missing-path
+    module: stat
+    register: missing_path
+    config:
+      path: "~/anthesis-stat-test/does-not-exist"
+
+  - name: report-stat-details
+    module: debug
+    depends_on:
+      - stat-test-directory
+      - stat-test-file
+      - stat-test-file-follow
+      - stat-nested-directory
+      - stat-nested-file
+      - stat-missing-path
+    config:
+      message: >-
+        dir(exists={{ test_dir.exists }}, is_dir={{ test_dir.is_dir }}, entries={{ test_dir.entry_count }}, has_contents={{ test_dir.has_contents }}, owner={{ test_dir.owner }}) |
+        file(exists={{ test_file.exists }}, is_file={{ test_file.is_file }}, size={{ test_file.size }}, mode={{ test_file.mode }}, owner={{ test_file.owner }}) |
+        file_follow(is_file={{ test_file_follow.is_file }}, follow_ok={{ test_file_follow.exists }}) |
+        nested_dir(is_dir={{ nested_dir.is_dir }}, has_contents={{ nested_dir.has_contents }}) |
+        nested_file(is_file={{ nested_file.is_file }}, size={{ nested_file.size }}) |
+        missing(exists={{ missing_path.exists }}, is_file={{ missing_path.is_file }})
+
+  - name: assert-directory-stat
+    module: shell
+    depends_on: [stat-test-directory]
+    when: "test_dir.exists != true || test_dir.is_dir != true || test_dir.has_contents != true || test_dir.entry_count < 2"
+    config:
+      command: "echo 'unexpected directory stat result'; exit 1"
+
+  - name: assert-file-stat
+    module: shell
+    depends_on: [stat-test-file, stat-test-file-follow]
+    when: "test_file.exists != true || test_file.is_file != true || test_file.size <= 0 || test_file_follow.is_file != true"
+    config:
+      command: "echo 'unexpected file stat result'; exit 1"
+
+  - name: assert-nested-stat
+    module: shell
+    depends_on: [stat-nested-directory, stat-nested-file]
+    when: "nested_dir.is_dir != true || nested_dir.has_contents != true || nested_file.is_file != true || nested_file.size <= 0"
+    config:
+      command: "echo 'unexpected nested stat result'; exit 1"
+
+  - name: assert-missing-path-stat
+    module: shell
+    depends_on: [stat-missing-path]
+    when: "missing_path.exists == true || missing_path.is_file == true"
+    config:
+      command: "echo 'unexpected missing path stat result'; exit 1"

@@ -434,8 +434,8 @@ type hostRecordingModule struct {
 	onApply func(host string, cfg map[string]any) (*module.ApplyResult, error)
 }
 
-func (m *hostRecordingModule) Name() string                      { return "rec" }
-func (m *hostRecordingModule) Validate(config any) error         { return nil }
+func (m *hostRecordingModule) Name() string              { return "rec" }
+func (m *hostRecordingModule) Validate(config any) error { return nil }
 func (m *hostRecordingModule) Plan(_ context.Context, _ any) (*module.PlanResult, error) {
 	return &module.PlanResult{}, nil
 }
@@ -725,6 +725,63 @@ steps:
 	assert.False(t, res.Success, "overall execution must be marked failed when h2 panicked")
 	assert.Equal(t, 1, res.Failed)
 	assert.Equal(t, 2, res.OK)
+}
+
+func TestApply_SubstitutesVariablesInFileContent(t *testing.T) {
+	log := logger.New()
+	invMgr := inventory.NewMultiInventoryManager(log)
+	require.NoError(t, invMgr.LoadInventoriesFromBytes([]byte(`apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: single
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    connector_type: ssh
+`), "test"))
+
+	var contents []string
+	reg := module.NewRegistry()
+	require.NoError(t, reg.Register("file", &hostRecordingModule{
+		onApply: func(host string, cfg map[string]any) (*module.ApplyResult, error) {
+			content, _ := cfg["content"].(string)
+			contents = append(contents, content)
+			return &module.ApplyResult{Changed: true, Message: "written"}, nil
+		},
+	}))
+
+	exec := New(log, invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyConnectionManager{},
+	}, 1, false)
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: file-content-vars
+  version: "1.0.0"
+targets: [single]
+vars:
+  greeting: hello
+  port: 8080
+steps:
+  - name: write-config
+    module: file
+    loop:
+      items:
+        - { name: alpha }
+        - { name: beta }
+    config:
+      path: "/tmp/{{ item.name }}.conf"
+      state: file
+      content: "{{ greeting }}:{{ item.name }}:{{ port }}"
+`))
+	require.NoError(t, err)
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.NoError(t, err)
+	assert.True(t, res.Success)
+	assert.Equal(t, []string{"hello:alpha:8080", "hello:beta:8080"}, contents)
 }
 
 func TestApply_ConcurrentExecutionsIsolatePlaybookVariables(t *testing.T) {

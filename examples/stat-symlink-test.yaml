@@ -1,0 +1,178 @@
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: stat-symlink-test
+  version: "1.0.0"
+  description: Create symlinks or a safe Windows junction under ~ and verify stat follow behavior
+
+targets:
+  - localhost
+
+as: none
+
+steps:
+  - name: create-symlink-test-directory
+    module: file
+    config:
+      path: "~/anthesis-stat-symlink-test"
+      state: directory
+      mode: "0755"
+
+  - name: create-target-file
+    module: file
+    depends_on: [create-symlink-test-directory]
+    config:
+      path: "~/anthesis-stat-symlink-test/target.txt"
+      state: file
+      mode: "0644"
+      content: "symlink target file"
+
+  - name: create-target-directory
+    module: file
+    depends_on: [create-symlink-test-directory]
+    config:
+      path: "~/anthesis-stat-symlink-test/target-dir"
+      state: directory
+      mode: "0755"
+
+  - name: create-target-dir-child
+    module: file
+    depends_on: [create-target-directory]
+    config:
+      path: "~/anthesis-stat-symlink-test/target-dir/child.txt"
+      state: file
+      content: "child inside target directory"
+
+  - name: create-file-symlink
+    module: file
+    when: "facts.os != 'Windows'"
+    depends_on: [create-target-file]
+    config:
+      path: "~/anthesis-stat-symlink-test/link-file.txt"
+      src: "~/anthesis-stat-symlink-test/target.txt"
+      state: link
+
+  - name: create-directory-symlink
+    module: file
+    when: "facts.os != 'Windows'"
+    depends_on: [create-target-dir-child]
+    config:
+      path: "~/anthesis-stat-symlink-test/link-dir"
+      src: "~/anthesis-stat-symlink-test/target-dir"
+      state: link
+
+  - name: create-directory-junction-windows
+    module: shell
+    when: "facts.os == 'Windows'"
+    depends_on: [create-target-dir-child]
+    config:
+      command: >-
+        New-Item -ItemType Junction
+        -Path "$env:USERPROFILE\anthesis-stat-symlink-test\link-dir"
+        -Target "$env:USERPROFILE\anthesis-stat-symlink-test\target-dir" | Out-Null
+
+  - name: stat-file-symlink
+    module: stat
+    when: "facts.os != 'Windows'"
+    depends_on: [create-file-symlink]
+    register: link_file
+    config:
+      path: "~/anthesis-stat-symlink-test/link-file.txt"
+      follow: false
+
+  - name: stat-file-symlink-follow
+    module: stat
+    when: "facts.os != 'Windows'"
+    depends_on: [create-file-symlink]
+    register: link_file_follow
+    config:
+      path: "~/anthesis-stat-symlink-test/link-file.txt"
+      follow: true
+
+  - name: stat-directory-symlink
+    module: stat
+    depends_on:
+      - create-directory-symlink
+      - create-directory-junction-windows
+    register: link_dir
+    config:
+      path: "~/anthesis-stat-symlink-test/link-dir"
+      follow: false
+
+  - name: stat-directory-symlink-follow
+    module: stat
+    depends_on:
+      - create-directory-symlink
+      - create-directory-junction-windows
+    register: link_dir_follow
+    config:
+      path: "~/anthesis-stat-symlink-test/link-dir"
+      follow: true
+
+  - name: report-symlink-stat-details
+    module: debug
+    when: "facts.os != 'Windows'"
+    depends_on:
+      - stat-file-symlink
+      - stat-file-symlink-follow
+      - stat-directory-symlink
+      - stat-directory-symlink-follow
+    config:
+      message: >-
+        link_file(exists={{ link_file.exists }}, is_link={{ link_file.is_link }}, is_file={{ link_file.is_file }}, is_dir={{ link_file.is_dir }}, target={{ link_file.target }}) |
+        link_file_follow(exists={{ link_file_follow.exists }}, is_link={{ link_file_follow.is_link }}, is_file={{ link_file_follow.is_file }}, size={{ link_file_follow.size }}, target={{ link_file_follow.target }}) |
+        link_dir(exists={{ link_dir.exists }}, is_link={{ link_dir.is_link }}, is_file={{ link_dir.is_file }}, is_dir={{ link_dir.is_dir }}, target={{ link_dir.target }}) |
+        link_dir_follow(exists={{ link_dir_follow.exists }}, is_link={{ link_dir_follow.is_link }}, is_dir={{ link_dir_follow.is_dir }}, has_contents={{ link_dir_follow.has_contents }}, target={{ link_dir_follow.target }})
+
+  - name: report-directory-junction-stat-details
+    module: debug
+    when: "facts.os == 'Windows'"
+    depends_on:
+      - stat-directory-symlink
+      - stat-directory-symlink-follow
+    config:
+      message: >-
+        link_dir(exists={{ link_dir.exists }}, is_link={{ link_dir.is_link }}, is_file={{ link_dir.is_file }}, is_dir={{ link_dir.is_dir }}, target={{ link_dir.target }}) |
+        link_dir_follow(exists={{ link_dir_follow.exists }}, is_link={{ link_dir_follow.is_link }}, is_dir={{ link_dir_follow.is_dir }}, has_contents={{ link_dir_follow.has_contents }}, target={{ link_dir_follow.target }})
+
+  - name: assert-file-symlink-stat
+    module: shell
+    when: "facts.os != 'Windows' && (link_file.exists != true || link_file.is_link != true || link_file.is_file == true || link_file.is_dir == true || !(link_file.target contains 'target.txt'))"
+    depends_on: [stat-file-symlink]
+    config:
+      command: "echo 'unexpected file symlink stat result'; exit 1"
+
+  - name: assert-file-symlink-follow-stat
+    module: shell
+    when: "facts.os != 'Windows' && (link_file_follow.exists != true || link_file_follow.is_link != true || link_file_follow.is_file != true || link_file_follow.size <= 0 || !(link_file_follow.target contains 'target.txt'))"
+    depends_on: [stat-file-symlink-follow]
+    config:
+      command: "echo 'unexpected followed file symlink stat result'; exit 1"
+
+  - name: assert-directory-symlink-stat
+    module: shell
+    when: "link_dir.exists != true || link_dir.is_link != true || link_dir.is_dir == true || link_dir.is_file == true || !(link_dir.target contains 'target-dir')"
+    depends_on: [stat-directory-symlink]
+    config:
+      command: "echo 'unexpected directory symlink stat result'; exit 1"
+
+  - name: assert-directory-symlink-follow-stat
+    module: shell
+    when: "link_dir_follow.exists != true || link_dir_follow.is_link != true || link_dir_follow.is_dir != true || link_dir_follow.has_contents != true || !(link_dir_follow.target contains 'target-dir')"
+    depends_on: [stat-directory-symlink-follow]
+    config:
+      command: "echo 'unexpected followed directory symlink stat result'; exit 1"
+
+  - name: cleanup-symlink-test-directory
+    module: file
+    depends_on:
+      - report-symlink-stat-details
+      - report-directory-junction-stat-details
+      - assert-file-symlink-stat
+      - assert-file-symlink-follow-stat
+      - assert-directory-symlink-stat
+      - assert-directory-symlink-follow-stat
+    config:
+      path: "~/anthesis-stat-symlink-test"
+      state: absent
+      recursive: true

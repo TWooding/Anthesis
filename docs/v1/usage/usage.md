@@ -311,7 +311,7 @@ anthesis --verbose apply playbook.yaml
 Common issues:
 
 - **SSH Connection Failed** -- verify key permissions (`chmod 600`), confirm `key_file` path, and test manually with `ssh -i <key_file> user@host`.
-- **Module Not Found** -- check spelling; available modules: debug, file, edit, copy, package, service, shell, transfer, user, group, cron, firewall, sysctl, hostname, reboot.
+- **Module Not Found** -- check spelling; available modules: debug, file, stat, edit, copy, package, service, shell, transfer, user, group, cron, firewall, sysctl, hostname, reboot.
 - **Permission Denied** -- ensure the inventory user has the required access on the target host.
 - **Playbook Validation Errors** -- validate YAML syntax and required fields (`metadata.name`, `metadata.version`, non-empty `targets` and `steps`). `apiVersion` and `kind` are optional but must be `anthesis/v1` and `Playbook` when set; unknown fields are rejected.
 
