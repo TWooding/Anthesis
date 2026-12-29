@@ -48,9 +48,6 @@ func runPlan(ctx context.Context, playbookPath string) error {
 		return err
 	}
 
-	// Output plan to stdout strictly
-	fmt.Println(plan.String())
-
 	var planFailures int
 	var firstPlanErr error
 	for _, mod := range plan.Modules {
@@ -66,6 +63,9 @@ func runPlan(ctx context.Context, playbookPath string) error {
 	if planFailures > 0 {
 		return fmt.Errorf("execution plan failed with %d host error(s): %w", planFailures, firstPlanErr)
 	}
+
+	// Only emit the plan to stdout once planning has fully succeeded.
+	fmt.Println(plan.Render(verbose))
 
 	return nil
 }
