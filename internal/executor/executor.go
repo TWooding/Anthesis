@@ -596,6 +596,9 @@ func orderStepsByDependency(steps []playbook.Step) ([]playbook.Step, bool) {
 
 // Plan generates an execution plan for the playbook
 func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	e = e.newRunExecutor()
 	e.logger.Info("Generating execution plan", "playbook", pb.Metadata.Name)
 	plan := &Plan{
@@ -620,7 +623,7 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 	e.registerInventoryHostVars(hosts)
 
 	// Collect system facts for hosts to resolve variables in plan
-	_, _ = e.collectFactsForHosts(ctx, pb, hosts)
+	_, _, failedFactsByID := e.collectFacts(ctx, pb, hosts)
 
 	// Track names of steps defined in this playbook that might register variables later
 	definedRegisters := make(map[string]bool)
@@ -799,6 +802,30 @@ func (e *Executor) Plan(ctx context.Context, pb *playbook.Playbook) (*Plan, erro
 		plan.Modules = append(plan.Modules, planned)
 	}
 
+	if len(failedFactsByID) > 0 {
+		reported := make(map[string]bool)
+		for _, m := range plan.Modules {
+			for hid, hp := range m.HostPlans {
+				if hp.Error != nil {
+					reported[hid] = true
+				}
+			}
+		}
+		setupPlans := make(map[string]HostPlan)
+		for _, h := range hosts {
+			if herr, failed := failedFactsByID[h.ID]; failed && !reported[h.ID] {
+				setupPlans[h.ID] = HostPlan{Error: redactError(e.variableSubstitutor, herr)}
+			}
+		}
+		if len(setupPlans) > 0 {
+			plan.Modules = append(plan.Modules, PlannedModule{
+				Name:      "Gathering Facts",
+				Type:      "setup",
+				HostPlans: setupPlans,
+			})
+		}
+	}
+
 	return plan, nil
 }
 
@@ -972,6 +999,11 @@ func (e *Executor) Apply(ctx context.Context, pb *playbook.Playbook) (*Execution
 // Returns the list of hosts where facts collection was successful (or at least reachable)
 // and a ModuleResult summarizing the operation
 func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbook, hosts []*inventory.Host) ([]*inventory.Host, ModuleResult) {
+	successfulHosts, result, _ := e.collectFacts(ctx, pb, hosts)
+	return successfulHosts, result
+}
+
+func (e *Executor) collectFacts(ctx context.Context, pb *playbook.Playbook, hosts []*inventory.Host) ([]*inventory.Host, ModuleResult, map[string]error) {
 	startTime := time.Now()
 	e.logger.Info("Collecting system facts for hosts", "count", len(hosts))
 
@@ -1122,7 +1154,7 @@ func (e *Executor) collectFactsForHosts(ctx context.Context, pb *playbook.Playbo
 		result.ErrorMessage = factsErr.Error()
 	}
 
-	return successfulHosts, result
+	return successfulHosts, result, failedHostsByID
 }
 
 // getConnectionManagerAndConfig returns the appropriate connection manager and config for a host
