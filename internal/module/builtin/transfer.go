@@ -102,6 +102,7 @@ func (t *TransferModule) Plan(ctx context.Context, config any) (*module.PlanResu
 	if err != nil {
 		return nil, err
 	}
+	cfg.Src = resolveTransferSrc(ctx, cfg.Src)
 
 	hostCtx, err := module.GetTargetHostCtx(ctx, config, t.connManager, t.logger)
 	if err != nil {
@@ -242,6 +243,7 @@ func (t *TransferModule) Apply(ctx context.Context, config any) (*module.ApplyRe
 	if err != nil {
 		return nil, err
 	}
+	cfg.Src = resolveTransferSrc(ctx, cfg.Src)
 
 	hostCtx, err := module.GetTargetHostCtx(ctx, config, t.connManager, t.logger)
 	if err != nil {
@@ -421,6 +423,18 @@ func (t *TransferModule) parseConfig(config any) (*TransferConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// resolveTransferSrc resolves relative local source paths against the playbook
+// directory, matching content_file resolution.
+func resolveTransferSrc(ctx context.Context, src string) string {
+	if filepath.IsAbs(src) {
+		return src
+	}
+	if fileCtx, ok := module.ContentFileContextFromContext(ctx); ok && !fileCtx.DisallowLocalFiles && fileCtx.PlaybookDir != "" {
+		return filepath.Join(fileCtx.PlaybookDir, src)
+	}
+	return src
 }
 
 func (t *TransferModule) setPermissionsAndOwnership(ctx context.Context, conn connector.Connection, cfg *TransferConfig, escConfig *connector.EscalationConfig) (bool, error) {

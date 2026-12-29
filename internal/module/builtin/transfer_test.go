@@ -13,6 +13,7 @@ import (
 
 	"github.com/twooding/anthesis/internal/connector"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/module"
 	"github.com/twooding/anthesis/internal/winrm"
 )
 
@@ -162,6 +163,21 @@ func TestTransferPlanAndApplyAgree_ModeOnlyDifference(t *testing.T) {
 	assert.True(t, applyRes.Changed)
 	assert.NotContains(t, applyRes.Changes, "Transferred ")
 	assert.Contains(t, applyRes.Changes, "Updated permissions/ownership for /etc/app/app.conf")
+}
+
+func TestTransferResolvesRelativeSrcAgainstPlaybookDir(t *testing.T) {
+	playbookDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(playbookDir, "files"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(playbookDir, "files", "a.txt"), []byte("data"), 0o644))
+
+	ctx := module.WithContentFileContext(context.Background(), module.ContentFileContext{PlaybookDir: playbookDir})
+	mod := NewTransferModule(&fakeManager{conn: &fakeConn{}}, logger.New())
+	_, err := mod.Plan(ctx, map[string]any{
+		"_host": "web1",
+		"src":   "files/a.txt",
+		"dest":  "/tmp/a.txt",
+	})
+	require.NoError(t, err)
 }
 
 func TestTransferRejectsProtectedControllerPaths(t *testing.T) {
