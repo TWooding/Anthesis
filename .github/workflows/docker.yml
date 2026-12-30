@@ -13,10 +13,8 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Least privilege: nothing beyond what the build/push needs.
-permissions:
-  contents: read
-  packages: write
+# Least privilege: deny by default; grant only what each job needs.
+permissions: {}
 
 # Supersede older runs on the same ref instead of queueing duplicate builds.
 concurrency:
@@ -24,13 +22,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pull requests only build the image; they cannot push to GHCR, so they get
+  # no write permissions.
   build:
-    name: Build and push
+    name: Build (pull request)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
+    permissions:
+      contents: read
+    steps: &docker-steps
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # QEMU only emulates the runtime stage's `apk`/`mkdir`; the Go builder
       # cross-compiles natively via TARGETARCH (see Dockerfile).
@@ -81,3 +86,14 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
+
+  # Pushes and manual runs publish the image; only this job may write packages.
+  publish:
+    name: Build and push
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # Push the image to GHCR.
+    steps: *docker-steps
