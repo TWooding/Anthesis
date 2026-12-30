@@ -15,7 +15,7 @@ The File module handles file and directory operations across different operating
     owner: root                        # Optional: File owner (Unix only)
     group: root                        # Optional: File group (Unix only)
     content: "# Configuration content" # Optional: File content
-    content_file: templates/app.conf   # Optional: Local file rendered as content (relative to the playbook)
+    content_file: templates/app.conf   # Optional: Relative file template (disk, Git source, or Web UI template)
     backup: false                      # Optional: Validated in config (not yet implemented in Apply)
     recursive: true                    # Optional: Apply chmod/chown recursively (-R); on Windows, also required for recursive directory removal
     force: false                       # Optional: Force overwrite for file, link, and hard states
@@ -60,9 +60,9 @@ The File module handles file and directory operations across different operating
     content: "{{ my_lines }}"
 ```
 
-### Content from a local file (`content_file`)
+### Content from a file template (`content_file`)
 
-Use `content_file` to keep file content in a template on the controller instead of embedding it in YAML:
+Use `content_file` to keep file content in a separate template instead of embedding it inline in YAML:
 
 ```yaml
 - name: deploy-config
@@ -76,9 +76,14 @@ Use `content_file` to keep file content in a template on the controller instead 
     content_file: templates/app.conf
 ```
 
-- Relative paths resolve against the playbook file's directory.
-- The file is read from the controller and rendered per host with the same `{{ }}` variable and fact substitution as `content`.
+- Relative paths use the same YAML syntax across every execution mode:
+  - **CLI (`anthesis apply` / `plan`)**: resolved relative to the playbook file's directory on disk.
+  - **Agent Mode (Git source)**: resolved relative to the playbook's directory inside the fetched Git commit tree.
+  - **Web UI**: resolved from the **Templates** page (`/manage/templates`), matching the template name/path (for example `templates/app.conf` or `app.conf`) visible to the executing user or scheduled-job owner.
+- Content is rendered per host with the same `{{ }}` variable, fact, and secret substitution as `content`.
 - `content` and `content_file` are mutually exclusive.
+- Relative `content_file` paths in Git Agent Mode and the Web UI never touch the controller OS filesystem and cannot escape the source root (`..`).
+- Absolute `content_file` paths read the controller filesystem directly: they are rejected for remote Agent Mode sources and require the `playbook.local.exec` permission (admin by default) in the Web UI.
 - The remaining `file` behavior (`state`, `mode`, `owner`, `group`, and content comparison) is unchanged.
 
 ## Home Directory Expansion (`~`)

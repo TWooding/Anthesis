@@ -32,7 +32,17 @@ The built-in SQLite database tracks user authentication and roles to ensure secu
 - **Shared Playbooks**: Playbooks can be marked `private`, `shared` (visible in listings/detail views only to selected users or roles), or `global` (visible to all authenticated users). Note: direct `POST /api/v1/playbooks/:id/execute` and `/plan` calls currently block `private` playbooks owned by other users, while `shared` recipient filtering is enforced on playbook listing and detail endpoints.
 - **Authentication**: Supports session-based authentication (`anthesis-session`) with CSRF protection, account lockout, and optional OAuth2/SSO login.
 
-### 4. Encrypted Host Credential Storage
+### 4. File Templates
+The **Templates** page (`/manage/templates`) lets you define reusable file templates so playbooks keep the exact same `content_file` syntax in the Web UI, CLI, and Git Agent Mode:
+
+- Templates have a unique relative name/path (such as `app.conf` or `templates/nginx/site.conf`), description, content, and `private`, `shared`, or `global` visibility with per-user/per-role sharing, mirroring playbook scoping.
+- Reference a template from a `file` module step with `content_file: templates/nginx/site.conf` (no special prefix needed). Template content is rendered per host with Anthesis variables and secrets, just like inline `content`.
+- Template management reuses playbook permissions (`playbook.read`, `playbook.write`, `playbook.update.*`, `playbook.delete.*`, `playbook.set_visibility`).
+- Resolution is enforced per user at validation, plan, execute, and scheduled-job runtime via a read-only `io/fs.FS` snapshot; non-admin runs cannot read the controller OS filesystem even through templated `content_file` expressions.
+- Templates are stored in SQLite; avoid embedding secrets directly in template content and use `{{ secrets.<name> }}` instead.
+- API endpoints: `GET /api/v1/templates`, `GET/PUT/DELETE /api/v1/templates/:id`, and `POST /api/v1/templates`.
+
+### 5. Encrypted Host Credential Storage
 Anthesis encrypts stored host passwords at rest in SQLite using AES-256-GCM derived from `security.credential_secret` (`ANTHESIS_CREDENTIAL_SECRET`): SSH passwords (`ssh_password_enc`), sudo passwords (`sudo_password_enc`), and jump-host passwords inside `ssh_jump` are encrypted before saving and decrypted just-in-time when connecting. SSH private keys are referenced by filesystem path (`key_file`) rather than stored in the database.
 
 - **At configuration time** (API/UI host create/update), Anthesis returns an explicit warning for `auth_method: "password"` so users are aware of unsafe password mode.
