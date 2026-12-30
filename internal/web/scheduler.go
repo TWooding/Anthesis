@@ -15,6 +15,7 @@ import (
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/playbook"
+	"github.com/twooding/anthesis/internal/web/models"
 )
 
 // scheduledRunTimeout bounds how long a scheduled playbook execution may run
@@ -227,6 +228,23 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 		s.updateJobStatus(jobID, "failed", &now)
 		return
 	}
+
+	// Resolve templates as the job owner so scheduled runs keep the same
+	// visibility boundary as interactive runs.
+	var ownerID int64
+	if err := s.db.QueryRow("SELECT COALESCE(owner_id, 1) FROM scheduled_jobs WHERE id = ?", jobID).Scan(&ownerID); err != nil {
+		s.logger.Error("Failed to determine scheduled job owner", "job_id", jobID, "error", err)
+		s.updateJobStatus(jobID, "failed", &now)
+		return
+	}
+	templateSnapshot, ownerRole, err := loadTemplateSnapshotForUser(s.db, ownerID)
+	if err != nil {
+		s.logger.Error("Failed to load templates for scheduled job", "job_id", jobID, "error", err)
+		s.updateJobStatus(jobID, "failed", &now)
+		return
+	}
+	pb.SourceFS = dbTemplateFS(templateSnapshot)
+	pb.DisallowLocalFiles = !models.RoleHasPermission(models.Role(ownerRole), models.PermPlaybookLocalExec)
 
 	// Execute playbook
 	ctx, cancel := context.WithTimeout(context.Background(), scheduledRunTimeout)

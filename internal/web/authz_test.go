@@ -21,7 +21,6 @@ func models_RoleInfo_forTest(name string, perms []string) *models.RoleInfo {
 	}
 }
 
-
 func seedTestUser(t *testing.T, s *Server, username, role string) int64 {
 	t.Helper()
 	res, err := s.db.Exec(
@@ -265,6 +264,23 @@ steps:
     playbook: ./other.yaml
 `,
 		},
+		{
+			name: "file content_file reads controller filesystem",
+			yaml: `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: content-file-bypass
+  version: "1.0.0"
+targets: [web-remote-1]
+steps:
+  - name: write-config
+    module: file
+    config:
+      path: /tmp/config
+      state: file
+      content_file: /etc/hostname
+`,
+		},
 	}
 
 	for i, tc := range cases {
@@ -407,5 +423,3 @@ steps:
 	require.Equal(t, http.StatusOK, wAdminJobs.Code)
 	assert.Contains(t, wAdminJobs.Body.String(), "alice-private-job")
 }
-
-

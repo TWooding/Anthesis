@@ -1,0 +1,95 @@
+{{ template "header.html" . }}
+{{ template "nav.html" . }}
+
+<div id="templates-page"
+    data-can-write="{{if .CanWritePlaybooks}}true{{else}}false{{end}}">
+
+    <div class="page-header">
+        <div>
+            <h2 class="page-title">Templates</h2>
+            <p class="page-subtitle">Define reusable file templates referenced via <code>content_file</code>.</p>
+        </div>
+        {{if .CanWritePlaybooks}}
+        <div class="page-actions">
+            <button type="button" id="btn-create-template" class="btn btn-primary">+ New Template</button>
+        </div>
+        {{end}}
+    </div>
+
+    <div class="card">
+        <div class="summary-strip" id="template-summary"></div>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Template</th>
+                        <th>Visibility</th>
+                        <th>Owner</th>
+                        <th class="col-actions">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="template-tbody">
+                    <tr><td colspan="4" class="empty-state">Loading templates...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Create / Edit Template Modal -->
+<div id="template-modal" class="modal" hidden>
+    <div class="modal-dialog modal-dialog-lg" role="dialog" aria-modal="true" aria-labelledby="template-modal-title">
+        <div class="modal-header">
+            <h3 id="template-modal-title">Create Template</h3>
+            <button type="button" class="modal-close" data-modal-close="template-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="template-form">
+            <div class="modal-body">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="template-name">Name / Path</label>
+                        <input type="text" id="template-name" class="form-input" required maxlength="128" pattern="\.?[A-Za-z0-9][A-Za-z0-9._\-]*(\/\.?[A-Za-z0-9][A-Za-z0-9._\-]*)*" placeholder="templates/nginx-site.conf">
+                        <small class="form-help">Referenced from a <code>file</code> step with <code>content_file: templates/nginx-site.conf</code>.</small>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="template-visibility">Visibility</label>
+                        <select id="template-visibility" class="form-select">
+                            <option value="private">Private</option>
+                            <option value="shared">Shared</option>
+                            <option value="global">Global</option>
+                        </select>
+                    </div>
+                    <div class="form-group form-span-2">
+                        <label class="form-label" for="template-description">Description</label>
+                        <input type="text" id="template-description" class="form-input" maxlength="1024" placeholder="Optional short summary">
+                    </div>
+                    <div id="template-shared-users-group" class="form-group" hidden>
+                        <label class="form-label" for="template-shared-users">Shared Users</label>
+                        <input type="text" id="template-shared-users" class="form-input" placeholder="alice, bob">
+                        <small class="form-help">Comma-separated usernames.</small>
+                    </div>
+                    <div id="template-shared-roles-group" class="form-group" hidden>
+                        <label class="form-label" for="template-shared-roles">Shared Roles</label>
+                        <input type="text" id="template-shared-roles" class="form-input" placeholder="operator">
+                        <small class="form-help">Comma-separated role names.</small>
+                    </div>
+                </div>
+
+                <div class="form-group mt-md">
+                    <label class="form-label" for="template-content">Content</label>
+                    <div class="code-editor code-editor-lg">
+                        <div id="template-gutter" class="code-gutter"></div>
+                        <textarea id="template-content" class="code-textarea" spellcheck="false"></textarea>
+                    </div>
+                    <small class="form-help">Supports Anthesis variables such as <code>{{ "{{" }} facts.hostname {{ "}}" }}</code> and <code>{{ "{{" }} secrets.name {{ "}}" }}</code>, rendered per host.</small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-modal-close="template-modal">Cancel</button>
+                <button type="submit" id="template-save-btn" class="btn btn-primary">Save Template</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{ template "footer.html" . }}

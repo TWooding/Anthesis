@@ -19,6 +19,7 @@
         <nav class="sidebar-nav" aria-label="Primary">
             {{if .CanReadDashboard}}<a href="/" class="nav-link{{if eq .ActiveNav "dashboard"}} active{{end}}">Dashboard</a>{{end}}
             {{if .CanReadPlaybooks}}<a href="/manage/playbooks" class="nav-link{{if eq .ActiveNav "playbooks"}} active{{end}}">Playbooks</a>{{end}}
+            {{if .CanReadPlaybooks}}<a href="/manage/templates" class="nav-link{{if eq .ActiveNav "templates"}} active{{end}}">Templates</a>{{end}}
             {{if .CanReadInventory}}<a href="/manage/inventory" class="nav-link{{if eq .ActiveNav "inventory"}} active{{end}}">Inventory</a>{{end}}
             {{if .CanReadExecutions}}<a href="/manage/executions" class="nav-link{{if eq .ActiveNav "executions"}} active{{end}}">Executions</a>{{end}}
             {{if .CanReadScheduledJobs}}<a href="/manage/scheduled-jobs" class="nav-link{{if eq .ActiveNav "jobs"}} active{{end}}">Scheduled Jobs</a>{{end}}

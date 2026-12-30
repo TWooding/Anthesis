@@ -82,6 +82,7 @@ func TestStaticAssetsAndPagesRenderCleanly(t *testing.T) {
 		"/static/app.css",
 		"/static/app.js",
 		"/static/playbooks.js",
+		"/static/templates.js",
 		"/static/inventory.js",
 		"/static/executions.js",
 		"/static/jobs.js",
@@ -141,6 +142,7 @@ func TestStaticAssetsAndPagesRenderCleanly(t *testing.T) {
 	}{
 		{"/", "/static/app.js"},
 		{"/manage/playbooks", "/static/playbooks.js"},
+		{"/manage/templates", "/static/templates.js"},
 		{"/manage/inventory", "/static/inventory.js"},
 		{"/manage/executions", "/static/executions.js"},
 		{"/manage/scheduled-jobs", "/static/jobs.js"},

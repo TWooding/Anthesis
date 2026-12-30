@@ -33,6 +33,12 @@ type ServerAPI interface {
 	ExecutePlaybook(*gin.Context)
 	PlanPlaybook(*gin.Context)
 	ManagePlaybooks(*gin.Context)
+	ListTemplates(*gin.Context)
+	GetTemplate(*gin.Context)
+	CreateTemplate(*gin.Context)
+	UpdateTemplate(*gin.Context)
+	DeleteTemplate(*gin.Context)
+	ManageTemplates(*gin.Context)
 	GetInventory(*gin.Context)
 	AddHost(*gin.Context)
 	UpdateHost(*gin.Context)
@@ -108,6 +114,9 @@ func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, staticFS
 		// Playbook pages
 		protected.GET("/manage/playbooks", middleware.RequirePermissionPage(models.PermPlaybookRead, "/"), s.ManagePlaybooks)
 
+		// Template pages
+		protected.GET("/manage/templates", middleware.RequirePermissionPage(models.PermPlaybookRead, "/"), s.ManageTemplates)
+
 		// Inventory pages
 		protected.GET("/manage/inventory", middleware.RequirePermissionPage(models.PermInventoryRead, "/"), s.ManageInventory)
 
@@ -162,6 +171,13 @@ func SetupRoutes(router *gin.Engine, s ServerAPI, h *handlers.Handlers, staticFS
 		protectedAPI.POST("/playbooks/validate", middleware.RequirePermission(models.PermPlaybookWrite), s.ValidatePlaybook)
 		protectedAPI.PUT("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.UpdatePlaybook)
 		protectedAPI.DELETE("/playbooks/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.DeletePlaybook)
+
+		// Template operations (same permission set as playbook authoring)
+		protectedAPI.GET("/templates", middleware.RequirePermission(models.PermPlaybookRead), s.ListTemplates)
+		protectedAPI.GET("/templates/:id", middleware.RequirePermission(models.PermPlaybookRead), s.GetTemplate)
+		protectedAPI.POST("/templates", middleware.RequirePermission(models.PermPlaybookWrite), s.CreateTemplate)
+		protectedAPI.PUT("/templates/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.UpdateTemplate)
+		protectedAPI.DELETE("/templates/:id", middleware.RequirePermission(models.PermPlaybookWrite), s.DeleteTemplate)
 
 		// Playbook execution (admin + operator)
 		protectedAPI.POST("/playbooks/:id/execute", middleware.RequirePermission(models.PermPlaybookExecute), s.ExecutePlaybook)

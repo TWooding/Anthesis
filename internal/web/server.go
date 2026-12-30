@@ -35,6 +35,7 @@ import (
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
+	"github.com/twooding/anthesis/internal/module"
 	"github.com/twooding/anthesis/internal/playbook"
 	"github.com/twooding/anthesis/internal/web/database"
 	"github.com/twooding/anthesis/internal/web/handlers"
@@ -307,6 +308,15 @@ func (s *Server) ValidatePlaybook(c *gin.Context) {
 	}
 
 	res := playbook.ParseBytes([]byte(req.Content), opts)
+	if res.Playbook != nil {
+		snapshot, snapErr := s.requestTemplateSnapshot(c)
+		if snapErr != nil {
+			s.logger.Error("Failed to load templates for playbook validation", "error", snapErr)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load templates"})
+			return
+		}
+		res.Diagnostics = append(res.Diagnostics, playbookTemplateDiagnostics(res.Playbook, snapshot, req.Content)...)
+	}
 
 	diagnostics := make([]diagnostic.DiagnosticData, 0, len(res.Diagnostics))
 	for _, d := range res.Diagnostics {
@@ -745,9 +755,7 @@ func (s *Server) currentRole(c *gin.Context) models.Role {
 }
 
 func (s *Server) isAdminPlaybookUser(c *gin.Context) bool {
-	role := s.currentRole(c)
-	return models.RoleHasPermission(role, models.PermPlaybookUpdateAny) &&
-		models.RoleHasPermission(role, models.PermPlaybookDeleteAny)
+	return roleIsPlaybookAdmin(string(s.currentRole(c)))
 }
 
 func (s *Server) canUpdatePlaybook(c *gin.Context, ownerID int64) bool {
@@ -813,7 +821,8 @@ func (s *Server) canUserAccessPlaybookByID(c *gin.Context, playbookID int) bool 
 
 // playbookRequiresLocalExec reports whether pb targets any local controller host
 // (via top-level or step-level targets) or accesses the local controller
-// filesystem (via the transfer module, nested playbook inclusion, or import_macros).
+// filesystem (via the transfer module, local content_file, nested playbook
+// inclusion, or import_macros).
 func (s *Server) playbookRequiresLocalExec(pb *playbook.Playbook, resolver *executor.TargetResolver, resolvedHosts []*inventory.Host) (bool, error) {
 	for _, h := range resolvedHosts {
 		if resolver.IsHostLocal(h) {
@@ -826,6 +835,15 @@ func (s *Server) playbookRequiresLocalExec(pb *playbook.Playbook, resolver *exec
 	for _, step := range pb.Steps {
 		if step.Module == "transfer" || step.Playbook != nil {
 			return true, nil
+		}
+		if step.Module == "file" {
+			if raw, ok := step.Config["content_file"]; ok && raw != nil {
+				// Relative content_file paths resolve against the Web UI template
+				// SourceFS, whereas absolute paths read the controller filesystem.
+				if value, isString := raw.(string); !isString || module.IsAbsContentPath(strings.TrimSpace(value)) {
+					return true, nil
+				}
+			}
 		}
 		if len(step.Targets) == 0 {
 			continue
@@ -856,9 +874,10 @@ func (s *Server) playbookRequiresLocalExec(pb *playbook.Playbook, resolver *exec
 }
 
 // authorizePlaybookForExecution loads playbookID, enforces visibility/share
-// access, resolves targets under the configured DisallowLocal policy, and
-// enforces PermPlaybookLocalExec for any local host or controller-filesystem
-// module. On failure it writes the HTTP response and returns (nil, false).
+// access, resolves targets under the configured DisallowLocal policy, attaches
+// the caller's template SourceFS, and enforces PermPlaybookLocalExec for any
+// local host or controller-filesystem module. On failure it writes the HTTP
+// response and returns (nil, false).
 func (s *Server) authorizePlaybookForExecution(c *gin.Context, playbookID int, action string) (*playbook.Playbook, bool) {
 	var content, visibility string
 	var ownerID int64
@@ -905,6 +924,7 @@ func (s *Server) authorizePlaybookForExecution(c *gin.Context, playbookID int, a
 		return nil, false
 	}
 
+	hasLocalExec := models.RoleHasPermission(s.currentRole(c), models.PermPlaybookLocalExec)
 	if requiresLocal {
 		username, _ := c.Get("currentUser")
 		roleVal, exists := c.Get("currentRole")
@@ -917,7 +937,7 @@ func (s *Server) authorizePlaybookForExecution(c *gin.Context, playbookID int, a
 			c.AbortWithStatus(http.StatusInternalServerError)
 			return nil, false
 		}
-		if !models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec) {
+		if !hasLocalExec {
 			s.logger.Warn("User attempted local playbook operation without permission",
 				"action", action, "user", username, "role", role)
 			c.JSON(http.StatusForbidden, gin.H{
@@ -927,6 +947,19 @@ func (s *Server) authorizePlaybookForExecution(c *gin.Context, playbookID int, a
 		}
 	}
 
+	snapshot, err := s.requestTemplateSnapshot(c)
+	if err != nil {
+		s.logger.Error("Failed to load templates for playbook", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load templates"})
+		return nil, false
+	}
+	if diags := playbookTemplateDiagnostics(pb, snapshot, content); len(diags) > 0 {
+		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(diags[0]))
+		return nil, false
+	}
+
+	pb.SourceFS = dbTemplateFS(snapshot)
+	pb.DisallowLocalFiles = s.config.Get().DisallowLocal || !hasLocalExec
 	return pb, true
 }
 
@@ -1108,6 +1141,9 @@ func (s *Server) CreatePlaybook(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
 		return
 	}
+	if !s.validatePlaybookTemplateRefs(c, pb, req.Content) {
+		return
+	}
 
 	// Load database hosts into inventory and validate targets
 	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
@@ -1219,6 +1255,9 @@ func (s *Server) ImportPlaybook(c *gin.Context) {
 	pb, err := s.parsePlaybookForWeb(data)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+	if !s.validatePlaybookTemplateRefs(c, pb, content) {
 		return
 	}
 
@@ -1840,6 +1879,9 @@ func (s *Server) UpdatePlaybook(c *gin.Context) {
 	pb, err := s.parsePlaybookForWeb([]byte(req.Content))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
+		return
+	}
+	if !s.validatePlaybookTemplateRefs(c, pb, req.Content) {
 		return
 	}
 

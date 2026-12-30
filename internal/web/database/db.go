@@ -233,6 +233,40 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		return err
 	}
 
+	// Create templates table for reusable file content
+	createTemplatesTableSQL := `
+	CREATE TABLE IF NOT EXISTS templates (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT UNIQUE NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		content TEXT NOT NULL,
+		owner_id INTEGER DEFAULT 1,
+		visibility TEXT NOT NULL DEFAULT 'private',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`
+	_, err = db.Exec(createTemplatesTableSQL)
+	if err != nil {
+		return err
+	}
+
+	// Create template_shares table for controlled shared visibility
+	createTemplateSharesTableSQL := `
+	CREATE TABLE IF NOT EXISTS template_shares (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		template_id INTEGER NOT NULL,
+		user_id INTEGER,
+		role TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (template_id) REFERENCES templates(id),
+		FOREIGN KEY (user_id) REFERENCES users(id),
+		UNIQUE(template_id, user_id, role)
+	);`
+	_, err = db.Exec(createTemplateSharesTableSQL)
+	if err != nil {
+		return err
+	}
+
 	// Check if any admin user exists. If not, setup is required.
 	var count int
 	err = db.QueryRow("SELECT COUNT(*) FROM users WHERE role = ?", "admin").Scan(&count)
