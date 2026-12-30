@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("metadata:\nimport_macros:\n ! 000000000000000000\nsteps:\n000008000000")
+bool(true)
+bool(true)
