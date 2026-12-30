@@ -39,6 +39,8 @@ type Playbook struct {
 	As                  any              `yaml:"as,omitempty" json:"as,omitempty"` // playbook-level privilege declaration for all steps
 	Steps               []Step           `yaml:"steps" validate:"required,dive"`
 	Filename            string           `yaml:"-" json:"-"` // internal: local filesystem path when loaded from disk
+	SourceFS            fs.FS            `yaml:"-" json:"-"` // internal: virtual filesystem for non-disk playbook sources (git tree, web templates)
+	SourceDir           string           `yaml:"-" json:"-"` // internal: slash-separated playbook directory within SourceFS
 	DisallowLocalFiles  bool             `yaml:"-" json:"-"` // internal: forbid reading local controller files for remote sources
 	source              []byte           // internal: source content for error reporting
 	allowMissingTargets bool             // internal: allow a playbook with no targets when inheriting from parent

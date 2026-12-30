@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -422,8 +423,16 @@ func (e *Executor) withContentFileContext(ctx context.Context, pb *playbook.Play
 		}
 		return rendered, nil
 	}
+	var sourceFS fs.FS
+	sourceDir := ""
+	if pb != nil {
+		sourceFS = pb.SourceFS
+		sourceDir = pb.SourceDir
+	}
 	return module.WithContentFileContext(ctx, module.ContentFileContext{
 		PlaybookDir:        playbookDir,
+		SourceFS:           sourceFS,
+		SourceDir:          sourceDir,
 		DisallowLocalFiles: pb != nil && pb.DisallowLocalFiles,
 		Render:             render,
 	})

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -253,6 +254,39 @@ func TestResolveFileContentReadsPlaybookRelativeFileAndRenders(t *testing.T) {
 func TestResolveFileContentMissingFileErrors(t *testing.T) {
 	cfg := &FileConfig{ContentFile: "does-not-exist.conf"}
 	err := resolveFileContent(context.Background(), cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read content_file")
+}
+
+func TestResolveFileContentSourceFSAndRenders(t *testing.T) {
+	sourceFS := fstest.MapFS{
+		"templates/app.conf": {Data: []byte("hello {{ who }}\n")},
+	}
+	// DisallowLocalFiles blocks controller OS files, not relative paths inside SourceFS.
+	ctx := module.WithContentFileContext(context.Background(), module.ContentFileContext{
+		SourceFS:           sourceFS,
+		SourceDir:          "hosts",
+		DisallowLocalFiles: true,
+		Render: func(s string) (string, error) {
+			return strings.ReplaceAll(s, "{{ who }}", "world"), nil
+		},
+	})
+	cfg := &FileConfig{ContentFile: "../templates/app.conf"}
+	require.NoError(t, resolveFileContent(ctx, cfg))
+	assert.Equal(t, "hello world\n", cfg.Content)
+
+	// Path traversal out of SourceFS root is rejected without touching disk.
+	err := resolveFileContent(ctx, &FileConfig{ContentFile: "../../etc/passwd"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "escapes the playbook source")
+
+	// Absolute controller paths still respect DisallowLocalFiles even when SourceFS is set.
+	err = resolveFileContent(ctx, &FileConfig{ContentFile: "/etc/passwd"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "local controller files cannot be read")
+
+	// Missing template inside SourceFS returns not-exist error.
+	err = resolveFileContent(ctx, &FileConfig{ContentFile: "../templates/missing.conf"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read content_file")
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,7 @@ steps:
 	mainHash := commitWorktreeFiles(t, repo, wt, map[string]string{
 		"hosts/playbook.yaml": mainPlaybook,
 		"macros/shared.yaml":  shared,
+		"templates/app.conf":  "hello from git\n",
 	}, "main playbook")
 
 	// Create a dev branch with a different playbook.
@@ -115,6 +117,11 @@ steps:
 		assert.Equal(t, "main-playbook", pb.Metadata.Name)
 		require.Len(t, pb.Steps, 1)
 		assert.Contains(t, pb.Steps[0].Name, "from-shared")
+		require.NotNil(t, pb.SourceFS)
+		assert.Equal(t, "hosts", pb.SourceDir)
+		tplBytes, err := fs.ReadFile(pb.SourceFS, "templates/app.conf")
+		require.NoError(t, err)
+		assert.Equal(t, "hello from git\n", string(tplBytes))
 	})
 
 	t.Run("dev branch resolves separately", func(t *testing.T) {

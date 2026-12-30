@@ -3,6 +3,7 @@ package playbook
 import (
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -280,6 +281,10 @@ func ParseBytes(data []byte, opts ParseOptions) *ParseResult {
 	sortDiagnosticsByLocation(res.Warnings)
 
 	if len(res.Diagnostics) == 0 {
+		if opts.ImportFS != nil {
+			pb.SourceFS = opts.ImportFS
+			pb.SourceDir = path.Dir(filepath.ToSlash(sourceName))
+		}
 		if !opts.AllowFileImports {
 			pb.Filename = ""
 		}

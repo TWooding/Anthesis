@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -38,7 +39,7 @@ type FileConfig struct {
 	Owner       string            `yaml:"owner,omitempty" json:"owner,omitempty"`
 	Group       string            `yaml:"group,omitempty" json:"group,omitempty"`
 	Content     string            `yaml:"content,omitempty" json:"content,omitempty"`
-	ContentFile string            `yaml:"content_file,omitempty" json:"content_file,omitempty"` // Local controller file used to render content
+	ContentFile string            `yaml:"content_file,omitempty" json:"content_file,omitempty"` // Relative file (disk or SourceFS) or local path used to render content
 	Backup      bool              `yaml:"backup,omitempty" json:"backup,omitempty"`
 	Recursive   bool              `yaml:"recursive,omitempty" json:"recursive,omitempty"`
 	Force       bool              `yaml:"force,omitempty" json:"force,omitempty"`
@@ -539,20 +540,36 @@ func validateFileContentFileField(configMap map[string]any) error {
 	return nil
 }
 
-// resolveFileContent reads content_file from the controller and renders any
-// Anthesis variables through the executor-provided context. Relative paths use
-// the playbook directory when available, otherwise the working directory.
+// resolveFileContent reads content_file from SourceFS (for non-disk playbooks
+// such as Web UI templates or Git Agent Mode) or the controller filesystem,
+// then renders any Anthesis variables per host.
 func resolveFileContent(ctx context.Context, cfg *FileConfig) error {
 	if cfg.ContentFile == "" {
 		return nil
 	}
 	filePath := cfg.ContentFile
 	fileCtx, ok := module.ContentFileContextFromContext(ctx)
+	if ok && fileCtx.SourceFS != nil && !module.IsAbsContentPath(filePath) {
+		relPath, err := module.CleanSourceFSPath(fileCtx.SourceDir, filePath)
+		if err != nil {
+			return fmt.Errorf("failed to read content_file %q: %w", cfg.ContentFile, err)
+		}
+		data, err := fs.ReadFile(fileCtx.SourceFS, relPath)
+		if err != nil {
+			return fmt.Errorf("failed to read content_file %q: %w", cfg.ContentFile, err)
+		}
+		rendered, err := renderContent(ctx, string(data))
+		if err != nil {
+			return fmt.Errorf("failed to render content_file %q: %w", cfg.ContentFile, err)
+		}
+		cfg.Content = rendered
+		return nil
+	}
 	if ok {
 		if fileCtx.DisallowLocalFiles {
 			return fmt.Errorf("failed to read content_file %q: local controller files cannot be read from a remote playbook source", cfg.ContentFile)
 		}
-		if !filepath.IsAbs(filePath) {
+		if !module.IsAbsContentPath(filePath) {
 			if fileCtx.PlaybookDir == "" {
 				return fmt.Errorf("failed to read content_file %q: relative content_file requires a local playbook file", cfg.ContentFile)
 			}
@@ -566,16 +583,20 @@ func resolveFileContent(ctx context.Context, cfg *FileConfig) error {
 	if err != nil {
 		return fmt.Errorf("failed to read content_file %q: %w", cfg.ContentFile, err)
 	}
-	content := string(data)
-	if ok && fileCtx.Render != nil {
-		rendered, err := fileCtx.Render(content)
-		if err != nil {
-			return fmt.Errorf("failed to render content_file %q: %w", cfg.ContentFile, err)
-		}
-		content = rendered
+	rendered, err := renderContent(ctx, string(data))
+	if err != nil {
+		return fmt.Errorf("failed to render content_file %q: %w", cfg.ContentFile, err)
 	}
-	cfg.Content = content
+	cfg.Content = rendered
 	return nil
+}
+
+func renderContent(ctx context.Context, content string) (string, error) {
+	fileCtx, ok := module.ContentFileContextFromContext(ctx)
+	if !ok || fileCtx.Render == nil {
+		return content, nil
+	}
+	return fileCtx.Render(content)
 }
 
 type posixFileHandler struct {

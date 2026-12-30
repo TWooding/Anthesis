@@ -3,11 +3,13 @@ package executor
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -864,6 +866,71 @@ steps:
 	assert.True(t, res.Success)
 	assert.Equal(t, playbookDir, gotDir)
 	assert.Equal(t, []string{"hello world"}, gotRendered)
+}
+
+func TestApply_SourceFSContextIsPreservedAndRendered(t *testing.T) {
+	log := logger.New()
+	invMgr := inventory.NewMultiInventoryManager(log)
+	require.NoError(t, invMgr.LoadInventoriesFromBytes([]byte(`apiVersion: anthesis/v1
+kind: Inventory
+metadata:
+  name: single
+hosts:
+  - hostname: h1
+    address: 10.0.0.1
+    connector_type: ssh
+`), "test"))
+
+	var rendered string
+	reg := module.NewRegistry()
+	require.NoError(t, reg.Register("file", &contentFileContextProbe{
+		apply: func(ctx context.Context, _ map[string]any) (*module.ApplyResult, error) {
+			env, ok := module.ContentFileContextFromContext(ctx)
+			if !ok || env.SourceFS == nil || env.Render == nil {
+				return nil, errors.New("missing SourceFS content context")
+			}
+			raw, err := fs.ReadFile(env.SourceFS, "templates/app.conf")
+			if err != nil {
+				return nil, err
+			}
+			rendered, err = env.Render(string(raw))
+			if err != nil {
+				return nil, err
+			}
+			return &module.ApplyResult{Changed: true, Message: "ok"}, nil
+		},
+	}))
+
+	exec := New(log, invMgr, reg, map[connector.ConnectionType]connector.Manager{
+		connector.ConnectionTypeSSH: &dummyConnectionManager{},
+	}, 1, false)
+
+	pb, err := playbook.LoadFromBytes([]byte(`
+apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: template-context
+  version: "1.0.0"
+targets: [single]
+vars:
+  who: world
+steps:
+  - name: write-config
+    module: file
+    config:
+      path: /etc/app.conf
+      state: file
+      content_file: templates/app.conf
+`))
+	require.NoError(t, err)
+	pb.SourceFS = fstest.MapFS{
+		"templates/app.conf": {Data: []byte("hello {{ who }}")},
+	}
+
+	res, err := exec.Apply(context.Background(), pb)
+	require.NoError(t, err)
+	assert.True(t, res.Success)
+	assert.Equal(t, "hello world", rendered)
 }
 
 func TestApply_ConcurrentExecutionsIsolatePlaybookVariables(t *testing.T) {
