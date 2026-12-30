@@ -1,7 +1,7 @@
 # Build stage: pinned to the runner's native platform (--platform=$BUILDPLATFORM)
 # so the Go compiler never runs under emulation; TARGETOS/TARGETARCH select
 # the target platform for each image in a multi-arch build.
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -32,7 +32,7 @@ RUN if [ "$VERSION" = "dev" ]; then \
     go build -ldflags="-s -w -X github.com/twooding/anthesis/internal/version.Version=${VERSION}" -trimpath -o anthesis ./cmd/anthesis
 
 # Runtime stage
-FROM alpine:latest
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Install ca-certificates for HTTPS requests if needed
 RUN apk --no-cache add ca-certificates
