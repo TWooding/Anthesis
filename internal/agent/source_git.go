@@ -32,39 +32,10 @@ import (
 
 func init() {
 	gitclient.InstallProtocol("https", githttp.NewClientWithOptions(&http.Client{
-		Transport:     http.DefaultTransport,
-		CheckRedirect: checkGitHTTPSRedirect,
+		Transport: http.DefaultTransport,
 	}, &githttp.ClientOptions{
 		CacheMaxEntries: 8,
 	}))
-}
-
-func checkGitHTTPSRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
-		return errors.New("stopped after 10 redirects")
-	}
-	if !strings.EqualFold(req.URL.Scheme, "https") {
-		return fmt.Errorf("refusing redirect from https to %q", req.URL.Scheme)
-	}
-	if len(via) > 0 && !sameHTTPSOrigin(via[0].URL, req.URL) {
-		req.Header.Del("Authorization")
-	}
-	return nil
-}
-
-func sameHTTPSOrigin(a, b *url.URL) bool {
-	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
-		return false
-	}
-	portA := a.Port()
-	if portA == "" {
-		portA = "443"
-	}
-	portB := b.Port()
-	if portB == "" {
-		portB = "443"
-	}
-	return portA == portB
 }
 
 // gitSource loads a playbook from an explicitly pinned git ref into memory. No

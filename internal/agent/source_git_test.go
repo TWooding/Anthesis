@@ -289,7 +289,7 @@ func TestGitSource_HTTPSTokenRotationCAAndDowngradeRedirectBlocked(t *testing.T)
 	redirectToHTTP.Store(true)
 	_, err = src.Probe(context.Background())
 	require.Error(t, err)
-	// go-git v5.19.5 rejects the scheme downgrade before CheckRedirect hooks run.
+	// go-git v5.19.5 rejects the HTTPS -> HTTP scheme downgrade itself.
 	assert.Contains(t, err.Error(), `changes scheme from "https" to "http"`)
 	assert.Zero(t, plainHits.Load(), "git token must never be sent to a plain HTTP redirect target")
 }
