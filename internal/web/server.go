@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"embed"
 	"encoding/hex"
@@ -13,7 +14,9 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -472,11 +475,205 @@ func (s *Server) Login(c *gin.Context) {
 	s.handlers.Auth.Login(c)
 }
 
+const maxSSOResponseBytes = 1 << 20
+
+var awsIPv6IMDS = net.ParseIP("fd00:ec2::254")
+
+func isLoopbackHost(host string) bool {
+	h := host
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		h = parsedHost
+	}
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func validateSSOEndpointURL(raw string, allowLoopbackHTTP bool) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL: %w", err)
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return nil, errors.New("URL must include a host")
+	}
+	if u.User != nil {
+		return nil, errors.New("URL must not include credentials")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return u, nil
+	case "http":
+		if allowLoopbackHTTP && isLoopbackHost(u.Host) {
+			return u, nil
+		}
+		return nil, errors.New("URL must use https")
+	default:
+		return nil, errors.New("URL must use https")
+	}
+}
+
+// isBlockedDiscoveryIP rejects loopback, link-local (including IPv4 IMDS),
+// unspecified, multicast, and AWS IPv6 IMDS addresses.
+// shortcut: RFC1918/ULA private IPs stay allowed over HTTPS for self-hosted
+// intranet IdPs; add ip.IsPrivate() if exposing Anthesis as a multi-tenant SaaS.
+func isBlockedDiscoveryIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() ||
+		ip.IsMulticast() ||
+		ip.Equal(awsIPv6IMDS)
+}
+
+func newSSODiscoveryClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			var ips []net.IP
+			if ip := net.ParseIP(host); ip != nil {
+				ips = []net.IP{ip}
+			} else {
+				addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+				if err != nil {
+					return nil, err
+				}
+				if len(addrs) == 0 {
+					return nil, fmt.Errorf("no addresses resolved for %s", host)
+				}
+				for _, a := range addrs {
+					ips = append(ips, a.IP)
+				}
+			}
+			for _, ip := range ips {
+				if isBlockedDiscoveryIP(ip) {
+					return nil, fmt.Errorf("refusing connection to blocked IP %s", ip.String())
+				}
+			}
+			var lastErr error
+			for _, ip := range ips {
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
+		},
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many redirects")
+			}
+			u, err := validateSSOEndpointURL(req.URL.String(), false)
+			if err != nil {
+				return err
+			}
+			if isLoopbackHost(u.Host) {
+				return errors.New("redirect to loopback host refused")
+			}
+			if ip := net.ParseIP(u.Hostname()); ip != nil && isBlockedDiscoveryIP(ip) {
+				return errors.New("redirect to blocked IP refused")
+			}
+			return nil
+		},
+	}
+}
+
+func readBoundedBody(r io.Reader, maxBytes int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxBytes)
+	}
+	return body, nil
+}
+
+// resolveSSOUser binds an OIDC subject to a local user account without ever
+// hijacking local password accounts or trusting unverified claims.
+func (s *Server) resolveSSOUser(sub, verifiedEmail string) (string, error) {
+	var boundUsername string
+	err := s.db.QueryRow("SELECT username FROM users WHERE sso_subject = ?", sub).Scan(&boundUsername)
+	if err == nil {
+		return boundUsername, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+
+	candidate := sub
+	if verifiedEmail != "" {
+		candidate = verifiedEmail
+	}
+
+	var existingID int64
+	var passwordHash, existingSub string
+	err = s.db.QueryRow(
+		"SELECT id, password_hash, COALESCE(sso_subject, '') FROM users WHERE username = ?",
+		candidate,
+	).Scan(&existingID, &passwordHash, &existingSub)
+	if err == nil {
+		if existingSub != "" {
+			return "", fmt.Errorf("username %q is already bound to a different SSO subject", candidate)
+		}
+		if passwordHash != "" {
+			return "", fmt.Errorf("username %q belongs to a local password account", candidate)
+		}
+		res, updErr := s.db.Exec(
+			"UPDATE users SET sso_subject = ? WHERE id = ? AND password_hash = '' AND COALESCE(sso_subject, '') = ''",
+			sub, existingID,
+		)
+		if updErr != nil {
+			return "", updErr
+		}
+		if affected, _ := res.RowsAffected(); affected != 1 {
+			return "", fmt.Errorf("failed to bind SSO subject for %q", candidate)
+		}
+		return candidate, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+
+	if _, err := s.db.Exec(
+		"INSERT INTO users (username, password_hash, role, sso_subject) VALUES (?, ?, ?, ?)",
+		candidate, "", "viewer", sub,
+	); err != nil {
+		return "", err
+	}
+	return candidate, nil
+}
+
 // SSOLogin starts the OAuth2 SSO flow
 func (s *Server) SSOLogin(c *gin.Context) {
 	cfg := s.config.Get()
 	if !cfg.SSOEnabled || cfg.SSOClientID == "" || cfg.SSOClientSecret == "" || cfg.SSOAuthURL == "" || cfg.SSOTokenURL == "" || cfg.SSORedirectURL == "" {
 		c.String(http.StatusNotImplemented, "SSO is not configured on this server")
+		return
+	}
+	if _, err := validateSSOEndpointURL(cfg.SSOAuthURL, true); err != nil {
+		s.logger.Error("Invalid SSO auth URL", "error", err)
+		c.String(http.StatusInternalServerError, "SSO is misconfigured on this server")
+		return
+	}
+	if _, err := validateSSOEndpointURL(cfg.SSOTokenURL, true); err != nil {
+		s.logger.Error("Invalid SSO token URL", "error", err)
+		c.String(http.StatusInternalServerError, "SSO is misconfigured on this server")
 		return
 	}
 
@@ -509,8 +706,8 @@ func (s *Server) SSOLogin(c *gin.Context) {
 	session.Set("oauth_state", state)
 	_ = session.Save()
 
-	url := oauthCfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
-	c.Redirect(http.StatusFound, url)
+	authURL := oauthCfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
+	c.Redirect(http.StatusFound, authURL)
 }
 
 func (s *Server) SSOCallback(c *gin.Context) {
@@ -518,6 +715,17 @@ func (s *Server) SSOCallback(c *gin.Context) {
 	if !cfg.SSOEnabled {
 		c.String(http.StatusNotImplemented, "SSO is not configured on this server")
 		return
+	}
+	for name, rawURL := range map[string]string{
+		"auth_url":     cfg.SSOAuthURL,
+		"token_url":    cfg.SSOTokenURL,
+		"userinfo_url": cfg.SSOUserInfoURL,
+	} {
+		if _, err := validateSSOEndpointURL(rawURL, true); err != nil {
+			s.logger.Error("Invalid SSO endpoint URL", "field", name, "error", err)
+			c.Redirect(http.StatusFound, "/login")
+			return
+		}
 	}
 
 	oauthCfg := &oauth2.Config{
@@ -537,12 +745,12 @@ func (s *Server) SSOCallback(c *gin.Context) {
 	}
 
 	session := sessions.Default(c)
-	expected := session.Get("oauth_state")
+	expectedStr, _ := session.Get("oauth_state").(string)
 	session.Delete("oauth_state")
 	_ = session.Save()
 
 	state := c.Query("state")
-	if expected == nil || state == "" || expected != state {
+	if expectedStr == "" || state == "" || subtle.ConstantTimeCompare([]byte(expectedStr), []byte(state)) != 1 {
 		s.logger.Warn("OAuth2 state mismatch")
 		c.Redirect(http.StatusFound, "/login")
 		return
@@ -564,13 +772,12 @@ func (s *Server) SSOCallback(c *gin.Context) {
 		return
 	}
 
-	if cfg.SSOUserInfoURL == "" {
-		s.logger.Error("SSO userinfo URL not configured")
+	req, err := http.NewRequestWithContext(ssoCtx, http.MethodGet, cfg.SSOUserInfoURL, nil)
+	if err != nil {
+		s.logger.Error("Failed to build userinfo request", "error", err)
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
-
-	req, _ := http.NewRequestWithContext(ssoCtx, "GET", cfg.SSOUserInfoURL, nil)
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	ssoClient := &http.Client{Timeout: 10 * time.Second}
 	resp, err := ssoClient.Do(req)
@@ -580,7 +787,12 @@ func (s *Server) SSOCallback(c *gin.Context) {
 		return
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		s.logger.Error("Userinfo endpoint returned non-OK status", "status", resp.StatusCode)
+		c.Redirect(http.StatusFound, "/login")
+		return
+	}
+	body, err := readBoundedBody(resp.Body, maxSSOResponseBytes)
 	if err != nil {
 		s.logger.Error("Failed to read userinfo response body", "error", err)
 		c.Redirect(http.StatusFound, "/login")
@@ -594,38 +806,28 @@ func (s *Server) SSOCallback(c *gin.Context) {
 		return
 	}
 
-	var username string
-	if v, ok := info["email"].(string); ok && v != "" {
-		username = v
-	} else if v, ok := info["preferred_username"].(string); ok && v != "" {
-		username = v
-	} else if v, ok := info["sub"].(string); ok && v != "" {
-		username = v
-	}
-
-	if username == "" {
-		s.logger.Error("Userinfo did not contain an identifiable username")
+	sub, _ := info["sub"].(string)
+	sub = strings.TrimSpace(sub)
+	if sub == "" {
+		s.logger.Error("Userinfo did not contain a sub claim")
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
 
-	// Ensure user exists in local DB; if not, create with viewer role and empty password
-	var role string
-	err = s.db.QueryRow("SELECT role FROM users WHERE username = ?", username).Scan(&role)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			_, err := s.db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", username, "", "viewer")
-			if err != nil {
-				s.logger.Error("Failed to create SSO user", "error", err)
-				c.Redirect(http.StatusFound, "/login")
-				return
-			}
-			role = "viewer"
-		} else {
-			s.logger.Error("Database error checking SSO user", "error", err)
-			c.Redirect(http.StatusFound, "/login")
-			return
+	var verifiedEmail string
+	if emailVerified, _ := info["email_verified"].(bool); emailVerified {
+		if v, ok := info["email"].(string); ok {
+			verifiedEmail = strings.TrimSpace(v)
 		}
+	}
+
+	username, err := s.resolveSSOUser(sub, verifiedEmail)
+	if err != nil {
+		s.logger.Warn("SSO user resolution refused", "sub", sub, "error", err)
+		session.Set("error", "SSO login could not be linked to an account")
+		_ = session.Save()
+		c.Redirect(http.StatusFound, "/login")
+		return
 	}
 
 	if err := middleware.StartSession(c, username, s.handlers.Auth.LookupUser); err != nil {
@@ -666,12 +868,30 @@ func (s *Server) SSODiscover(c *gin.Context) {
 		discovery = strings.TrimRight(src, "/") + "/.well-known/openid-configuration"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	reqHttp, _ := http.NewRequestWithContext(ctx, "GET", discovery, nil)
-	resp, err := http.DefaultClient.Do(reqHttp)
+	parsedURL, err := validateSSOEndpointURL(discovery, false)
 	if err != nil {
-		s.logger.Error("Failed to fetch discovery document", "error", err, "url", discovery)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid discovery URL: " + err.Error()})
+		return
+	}
+	if isLoopbackHost(parsedURL.Host) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "discovery URL must not target loopback addresses"})
+		return
+	}
+	if ip := net.ParseIP(parsedURL.Hostname()); ip != nil && isBlockedDiscoveryIP(ip) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "discovery URL targets a blocked address"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	reqHttp, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid discovery URL"})
+		return
+	}
+	resp, err := newSSODiscoveryClient().Do(reqHttp)
+	if err != nil {
+		s.logger.Error("Failed to fetch discovery document", "error", err, "url", parsedURL.String())
 		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch discovery document"})
 		return
 	}
@@ -680,7 +900,7 @@ func (s *Server) SSODiscover(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "discovery document returned non-OK status"})
 		return
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBoundedBody(resp.Body, maxSSOResponseBytes)
 	if err != nil {
 		s.logger.Error("Failed to read discovery response body", "error", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to read discovery document"})

@@ -22,7 +22,8 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 		role TEXT NOT NULL,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		last_login DATETIME,
-		session_token TEXT NOT NULL DEFAULT ''
+		session_token TEXT NOT NULL DEFAULT '',
+		sso_subject TEXT
 	);`
 	_, err = db.Exec(createUsersTableSQL)
 	if err != nil {
@@ -39,6 +40,15 @@ func InitDB(db *sql.DB, logger logger.Logger) error {
 	// values are filled with a random token on first lookup.
 	_, err = db.Exec(`ALTER TABLE users ADD COLUMN session_token TEXT NOT NULL DEFAULT ''`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+
+	// Migration: sso_subject binds SSO logins to the IdP's immutable sub claim.
+	_, err = db.Exec(`ALTER TABLE users ADD COLUMN sso_subject TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	if _, err = db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sso_subject ON users(sso_subject) WHERE sso_subject IS NOT NULL AND sso_subject != ''`); err != nil {
 		return err
 	}
 
