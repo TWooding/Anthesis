@@ -56,6 +56,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ### Commit Guidelines
 
+- Sign off every commit with `git commit -s` to certify the [Developer Certificate of Origin](https://developercertificate.org/)
 - Use clear and meaningful commit messages
 - Follow the conventional commit format:
   ```
@@ -133,6 +134,13 @@ func TestFunctionName(t *testing.T) {
     }
 }
 ```
+
+### Dependencies
+
+- Direct Go dependencies are tracked in `go.mod` and `go.sum`; keep them minimal and prefer the standard library or existing dependencies
+- Run `go mod tidy` after adding, removing, or upgrading a dependency
+- Dependabot checks Go modules, GitHub Actions, and the Docker base image weekly
+- New dependencies must pass `go vet ./...` and `go test -race ./...` in CI
 
 ### Documentation
 

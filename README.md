@@ -4,6 +4,7 @@
 ![Beta](https://img.shields.io/badge/status-beta-blue.svg)
 ![Go](https://img.shields.io/badge/go-%2300ADD8.svg?&style=flat&logo=go&logoColor=white)
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue.svg)](https://twooding.github.io/Anthesis/)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/TWooding/Anthesis/badge)](https://scorecard.dev/viewer/?uri=github.com/TWooding/Anthesis)
 
 Anthesis is a next-generation infrastructure automation tool built with Go, designed to improve upon traditional configuration management approaches with better performance, developer experience, and reliability.
 
