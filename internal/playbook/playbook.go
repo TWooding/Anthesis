@@ -1,20 +1,11 @@
 package playbook
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
-
-	"github.com/goccy/go-yaml"
-	"github.com/goccy/go-yaml/token"
-	"github.com/twooding/anthesis/internal/condition"
-	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
 // Macro represents a reusable step template
@@ -26,24 +17,23 @@ type Macro struct {
 
 // Playbook represents the main configuration structure
 type Playbook struct {
-	APIVersion          string           `yaml:"apiVersion,omitempty"`
-	Kind                string           `yaml:"kind,omitempty"`
-	Metadata            Metadata         `yaml:"metadata" validate:"required"`
-	Vars                map[string]any   `yaml:"vars,omitempty"`
-	ImportMacros        []string         `yaml:"import_macros,omitempty"`
-	Macros              map[string]Macro `yaml:"macros,omitempty"`
-	Targets             []string         `yaml:"targets" validate:"required,dive,required"`
-	Parallel            int              `yaml:"parallel,omitempty" json:"parallel,omitempty"`
-	FailFast            bool             `yaml:"fail_fast,omitempty" json:"fail_fast,omitempty"`
-	MaxFailPercentage   *float64         `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
-	As                  any              `yaml:"as,omitempty" json:"as,omitempty"` // playbook-level privilege declaration for all steps
-	Steps               []Step           `yaml:"steps" validate:"required,dive"`
-	Filename            string           `yaml:"-" json:"-"` // internal: local filesystem path when loaded from disk
-	SourceFS            fs.FS            `yaml:"-" json:"-"` // internal: virtual filesystem for non-disk playbook sources (git tree, web templates)
-	SourceDir           string           `yaml:"-" json:"-"` // internal: slash-separated playbook directory within SourceFS
-	DisallowLocalFiles  bool             `yaml:"-" json:"-"` // internal: forbid reading local controller files for remote sources
-	source              []byte           // internal: source content for error reporting
-	allowMissingTargets bool             // internal: allow a playbook with no targets when inheriting from parent
+	APIVersion         string           `yaml:"apiVersion,omitempty"`
+	Kind               string           `yaml:"kind,omitempty"`
+	Metadata           Metadata         `yaml:"metadata" validate:"required"`
+	Vars               map[string]any   `yaml:"vars,omitempty"`
+	ImportMacros       []string         `yaml:"import_macros,omitempty"`
+	Macros             map[string]Macro `yaml:"macros,omitempty"`
+	Targets            []string         `yaml:"targets" validate:"required,dive,required"`
+	Parallel           int              `yaml:"parallel,omitempty" json:"parallel,omitempty"`
+	FailFast           bool             `yaml:"fail_fast,omitempty" json:"fail_fast,omitempty"`
+	MaxFailPercentage  *float64         `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
+	As                 any              `yaml:"as,omitempty" json:"as,omitempty"` // playbook-level privilege declaration for all steps
+	Steps              []Step           `yaml:"steps" validate:"required,dive"`
+	Filename           string           `yaml:"-" json:"-"` // internal: local filesystem path when loaded from disk
+	SourceFS           fs.FS            `yaml:"-" json:"-"` // internal: virtual filesystem for non-disk playbook sources (git tree, web templates)
+	SourceDir          string           `yaml:"-" json:"-"` // internal: slash-separated playbook directory within SourceFS
+	DisallowLocalFiles bool             `yaml:"-" json:"-"` // internal: forbid reading local controller files for remote sources
+	source             []byte           // internal: source content for error reporting
 }
 
 // Metadata contains playbook metadata
@@ -71,6 +61,7 @@ type Step struct {
 	FailFast          *bool          `yaml:"fail_fast,omitempty" json:"fail_fast,omitempty"`
 	MaxFailPercentage *float64       `yaml:"max_fail_percentage,omitempty" json:"max_fail_percentage,omitempty"`
 	As                any            `yaml:"as,omitempty" json:"as,omitempty"` // step-level privilege declaration (see as.go)
+	originStep        int            // internal: 1-based pre-expansion step index for diagnostics
 }
 
 // LoopConfig configures step-level iteration. Each item is substituted into
@@ -128,169 +119,13 @@ func loadFromBytesWithSource(data []byte, sourceName string, allowMissingTargets
 	return res.Playbook, nil
 }
 
-func resolveImportMacros(pb *Playbook, importFS fs.FS) error {
-	if len(pb.ImportMacros) == 0 {
+// Validate validates a step configuration.
+func (s *Step) Validate() error {
+	diags := validateStepDetailed(s, 0, func(int, string, string) (int, int) { return 1, 1 }, "playbook.yaml", "")
+	if len(diags) == 0 {
 		return nil
 	}
-
-	if pb.Macros == nil {
-		pb.Macros = make(map[string]Macro)
-	}
-
-	baseDir := "."
-	if pb.Filename != "" && pb.Filename != "playbook.yaml" && filepath.IsAbs(pb.Filename) {
-		baseDir = filepath.Dir(pb.Filename)
-	} else if pb.Filename != "" && pb.Filename != "playbook.yaml" {
-		// Attempt to resolve caller's real caller info context if available, otherwise strict base
-		baseDir = filepath.Dir(pb.Filename)
-	}
-
-	for _, importPath := range pb.ImportMacros {
-		var data []byte
-		var err error
-		if importFS != nil {
-			// ImportFS paths are rooted and slash-separated; resolve relative to
-			// the playbook's directory and refuse anything outside the root.
-			rel := filepath.ToSlash(importPath)
-			fullPath := path.Clean(path.Join(path.Dir(filepath.ToSlash(pb.Filename)), rel))
-			if path.IsAbs(rel) || !fs.ValidPath(fullPath) {
-				return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("imported macro file '%s' escapes the source root", importPath), string(pb.source))
-			}
-			data, err = fs.ReadFile(importFS, fullPath)
-		} else {
-			fullPath := importPath
-			if !filepath.IsAbs(importPath) {
-				fullPath = filepath.Join(baseDir, importPath)
-			}
-			data, err = os.ReadFile(fullPath)
-		}
-		if err != nil {
-			return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("failed to read imported macro file '%s': %v", importPath, err), string(pb.source))
-		}
-
-		var libPb Playbook
-		// Use unmarshal gracefully. Since this is an import, we skip Validate() so it
-		// functions as a raw macro library regardless of empty steps/targets.
-		if err := yaml.Unmarshal(data, &libPb); err != nil {
-			return diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("failed to parse imported macro file '%s': %v", importPath, err), string(pb.source))
-		}
-
-		for name, macro := range libPb.Macros {
-			if _, exists := pb.Macros[name]; !exists {
-				pb.Macros[name] = macro
-			}
-			// Note: If macro already exists in the current file, it acts as an override
-		}
-	}
-
-	return nil
-}
-
-// Validate validates the playbook structure
-func (p *Playbook) Validate() error {
-	filename := p.Filename
-	if filename == "" {
-		filename = "playbook.yaml"
-	}
-	source := string(p.source)
-
-	if p.APIVersion != "" && p.APIVersion != "anthesis/v1" {
-		return diagnostic.PlaybookInvalidAPIVersionError(filename, p.APIVersion, 1, source)
-	}
-	if p.Kind != "" && p.Kind != "Playbook" {
-		return diagnostic.PlaybookInvalidKindError(filename, p.Kind, 1, source)
-	}
-	if p.Metadata.Name == "" {
-		return diagnostic.PlaybookMissingFieldError(filename, "metadata.name", source)
-	}
-	if p.Metadata.Version == "" {
-		return diagnostic.PlaybookMissingFieldError(filename, "metadata.version", source)
-	}
-	if len(p.Targets) == 0 {
-		// Allow nil targets when the playbook is loaded as a nested child and
-		// target inheritance is explicitly enabled.
-		if p.allowMissingTargets && p.Targets == nil {
-			// Child playbook will inherit the parent targets later during execution.
-		} else {
-			return diagnostic.PlaybookNoTargetsError(filename, source)
-		}
-	}
-	for i, target := range p.Targets {
-		if target == "" {
-			return diagnostic.PlaybookEmptyTargetError(filename, i, source)
-		}
-	}
-	if len(p.Steps) == 0 {
-		return diagnostic.PlaybookNoStepsError(filename, source)
-	}
-
-	if err := validateAs(p.As); err != nil {
-		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'as': %v", err), source)
-	}
-
-	if err := validateMaxFailPercentage(p.MaxFailPercentage); err != nil {
-		return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("invalid playbook-level 'max_fail_percentage': %v", err), source)
-	}
-	// Validate steps
-	seenSteps := make(map[string]bool)
-	for _, step := range p.Steps {
-		if err := step.Validate(); err != nil {
-			return diagnostic.PlaybookValidationError(filename, err.Error(), source)
-		}
-		if step.Name != "" {
-			if seenSteps[step.Name] {
-				return diagnostic.PlaybookValidationError(filename, fmt.Sprintf("duplicate step name: '%s'", step.Name), source).
-					WithHelp("Step names must be unique within a playbook to ensure reliable logging and referencing in 'depends_on'. Macros generate step names dynamically, check macro invocations.")
-			}
-			seenSteps[step.Name] = true
-		}
-	}
-
-	return nil
-}
-
-// Validate validates a step configuration
-func (s *Step) Validate() error {
-	hasModule := s.Module != ""
-	hasPlaybook := s.Playbook != nil
-
-	if hasModule && hasPlaybook {
-		return fmt.Errorf("step cannot specify both 'module' and 'playbook'")
-	}
-	if !hasModule && !hasPlaybook {
-		return fmt.Errorf("step must specify either 'module' or 'playbook'")
-	}
-	if hasPlaybook && len(s.Config) > 0 {
-		return fmt.Errorf("step with 'playbook' cannot have a 'config' block")
-	}
-
-	if s.Loop != nil && s.Use != "" {
-		return fmt.Errorf("step cannot specify both 'loop' and 'use' (use macro with_items instead)")
-	}
-	if s.Loop != nil && s.Loop.Items == nil {
-		return fmt.Errorf("loop requires 'items' field")
-	}
-
-	if hasPlaybook {
-		if _, err := s.ParsePlaybookRef(); err != nil {
-			return err
-		}
-	}
-
-	if err := validateAs(s.As); err != nil {
-		return fmt.Errorf("invalid 'as': %w", err)
-	}
-
-	if err := validateMaxFailPercentage(s.MaxFailPercentage); err != nil {
-		return fmt.Errorf("invalid 'max_fail_percentage': %w", err)
-	}
-	if strings.TrimSpace(s.When) != "" && !strings.Contains(s.When, "{{") {
-		if err := condition.Validate(s.When); err != nil {
-			return fmt.Errorf("invalid 'when' condition %q: %w", s.When, err)
-		}
-	}
-
-	return nil
+	return diags[0]
 }
 
 func validateMaxFailPercentage(pct *float64) error {
@@ -393,60 +228,4 @@ func (s *Step) ParsePlaybookRef() (*PlaybookRef, error) {
 	default:
 		return nil, fmt.Errorf("playbook must be a string or an object with 'src' and 'vars'")
 	}
-}
-
-// extractYamlErrorInfo attempts to extract a field name and line/col position
-// from a goccy/go-yaml error. goccy's UnknownFieldError and SyntaxError carry
-// a token with position info and a message containing the field name. This
-// helper type-asserts and parses to provide rich diagnostics instead of
-// hardcoded "1:1" locations.
-func extractYamlErrorInfo(err error) (fieldName string, line int, col int) {
-	line, col = 1, 1
-
-	// goccy errors implement the Error interface with GetToken().
-	type goccyError interface {
-		GetToken() *token.Token
-		GetMessage() string
-	}
-
-	var gErr goccyError
-	if errors.As(err, &gErr) {
-		if tk := gErr.GetToken(); tk != nil && tk.Position != nil {
-			if tk.Position.Line > 0 {
-				line = tk.Position.Line
-			}
-			if tk.Position.Column > 0 {
-				col = tk.Position.Column
-			}
-		}
-	}
-
-	// Extract field name from the message. goccy formats unknown field errors
-	// as: unknown field "run_as" — possibly prefixed with [line:col].
-	var msg string
-	if gErr != nil {
-		msg = gErr.GetMessage()
-	}
-	if msg == "" {
-		msg = err.Error()
-	}
-	re := regexp.MustCompile(`unknown field "([^"]+)"`)
-	if m := re.FindStringSubmatch(msg); len(m) > 1 {
-		fieldName = m[1]
-	}
-
-	// If no token position, try to parse [line:col] from the error text.
-	if line == 1 && col == 1 {
-		posRe := regexp.MustCompile(`\[(\d+):(\d+)\]`)
-		if m := posRe.FindStringSubmatch(err.Error()); len(m) > 2 {
-			if l, e := strconv.Atoi(m[1]); e == nil && l > 0 {
-				line = l
-			}
-			if c, e := strconv.Atoi(m[2]); e == nil && c > 0 {
-				col = c
-			}
-		}
-	}
-
-	return fieldName, line, col
 }

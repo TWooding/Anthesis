@@ -176,6 +176,14 @@ func PlaybookMacroError(filename string, reason string, source string) *Diagnost
 		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/macros.md")
 }
 
+func PlaybookMacroFileError(filename string, reason string, line, col int, source string) *Diagnostic {
+	return NewError(ErrCodePlaybookValidation, fmt.Sprintf("macro file validation failed: %s", reason)).
+		WithLocation(Location{File: filename, Line: line, Column: col}).
+		WithSource(source).
+		WithHelp("Check the imported macro library file. It uses the same step syntax as playbooks under 'macros:'.").
+		WithDocs("https://github.com/TWooding/Anthesis/blob/dev/docs/v1/usage/syntax/macros.md")
+}
+
 func PlaybookNoStepsError(filename string, source string) *Diagnostic {
 	return NewError(ErrCodePlaybookNoSteps, "playbook has no steps defined").
 		WithLocation(Location{File: filename, Line: 1, Column: 1}).

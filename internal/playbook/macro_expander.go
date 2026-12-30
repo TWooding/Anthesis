@@ -13,6 +13,11 @@ const maxMacroExpansionDepth = 16
 // ExpandMacros expands step-level loops and `use` macro invocations into
 // concrete playbook steps, supporting nested macro calls with cycle/depth protection.
 func ExpandMacros(pb *Playbook) error {
+	for i := range pb.Steps {
+		if pb.Steps[i].originStep == 0 {
+			pb.Steps[i].originStep = i + 1
+		}
+	}
 	macroCounter := 0
 	expanded, err := expandStepsRecursive(pb.Steps, pb, &macroCounter, nil, 0)
 	if err != nil {
@@ -115,6 +120,7 @@ func expandStepsRecursive(steps []Step, pb *Playbook, macroCounter *int, callSta
 				if err != nil {
 					return nil, diagnostic.PlaybookMacroError(pb.Filename, fmt.Sprintf("failed to expand macro '%s': %v", step.Use, err), string(pb.source))
 				}
+				stepCopy.originStep = step.originStep
 
 				origRawName := mStep.Name
 				renderedName := stepCopy.Name
@@ -175,7 +181,6 @@ func expandStepsRecursive(steps []Step, pb *Playbook, macroCounter *int, callSta
 				if step.As != nil && stepCopy.As == nil {
 					stepCopy.As = step.As
 				}
-
 
 				// Inherit invocation-level failure policy when the macro step didn't specify one
 				if (step.FailFast != nil || step.MaxFailPercentage != nil) &&
@@ -531,6 +536,7 @@ func expandLoops(steps []Step, pb *Playbook) ([]Step, error) {
 					fmt.Sprintf("failed to expand loop on step '%s': %v", originalName, err),
 					string(pb.source))
 			}
+			stepCopy.originStep = step.originStep
 
 			stepCopy.Name = fmt.Sprintf("%s (loop %d)", originalName, i)
 			stepCopy.Loop = nil
