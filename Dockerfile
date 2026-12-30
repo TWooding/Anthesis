@@ -1,7 +1,7 @@
 # Build stage: pinned to the runner's native platform (--platform=$BUILDPLATFORM)
 # so the Go compiler never runs under emulation; TARGETOS/TARGETARCH select
 # the target platform for each image in a multi-arch build.
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
