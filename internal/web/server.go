@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -3872,42 +3871,57 @@ func (s *Server) PlanPlaybook(c *gin.Context) {
 	})
 }
 
-// ListSSHKeys returns a list of available SSH keys in the user's home directory
-func (s *Server) ListSSHKeys(c *gin.Context) {
-	var sshDir string
-	if runtime.GOOS == "windows" {
-		sshDir = filepath.Join(os.Getenv("USERPROFILE"), ".ssh")
-	} else {
-		if home := os.Getenv("HOME"); home != "" {
-			sshDir = filepath.Join(home, ".ssh")
-		}
+// isSSHPrivateKeyFile reports whether path begins with a PEM/OpenSSH private
+// key header. Reading only the first 128 bytes avoids loading unrelated files
+// or leaking non-key entries in ~/.ssh.
+func isSSHPrivateKeyFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
 	}
+	defer f.Close()
 
-	if sshDir == "" {
+	var buf [128]byte
+	n, err := f.Read(buf[:])
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false
+	}
+	firstLine, _, _ := strings.Cut(string(buf[:n]), "\n")
+	firstLine = strings.TrimSpace(firstLine)
+	return strings.HasPrefix(firstLine, "-----BEGIN ") && strings.HasSuffix(firstLine, "PRIVATE KEY-----")
+}
+
+// ListSSHKeys returns portable ~/.ssh/<name> paths for regular SSH private key
+// files in the service user's .ssh directory without exposing the server's home
+// directory path or unrelated files.
+func (s *Server) ListSSHKeys(c *gin.Context) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
 		c.JSON(http.StatusOK, gin.H{"keys": []string{}})
 		return
 	}
+	sshDir := filepath.Join(home, ".ssh")
 
 	files, err := os.ReadDir(sshDir)
 	if err != nil {
-		s.logger.Warn("Failed to read SSH directory", "dir", sshDir, "error", err)
+		s.logger.Warn("Failed to read SSH directory", "error", err)
 		c.JSON(http.StatusOK, gin.H{"keys": []string{}})
 		return
 	}
 
-	var keys []string
+	keys := []string{}
 	for _, file := range files {
-		if file.IsDir() {
+		if !file.Type().IsRegular() {
 			continue
 		}
-		// Basic filter for potential public keys or known extensions to ignore?
-		// Usually private keys have no extension, or .pem, .ppk (putty)
-		// Let's just list everything that DOESN'T end in .pub or known known_hosts/config
 		name := file.Name()
 		if strings.HasSuffix(name, ".pub") || name == "known_hosts" || name == "config" || name == "authorized_keys" {
 			continue
 		}
-		keys = append(keys, filepath.Join(sshDir, name))
+		if !isSSHPrivateKeyFile(filepath.Join(sshDir, name)) {
+			continue
+		}
+		keys = append(keys, "~/.ssh/"+name)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"keys": keys})

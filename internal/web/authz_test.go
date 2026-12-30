@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -614,4 +616,33 @@ steps:
 		require.NoError(t, s.db.QueryRow("SELECT COUNT(*) FROM executions WHERE playbook_id = ? AND status = 'completed'", pbID).Scan(&execCount))
 		assert.Equal(t, 1, execCount)
 	})
+}
+
+func TestListSSHKeys_OnlyRegularPrivateKeysWithPortablePaths(t *testing.T) {
+	s := makeTestServer(t)
+	defer s.Stop()
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	sshDir := filepath.Join(home, ".ssh")
+	require.NoError(t, os.MkdirAll(filepath.Join(sshDir, "subdir"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "id_ed25519"), []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "id_rsa"), []byte("-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "id_ed25519.pub"), []byte("ssh-ed25519 AAAA test\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "known_hosts"), []byte("example.com ssh-ed25519 AAAA\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "known_hosts.old"), []byte("example.com ssh-ed25519 AAAA\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "notes.txt"), []byte("not a key\n"), 0o600))
+
+	c, w := newAuthedContext(http.MethodGet, "/api/v1/ssh-keys", nil, 1, "op", "operator", nil)
+	s.ListSSHKeys(c)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		Keys []string `json:"keys"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.ElementsMatch(t, []string{"~/.ssh/id_ed25519", "~/.ssh/id_rsa"}, resp.Keys)
+	assert.NotContains(t, w.Body.String(), home, "home directory path must not leak")
 }

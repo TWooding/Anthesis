@@ -1189,7 +1189,7 @@ Delete a scheduled job.
 `POST /api/v1/database/reset` - **CRITICAL:** Deletes and re-initializes the SQLite database (`database.reset`). Requires JSON body `{"confirmation": "RESET DATABASE"}`. No default users are created; subsequent requests redirect to `/setup` to create a new administrator account.
 
 ### List Local SSH Private Keys (Admin + Operator)
-`GET /api/v1/ssh-keys` - Lists candidate SSH private key file paths in the server user's `~/.ssh` directory (excludes `.pub`, `known_hosts`, `config`, and `authorized_keys`). Requires `inventory.write` permission (granted to `admin` and `operator`).
+`GET /api/v1/ssh-keys` - Lists portable `~/.ssh/<name>` paths for regular SSH private key files (verified by PEM/OpenSSH private key header) in the server user's `~/.ssh` directory. Requires `inventory.write` permission (granted to `admin` and `operator`).
 
 ---
 
