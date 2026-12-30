@@ -255,7 +255,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # Required to create the GitHub Release and upload assets.
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
