@@ -129,6 +129,7 @@ chmod 0750 /var/lib/anthesis
 if [[ -d /etc/default ]] && [[ ! -f /etc/default/anthesis ]]; then
   cat > /etc/default/anthesis <<'EOF'
 # Anthesis systemd overrides
+ANTHESIS_WEB_HOST=127.0.0.1
 ANTHESIS_WEB_PORT=8080
 # ANTHESIS_CONFIG=/var/lib/anthesis/.anthesis.yaml
 # ANTHESIS_DB=/var/lib/anthesis/anthesis.db

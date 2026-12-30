@@ -38,7 +38,7 @@ func makeTestServer(t *testing.T) *Server {
 	_ = registry.Register("debug", builtin.NewDebugModule(connManagers[connector.ConnectionTypeLocal], log))
 	exec := executor.New(log, invMgr, registry, connManagers, cfg.Get().MaxParallel, false)
 
-	s, err := NewServer(log, "0", ":memory:", invMgr, exec, cfg)
+	s, err := NewServer(log, "127.0.0.1", "0", ":memory:", invMgr, exec, cfg)
 	if err != nil {
 		t.Fatalf("failed to create test server: %v", err)
 	}

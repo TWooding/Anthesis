@@ -20,16 +20,31 @@ var webCmd = &cobra.Command{
 	},
 }
 
+var webHost string
 var webPort string
 var dbPath string
 
 func init() {
 	rootCmd.AddCommand(webCmd)
 
+	// Host (flag > ANTHESIS_WEB_HOST env var > 127.0.0.1)
+	webCmd.Flags().StringVar(&webHost, "host", "127.0.0.1", "address to bind the web server to (default: ANTHESIS_WEB_HOST or 127.0.0.1)")
 	// Port (flag > ANTHESIS_WEB_PORT env var > 8080)
 	webCmd.Flags().StringVarP(&webPort, "port", "p", "8080", "port to run the web server on (default: ANTHESIS_WEB_PORT or 8080)")
 	// Database path (empty = ANTHESIS_DB env var or ~/.anthesis/anthesis.db)
 	webCmd.Flags().StringVarP(&dbPath, "db", "d", "", "path to the SQLite database file (default: ~/.anthesis/anthesis.db)")
+}
+
+// resolveWebHost returns the web server bind address by precedence: an
+// explicitly set --host flag, the ANTHESIS_WEB_HOST env var, then the flag's
+// default value.
+func resolveWebHost(flagValue string, flagSet bool) string {
+	if !flagSet {
+		if v := os.Getenv("ANTHESIS_WEB_HOST"); v != "" {
+			return v
+		}
+	}
+	return flagValue
 }
 
 // resolveWebPort returns the web server port by precedence: an explicitly set
@@ -67,9 +82,10 @@ func runWeb(cmd *cobra.Command) error {
 			dbPath = p
 		}
 	}
+	host := resolveWebHost(webHost, cmd.Flags().Changed("host"))
 	port := resolveWebPort(webPort, cmd.Flags().Changed("port"))
 
-	server, err := web.NewServer(log, port, dbPath, invMgr, exec, cfg)
+	server, err := web.NewServer(log, host, port, dbPath, invMgr, exec, cfg)
 	if err != nil {
 		return err
 	}

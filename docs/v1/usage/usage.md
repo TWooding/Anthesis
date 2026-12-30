@@ -211,6 +211,7 @@ anthesis inventories list-all
 Start the web UI server for management and monitoring.
 
 **Flags:**
+- `--host string`: Address to bind the web server to (default: `ANTHESIS_WEB_HOST`, else `"127.0.0.1"`)
 - `-p, --port string`: Port to run the web server on (default: `ANTHESIS_WEB_PORT`, else "8080")
 - `-d, --db string`: Path to the SQLite database file (default: `~/.anthesis/anthesis.db`; also settable via `ANTHESIS_DB`)
 
@@ -287,7 +288,7 @@ web:
 security:
   credential_secret: "<generated>"  # encrypts credentials stored in the web database
   disallow_local: false             # deny connections to localhost/local interface addresses, any connector
-  secure_cookies: true              # Secure flag on session cookies (requires HTTPS); generated configs set true, false if the key is omitted
+  secure_cookies: true              # Secure flag on session cookies (requires HTTPS)
 ```
 
 ### Environment Variables

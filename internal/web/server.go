@@ -61,6 +61,7 @@ type DBOperation struct {
 type Server struct {
 	router            *gin.Engine
 	logger            logger.Logger
+	host              string
 	port              string
 	dbPath            string
 	db                *sql.DB
@@ -90,7 +91,7 @@ type Server struct {
 const DefaultPlaybookTimeout = 30 * time.Minute
 
 // NewServer creates a new web server instance
-func NewServer(logger logger.Logger, port string, dbPath string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) (*Server, error) {
+func NewServer(logger logger.Logger, host, port string, dbPath string, inventoryManager *inventory.MultiInventoryManager, exec *executor.Executor, cfg *config.Service) (*Server, error) {
 	// Set Gin to release mode for security
 	gin.SetMode(gin.ReleaseMode)
 
@@ -164,6 +165,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	server := &Server{
 		router:            r,
 		logger:            logger,
+		host:              host,
 		port:              port,
 		dbPath:            dbPath,
 		db:                db,
@@ -4335,8 +4337,9 @@ func (s *Server) DeleteScheduledJob(c *gin.Context) {
 
 // Start starts the web server
 func (s *Server) Start() error {
+	addr := net.JoinHostPort(s.host, s.port)
 	s.server = &http.Server{
-		Addr:              ":" + s.port,
+		Addr:              addr,
 		Handler:           s.router,
 		ReadTimeout:       15 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -4351,7 +4354,10 @@ func (s *Server) Start() error {
 	// Signal that the server initialization is complete and listener is starting
 	close(s.serverStarted)
 
-	s.logger.Info("Starting web server", "port", s.port)
+	if s.NeedsSetup() && !isLoopbackHost(s.host) {
+		s.logger.Warn("Initial setup is incomplete while listening on a non-loopback address; complete /setup promptly or bind to 127.0.0.1", "addr", addr)
+	}
+	s.logger.Info("Starting web server", "addr", addr)
 	return s.server.ListenAndServe()
 }
 

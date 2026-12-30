@@ -70,7 +70,7 @@ func DefaultConfig() *Config {
 		SessionTimeout:      480, // 8 hours default
 		InactivityTimeout:   30,  // 30 minutes default
 		DisallowLocal:       false,
-		SecureCookies:       false,
+		SecureCookies:       true,
 		SSOEnabled:          false,
 		SSOClientID:         "",
 		SSOClientSecret:     "",

@@ -165,3 +165,24 @@ func TestLoadIgnoresLegacyConfigLocations(t *testing.T) {
 		t.Fatalf("Load() must not delete the legacy file: %v", err)
 	}
 }
+
+func TestDefaultConfigSecureCookiesEnabled(t *testing.T) {
+	if !DefaultConfig().SecureCookies {
+		t.Fatal("DefaultConfig().SecureCookies must default to true")
+	}
+
+	setTempHome(t)
+	cfgPath := filepath.Join(t.TempDir(), "minimal.yaml")
+	content := "web:\n  session_secret: \"0123456789abcdef0123456789abcdef\"\nsecurity:\n  credential_secret: \"0123456789abcdef0123456789abcdef\"\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewService()
+	if err := s.Load(cfgPath); err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if !s.Get().SecureCookies {
+		t.Fatal("SecureCookies must stay true when security.secure_cookies is omitted")
+	}
+}

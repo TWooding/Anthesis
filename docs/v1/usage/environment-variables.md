@@ -32,6 +32,7 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
+| `ANTHESIS_WEB_HOST` | Address the web server binds to (overridden by `--host`). | `127.0.0.1` |
 | `ANTHESIS_WEB_PORT` | Port the web server listens on (overridden by `--port`). | `8080` |
 | `ANTHESIS_DB` | Path to the SQLite database file. | `~/.anthesis/anthesis.db` |
 | `ANTHESIS_WEB_SESSION_SECRET` | Secret key for session encryption (minimum 32 characters). | (Auto-generated in new config file) |
@@ -40,7 +41,7 @@ These variables are primarily used when running Anthesis in web mode (`anthesis 
 | `ANTHESIS_WEB_INACTIVITY_TIMEOUT` | Inactivity timeout in minutes (`0` = disabled). | `30` |
 | `ANTHESIS_WEB_HEALTH_CHECK_INTERVAL`| Interval for background health checks in seconds (minimum `10`). | `120` |
 | `ANTHESIS_SECURITY_DISALLOW_LOCAL` | Deny connections to localhost and local interface addresses, regardless of connector type (boolean). | `false` |
-| `ANTHESIS_SECURITY_SECURE_COOKIES`| Set the `Secure` flag on session cookies (requires HTTPS). | `true` in generated `anthesis.yaml` (`false` if key omitted) |
+| `ANTHESIS_SECURITY_SECURE_COOKIES`| Set the `Secure` flag on session cookies (requires HTTPS). | `true` |
 
 ## Single Sign-On (OAuth2)
 

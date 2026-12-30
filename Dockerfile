@@ -45,7 +45,8 @@ RUN mkdir -p /root/.ssh && chmod 700 /root/.ssh
 # Copy the binary from builder stage
 COPY --from=builder /app/anthesis ./
 
-# Expose the web port
+# Expose the web port; bind all container interfaces so host port forwarding works
+ENV ANTHESIS_WEB_HOST=0.0.0.0
 EXPOSE 8080
 
 # Run the web interface
