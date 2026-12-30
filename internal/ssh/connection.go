@@ -470,7 +470,7 @@ func (c *Connection) executeCommandWithStdin(ctx context.Context, command string
 
 	startTime := time.Now()
 
-	c.logger.Debug("Executing command", "host", c.host, "command", command)
+	c.logger.Debug("Executing command", "host", c.host, "command_len", len(command))
 
 	// Buffers (not pipes read one after the other) so both streams drain
 	// concurrently: they share one SSH flow-control window, and an unread

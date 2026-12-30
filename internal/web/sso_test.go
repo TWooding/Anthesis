@@ -223,3 +223,65 @@ func TestSSODiscover_BlocksSSRFAndInvalidURLs(t *testing.T) {
 	}
 	assert.False(t, isBlockedDiscoveryIP(net.ParseIP("93.184.216.34")))
 }
+
+func TestBuildSSODiscoveryURL(t *testing.T) {
+	valid := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "hostname",
+			input: "https://idp.example.com/.well-known/openid-configuration",
+			want:  "https://idp.example.com/.well-known/openid-configuration",
+		},
+		{
+			name:  "issuer path and port",
+			input: "https://idp.example.com:8443/realms/acme/.well-known/openid-configuration",
+			want:  "https://idp.example.com:8443/realms/acme/.well-known/openid-configuration",
+		},
+		{
+			name:  "public IPv4 literal",
+			input: "https://93.184.216.34/.well-known/openid-configuration",
+			want:  "https://93.184.216.34/.well-known/openid-configuration",
+		},
+		{
+			name:  "punycode hostname",
+			input: "https://xn--bcher-kva.example/.well-known/openid-configuration",
+			want:  "https://xn--bcher-kva.example/.well-known/openid-configuration",
+		},
+	}
+
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := buildSSODiscoveryURL(tc.input)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	invalid := []struct {
+		name  string
+		input string
+	}{
+		{"http scheme", "http://idp.example.com/.well-known/openid-configuration"},
+		{"userinfo", "https://user:pass@idp.example.com/.well-known/openid-configuration"},
+		{"loopback IPv4", "https://127.0.0.1/.well-known/openid-configuration"},
+		{"localhost", "https://localhost/.well-known/openid-configuration"},
+		{"link-local metadata", "https://169.254.169.254/latest/meta-data"},
+		{"loopback IPv6", "https://[::1]/.well-known/openid-configuration"},
+		{"underscore hostname", "https://bad_host.example.com/.well-known/openid-configuration"},
+		{"leading hyphen label", "https://-bad.example.com/.well-known/openid-configuration"},
+		{"query string", "https://idp.example.com/.well-known/openid-configuration?foo=bar"},
+		{"fragment", "https://idp.example.com/.well-known/openid-configuration#frag"},
+		{"port out of range", "https://idp.example.com:70000/.well-known/openid-configuration"},
+		{"zero port", "https://idp.example.com:0/.well-known/openid-configuration"},
+	}
+
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := buildSSODiscoveryURL(tc.input)
+			assert.Error(t, err)
+		})
+	}
+}
