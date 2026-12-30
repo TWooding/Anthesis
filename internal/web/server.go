@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -220,7 +221,7 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 	}
 
 	// Initialize scheduler
-	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation, cfg.Get().CredentialSecret)
+	scheduler, err := NewScheduler(server.db, logger, exec, inventoryManager, server.submitDBOperation, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create scheduler: %w", err)
 	}
@@ -819,11 +820,27 @@ func (s *Server) canUserAccessPlaybookByID(c *gin.Context, playbookID int) bool 
 	return false
 }
 
+// playbookAuthError carries an authorization or validation failure from
+// authorizePlaybookForUser so HTTP handlers preserve exact status codes and
+// structured diagnostics while the scheduler can log a clean error message.
+type playbookAuthError struct {
+	status  int
+	message string
+	diagErr error
+}
+
+func (e *playbookAuthError) Error() string {
+	if e.diagErr != nil {
+		return e.diagErr.Error()
+	}
+	return e.message
+}
+
 // playbookRequiresLocalExec reports whether pb targets any local controller host
 // (via top-level or step-level targets) or accesses the local controller
 // filesystem (via the transfer module, local content_file, nested playbook
 // inclusion, or import_macros).
-func (s *Server) playbookRequiresLocalExec(pb *playbook.Playbook, resolver *executor.TargetResolver, resolvedHosts []*inventory.Host) (bool, error) {
+func playbookRequiresLocalExec(pb *playbook.Playbook, resolver *executor.TargetResolver, resolvedHosts []*inventory.Host) (bool, error) {
 	for _, h := range resolvedHosts {
 		if resolver.IsHostLocal(h) {
 			return true, nil
@@ -873,99 +890,139 @@ func (s *Server) playbookRequiresLocalExec(pb *playbook.Playbook, resolver *exec
 	return false, nil
 }
 
+// authorizePlaybookForUser loads playbookID, enforces visibility/share access
+// for (userID, role), resolves targets under the configured DisallowLocal
+// policy, enforces PermPlaybookLocalExec for any local host or controller-
+// filesystem module, and attaches the user's template SourceFS. Shared by
+// interactive HTTP execution/planning/scheduling and scheduled job runs.
+func authorizePlaybookForUser(
+	db *sql.DB,
+	invMgr *inventory.MultiInventoryManager,
+	log logger.Logger,
+	cfg *config.Service,
+	playbookID int,
+	userID int64,
+	username, role, action string,
+) (*playbook.Playbook, *playbookAuthError) {
+	var content, visibility string
+	var ownerID int64
+	err := db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, playbookID).Scan(&content, &ownerID, &visibility)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &playbookAuthError{status: http.StatusNotFound, message: "Playbook not found"}
+		}
+		log.Error("Failed to retrieve playbook", "error", err)
+		return nil, &playbookAuthError{status: http.StatusInternalServerError, message: "Failed to retrieve playbook"}
+	}
+
+	adminAccess := roleIsPlaybookAdmin(role)
+	if visibility == "private" && ownerID != userID && !adminAccess {
+		return nil, &playbookAuthError{status: http.StatusForbidden, message: "Access denied: private playbook"}
+	}
+	if visibility == "shared" && ownerID != userID && !adminAccess {
+		allowed, err := playbookSharedWithUser(db, playbookID, userID, role)
+		if err != nil {
+			log.Error("Failed to check shared playbook access", "error", err)
+			return nil, &playbookAuthError{status: http.StatusInternalServerError, message: "Failed to retrieve playbook"}
+		}
+		if !allowed {
+			return nil, &playbookAuthError{status: http.StatusForbidden, message: "Access denied: shared playbook"}
+		}
+	}
+
+	pb, err := playbook.LoadFromBytes([]byte(content))
+	if err != nil {
+		log.Error("Failed to load playbook", "error", err)
+		return nil, &playbookAuthError{status: http.StatusBadRequest, diagErr: err}
+	}
+
+	credSecret := ""
+	disallowLocal := false
+	if cfg != nil {
+		c := cfg.Get()
+		credSecret = c.CredentialSecret
+		disallowLocal = c.DisallowLocal
+	}
+
+	if err := loadDatabaseHostsIntoInventory(db, log, invMgr, credSecret); err != nil {
+		log.Error("Failed to load database hosts into inventory", "error", err)
+		return nil, &playbookAuthError{status: http.StatusInternalServerError, message: "Failed to load database hosts"}
+	}
+
+	resolver := executor.NewTargetResolver(invMgr, log, disallowLocal)
+	hosts, err := resolver.Resolve(pb)
+	if err != nil {
+		log.Error("Failed to resolve playbook targets", "error", err)
+		return nil, &playbookAuthError{status: http.StatusBadRequest, diagErr: err}
+	}
+
+	requiresLocal, err := playbookRequiresLocalExec(pb, resolver, hosts)
+	if err != nil {
+		log.Error("Failed to resolve step targets", "error", err)
+		return nil, &playbookAuthError{status: http.StatusBadRequest, diagErr: err}
+	}
+
+	hasLocalExec := models.RoleHasPermission(models.Role(role), models.PermPlaybookLocalExec)
+	if requiresLocal && !hasLocalExec {
+		log.Warn("User attempted local playbook operation without permission",
+			"action", action, "user", username, "role", role)
+		return nil, &playbookAuthError{
+			status:  http.StatusForbidden,
+			message: fmt.Sprintf("Permission denied: %s of playbooks that target the local system or access the controller filesystem is restricted to administrators.", action),
+		}
+	}
+
+	snapshot, err := loadTemplateSnapshot(db, userID, role)
+	if err != nil {
+		log.Error("Failed to load templates for playbook", "error", err)
+		return nil, &playbookAuthError{status: http.StatusInternalServerError, message: "Failed to load templates"}
+	}
+	if diags := playbookTemplateDiagnostics(pb, snapshot, content); len(diags) > 0 {
+		return nil, &playbookAuthError{status: http.StatusBadRequest, diagErr: diags[0]}
+	}
+
+	pb.SourceFS = dbTemplateFS(snapshot)
+	pb.DisallowLocalFiles = disallowLocal || !hasLocalExec
+	return pb, nil
+}
+
 // authorizePlaybookForExecution loads playbookID, enforces visibility/share
 // access, resolves targets under the configured DisallowLocal policy, attaches
 // the caller's template SourceFS, and enforces PermPlaybookLocalExec for any
 // local host or controller-filesystem module. On failure it writes the HTTP
 // response and returns (nil, false).
 func (s *Server) authorizePlaybookForExecution(c *gin.Context, playbookID int, action string) (*playbook.Playbook, bool) {
-	var content, visibility string
-	var ownerID int64
-	err := s.db.QueryRow(`SELECT content, owner_id, visibility FROM playbooks WHERE id = ?`, playbookID).Scan(&content, &ownerID, &visibility)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Playbook not found"})
-			return nil, false
+	roleVal, exists := c.Get("currentRole")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
+		return nil, false
+	}
+	role, ok := roleVal.(string)
+	if !ok {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return nil, false
+	}
+	usernameVal, _ := c.Get("currentUser")
+	username, _ := usernameVal.(string)
+
+	pb, authErr := authorizePlaybookForUser(
+		s.db, s.inventoryManager, s.logger, s.config,
+		playbookID, s.getCurrentUserID(c), username, role, action,
+	)
+	if authErr != nil {
+		if authErr.diagErr != nil {
+			c.JSON(authErr.status, s.handleDiagnosticError(authErr.diagErr))
+		} else {
+			c.JSON(authErr.status, gin.H{"error": authErr.message})
 		}
-		s.logger.Error("Failed to retrieve playbook", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve playbook"})
 		return nil, false
 	}
-
-	if !s.authorizePlaybookAccess(c, playbookID, ownerID, visibility) {
-		return nil, false
-	}
-
-	pb, err := playbook.LoadFromBytes([]byte(content))
-	if err != nil {
-		s.logger.Error("Failed to load playbook", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return nil, false
-	}
-
-	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
-		s.logger.Error("Failed to load database hosts into inventory", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load database hosts"})
-		return nil, false
-	}
-
-	resolver := executor.NewTargetResolver(s.inventoryManager, s.logger, s.config.Get().DisallowLocal)
-	hosts, err := resolver.Resolve(pb)
-	if err != nil {
-		s.logger.Error("Failed to resolve playbook targets", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return nil, false
-	}
-
-	requiresLocal, err := s.playbookRequiresLocalExec(pb, resolver, hosts)
-	if err != nil {
-		s.logger.Error("Failed to resolve step targets", "error", err)
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(err))
-		return nil, false
-	}
-
-	hasLocalExec := models.RoleHasPermission(s.currentRole(c), models.PermPlaybookLocalExec)
-	if requiresLocal {
-		username, _ := c.Get("currentUser")
-		roleVal, exists := c.Get("currentRole")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
-			return nil, false
-		}
-		role, ok := roleVal.(string)
-		if !ok {
-			c.AbortWithStatus(http.StatusInternalServerError)
-			return nil, false
-		}
-		if !hasLocalExec {
-			s.logger.Warn("User attempted local playbook operation without permission",
-				"action", action, "user", username, "role", role)
-			c.JSON(http.StatusForbidden, gin.H{
-				"error": fmt.Sprintf("Permission denied: %s of playbooks that target the local system or access the controller filesystem is restricted to administrators.", action),
-			})
-			return nil, false
-		}
-	}
-
-	snapshot, err := s.requestTemplateSnapshot(c)
-	if err != nil {
-		s.logger.Error("Failed to load templates for playbook", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load templates"})
-		return nil, false
-	}
-	if diags := playbookTemplateDiagnostics(pb, snapshot, content); len(diags) > 0 {
-		c.JSON(http.StatusBadRequest, s.handleDiagnosticError(diags[0]))
-		return nil, false
-	}
-
-	pb.SourceFS = dbTemplateFS(snapshot)
-	pb.DisallowLocalFiles = s.config.Get().DisallowLocal || !hasLocalExec
 	return pb, true
 }
 
-func (s *Server) playbookSharedWithUser(playbookID int, userID int64, role string) (bool, error) {
+func playbookSharedWithUser(db *sql.DB, playbookID int, userID int64, role string) (bool, error) {
 	var count int
-	err := s.db.QueryRow(`
+	err := db.QueryRow(`
 		SELECT COUNT(*)
 		FROM playbook_shares
 		WHERE playbook_id = ? AND (user_id = ? OR role = ?)
@@ -974,6 +1031,10 @@ func (s *Server) playbookSharedWithUser(playbookID int, userID int64, role strin
 		return false, err
 	}
 	return count > 0, nil
+}
+
+func (s *Server) playbookSharedWithUser(playbookID int, userID int64, role string) (bool, error) {
+	return playbookSharedWithUser(s.db, playbookID, userID, role)
 }
 
 func (s *Server) savePlaybookShares(playbookID int64, sharedUsers, sharedRoles []string, visibility string) error {
@@ -3797,7 +3858,7 @@ func (s *Server) restartComponentsAfterReset() {
 
 	// Restart the scheduler with new database
 	if s.scheduler != nil {
-		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation, s.config.Get().CredentialSecret)
+		newScheduler, err := NewScheduler(s.db, s.logger, s.executor, s.inventoryManager, s.submitDBOperation, s.config)
 		if err != nil {
 			s.logger.Error("Failed to restart scheduler after database reset", "error", err)
 		} else {

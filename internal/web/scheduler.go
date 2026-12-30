@@ -11,10 +11,10 @@ import (
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
+	"github.com/twooding/anthesis/internal/config"
 	"github.com/twooding/anthesis/internal/executor"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
-	"github.com/twooding/anthesis/internal/playbook"
 	"github.com/twooding/anthesis/internal/web/models"
 )
 
@@ -50,11 +50,11 @@ type Scheduler struct {
 	inventoryManager *inventory.MultiInventoryManager
 	jobs             map[int]uuid.UUID                // job ID to gocron job UUID mapping
 	submitDBOp       func(string, func() error) error // Function to submit DB operations to queue
-	credentialSecret string
+	config           *config.Service
 }
 
 // NewScheduler creates a new scheduler instance
-func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager, submitDBOp func(string, func() error) error, credentialSecret string) (*Scheduler, error) {
+func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor, inventoryManager *inventory.MultiInventoryManager, submitDBOp func(string, func() error) error, cfg *config.Service) (*Scheduler, error) {
 	s, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create scheduler: %w", err)
@@ -68,7 +68,7 @@ func NewScheduler(db *sql.DB, logger logger.Logger, executor *executor.Executor,
 		inventoryManager: inventoryManager,
 		jobs:             make(map[int]uuid.UUID),
 		submitDBOp:       submitDBOp,
-		credentialSecret: credentialSecret,
+		config:           cfg,
 	}
 
 	// Start the scheduler
@@ -205,46 +205,37 @@ func (s *Scheduler) executeScheduledJob(jobID, playbookID int) {
 
 	now := time.Now()
 
-	// Load database hosts into inventory before execution
-	if err := s.loadDatabaseHostsIntoInventory(); err != nil {
-		s.logger.Error("Failed to load database hosts into inventory", "job_id", jobID, "error", err)
-		s.updateJobStatus(jobID, "failed", &now)
-		return
-	}
-
-	// Get playbook content
-	var content string
-	err := s.db.QueryRow("SELECT content FROM playbooks WHERE id = ?", playbookID).Scan(&content)
-	if err != nil {
-		s.logger.Error("Failed to get playbook content for scheduled job", "job_id", jobID, "error", err)
-		s.updateJobStatus(jobID, "failed", &now)
-		return
-	}
-
-	// Load playbook
-	pb, err := playbook.LoadFromBytes([]byte(content))
-	if err != nil {
-		s.logger.Error("Failed to load playbook for scheduled job", "job_id", jobID, "error", err)
-		s.updateJobStatus(jobID, "failed", &now)
-		return
-	}
-
-	// Resolve templates as the job owner so scheduled runs keep the same
-	// visibility boundary as interactive runs.
+	// Re-verify the job owner and playbook authorization at fire time so
+	// playbook/host edits, share revocations, or role demotions after
+	// scheduling cannot bypass RBAC or PermPlaybookLocalExec.
 	var ownerID int64
 	if err := s.db.QueryRow("SELECT COALESCE(owner_id, 1) FROM scheduled_jobs WHERE id = ?", jobID).Scan(&ownerID); err != nil {
 		s.logger.Error("Failed to determine scheduled job owner", "job_id", jobID, "error", err)
 		s.updateJobStatus(jobID, "failed", &now)
+		s.updateNextRunTime(jobID)
 		return
 	}
-	templateSnapshot, ownerRole, err := loadTemplateSnapshotForUser(s.db, ownerID)
-	if err != nil {
-		s.logger.Error("Failed to load templates for scheduled job", "job_id", jobID, "error", err)
+	var ownerUsername, ownerRole string
+	if err := s.db.QueryRow("SELECT username, role FROM users WHERE id = ?", ownerID).Scan(&ownerUsername, &ownerRole); err != nil {
+		s.logger.Warn("Scheduled job owner no longer exists; refusing execution", "job_id", jobID, "owner_id", ownerID, "error", err)
 		s.updateJobStatus(jobID, "failed", &now)
+		s.updateNextRunTime(jobID)
 		return
 	}
-	pb.SourceFS = dbTemplateFS(templateSnapshot)
-	pb.DisallowLocalFiles = !models.RoleHasPermission(models.Role(ownerRole), models.PermPlaybookLocalExec)
+	if !models.RoleHasPermission(models.Role(ownerRole), models.PermPlaybookExecute) {
+		s.logger.Warn("Scheduled job owner lacks playbook.execute permission; refusing execution", "job_id", jobID, "owner", ownerUsername, "role", ownerRole)
+		s.updateJobStatus(jobID, "failed", &now)
+		s.updateNextRunTime(jobID)
+		return
+	}
+
+	pb, authErr := authorizePlaybookForUser(s.db, s.inventoryManager, s.logger, s.config, playbookID, ownerID, ownerUsername, ownerRole, "scheduled execution")
+	if authErr != nil {
+		s.logger.Warn("Scheduled job authorization failed; refusing execution", "job_id", jobID, "playbook_id", playbookID, "owner", ownerUsername, "error", authErr.Error())
+		s.updateJobStatus(jobID, "failed", &now)
+		s.updateNextRunTime(jobID)
+		return
+	}
 
 	// Execute playbook
 	ctx, cancel := context.WithTimeout(context.Background(), scheduledRunTimeout)
@@ -547,7 +538,11 @@ func (s *Scheduler) DeleteScheduledJob(id int) error {
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager
 func (s *Scheduler) loadDatabaseHostsIntoInventory() error {
-	return loadDatabaseHostsIntoInventory(s.db, s.logger, s.inventoryManager, s.credentialSecret)
+	secret := ""
+	if s.config != nil {
+		secret = s.config.Get().CredentialSecret
+	}
+	return loadDatabaseHostsIntoInventory(s.db, s.logger, s.inventoryManager, secret)
 }
 
 // loadDatabaseHostsIntoInventory loads hosts from the database into the inventory manager.

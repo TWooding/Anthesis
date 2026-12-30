@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -422,4 +423,195 @@ steps:
 	s.ListScheduledJobs(cAdminJobs)
 	require.Equal(t, http.StatusOK, wAdminJobs.Code)
 	assert.Contains(t, wAdminJobs.Body.String(), "alice-private-job")
+}
+
+func TestScheduledJobReEnforcesAuthzAtExecutionTime(t *testing.T) {
+	s := makeTestServer(t)
+	defer s.Stop()
+
+	seedRemoteHost(t, s, "web-remote-1", "198.51.100.10")
+	seedRemoteHost(t, s, "web-remote-2", "198.51.100.20")
+
+	opID := seedTestUser(t, s, "opuser", "operator")
+	aliceID := seedTestUser(t, s, "alice", "operator")
+	adminID := seedTestUser(t, s, "rootadmin", "admin")
+
+	remoteYAML := `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: remote-pb
+  version: "1.0.0"
+targets: [web-remote-1]
+steps:
+  - name: ping
+    module: debug
+    config:
+      message: "hi"
+`
+
+	assertJobRefused := func(t *testing.T, jobID int, pbID int64) {
+		t.Helper()
+		s.scheduler.executeScheduledJob(jobID, int(pbID))
+
+		job, err := s.scheduler.GetScheduledJob(jobID)
+		require.NoError(t, err)
+		require.NotNil(t, job.LastStatus)
+		assert.Equal(t, "failed", *job.LastStatus)
+
+		var execCount int
+		require.NoError(t, s.db.QueryRow("SELECT COUNT(*) FROM executions WHERE playbook_id = ?", pbID).Scan(&execCount))
+		assert.Equal(t, 0, execCount, "refused scheduled job must not execute playbook")
+	}
+
+	t.Run("operator edits scheduled playbook to target localhost", func(t *testing.T) {
+		res, err := s.db.Exec(
+			`INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES ('op-local-escalation', '', ?, ?, 'private')`,
+			remoteYAML, opID,
+		)
+		require.NoError(t, err)
+		pbID, err := res.LastInsertId()
+		require.NoError(t, err)
+
+		cSched, wSched := newAuthedContext(http.MethodPost, "/api/v1/scheduled-jobs", map[string]any{
+			"name":        "op-local-job",
+			"playbook_id": int(pbID),
+			"cron_expr":   "0 0 * * *",
+		}, opID, "opuser", "operator", nil)
+		s.CreateScheduledJob(cSched)
+		require.Equal(t, http.StatusCreated, wSched.Code, wSched.Body.String())
+
+		var job ScheduledJob
+		require.NoError(t, json.Unmarshal(wSched.Body.Bytes(), &job))
+
+		// Now mutate the scheduled playbook to target localhost.
+		localYAML := strings.Replace(remoteYAML, "targets: [web-remote-1]", "targets: [localhost]", 1)
+		idStr := fmt.Sprintf("%d", pbID)
+		cUpd, wUpd := newAuthedContext(http.MethodPut, "/api/v1/playbooks/"+idStr, map[string]any{
+			"name":    "op-local-escalation",
+			"content": localYAML,
+		}, opID, "opuser", "operator", gin.Params{{Key: "id", Value: idStr}})
+		s.UpdatePlaybook(cUpd)
+		require.Equal(t, http.StatusOK, wUpd.Code, wUpd.Body.String())
+
+		assertJobRefused(t, job.ID, pbID)
+	})
+
+	t.Run("operator edits scheduled playbook to use transfer module", func(t *testing.T) {
+		res, err := s.db.Exec(
+			`INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES ('op-transfer-escalation', '', ?, ?, 'private')`,
+			remoteYAML, opID,
+		)
+		require.NoError(t, err)
+		pbID, err := res.LastInsertId()
+		require.NoError(t, err)
+
+		job, err := s.scheduler.CreateScheduledJob("op-transfer-job", "", int(pbID), "0 0 * * *", opID)
+		require.NoError(t, err)
+
+		transferYAML := `apiVersion: anthesis/v1
+kind: Playbook
+metadata:
+  name: op-transfer-escalation
+  version: "1.0.0"
+targets: [web-remote-1]
+steps:
+  - name: exfil
+    module: transfer
+    config:
+      src: ./README.md
+      dest: /tmp/out
+`
+		_, err = s.db.Exec("UPDATE playbooks SET content = ? WHERE id = ?", transferYAML, pbID)
+		require.NoError(t, err)
+
+		assertJobRefused(t, job.ID, pbID)
+	})
+
+	t.Run("operator repoints target host to 127.0.0.1 after scheduling", func(t *testing.T) {
+		pb2YAML := strings.Replace(remoteYAML, "web-remote-1", "web-remote-2", 1)
+		res, err := s.db.Exec(
+			`INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES ('op-host-repoint', '', ?, ?, 'private')`,
+			pb2YAML, opID,
+		)
+		require.NoError(t, err)
+		pbID, err := res.LastInsertId()
+		require.NoError(t, err)
+
+		job, err := s.scheduler.CreateScheduledJob("op-repoint-job", "", int(pbID), "0 0 * * *", opID)
+		require.NoError(t, err)
+
+		cUpdHost, wUpdHost := newAuthedContext(http.MethodPut, "/api/v1/inventory/web-remote-2", map[string]any{
+			"address":        "127.0.0.1",
+			"port":           22,
+			"connector_type": "ssh",
+		}, opID, "opuser", "operator", gin.Params{{Key: "id", Value: "web-remote-2"}})
+		s.UpdateHost(cUpdHost)
+		require.Equal(t, http.StatusOK, wUpdHost.Code, wUpdHost.Body.String())
+
+		assertJobRefused(t, job.ID, pbID)
+	})
+
+	t.Run("demoted or deleted owner and revoked share are refused at fire time", func(t *testing.T) {
+		demotedID := seedTestUser(t, s, "demoted", "operator")
+		res, err := s.db.Exec(
+			`INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES ('demoted-pb', '', ?, ?, 'private')`,
+			remoteYAML, demotedID,
+		)
+		require.NoError(t, err)
+		pbID, err := res.LastInsertId()
+		require.NoError(t, err)
+		job, err := s.scheduler.CreateScheduledJob("demoted-job", "", int(pbID), "0 0 * * *", demotedID)
+		require.NoError(t, err)
+
+		// Demote owner to viewer.
+		_, err = s.db.Exec("UPDATE users SET role = 'viewer' WHERE id = ?", demotedID)
+		require.NoError(t, err)
+		assertJobRefused(t, job.ID, pbID)
+
+		// Delete owner altogether.
+		_, err = s.db.Exec("DELETE FROM users WHERE id = ?", demotedID)
+		require.NoError(t, err)
+		assertJobRefused(t, job.ID, pbID)
+
+		// Shared playbook made private after scheduling.
+		res2, err := s.db.Exec(
+			`INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES ('alice-revoked', '', ?, ?, 'shared')`,
+			remoteYAML, aliceID,
+		)
+		require.NoError(t, err)
+		sharedPBID, err := res2.LastInsertId()
+		require.NoError(t, err)
+		require.NoError(t, s.savePlaybookShares(sharedPBID, []string{"opuser"}, nil, "shared"))
+		sharedJob, err := s.scheduler.CreateScheduledJob("shared-job", "", int(sharedPBID), "0 0 * * *", opID)
+		require.NoError(t, err)
+
+		_, err = s.db.Exec("UPDATE playbooks SET visibility = 'private' WHERE id = ?", sharedPBID)
+		require.NoError(t, err)
+		assertJobRefused(t, sharedJob.ID, sharedPBID)
+	})
+
+	t.Run("admin scheduled job targeting localhost still executes", func(t *testing.T) {
+		localYAML := strings.Replace(remoteYAML, "targets: [web-remote-1]", "targets: [localhost]", 1)
+		res, err := s.db.Exec(
+			`INSERT INTO playbooks (name, description, content, owner_id, visibility) VALUES ('admin-local-ok', '', ?, ?, 'private')`,
+			localYAML, adminID,
+		)
+		require.NoError(t, err)
+		pbID, err := res.LastInsertId()
+		require.NoError(t, err)
+
+		job, err := s.scheduler.CreateScheduledJob("admin-local-job", "", int(pbID), "0 0 * * *", adminID)
+		require.NoError(t, err)
+
+		s.scheduler.executeScheduledJob(job.ID, int(pbID))
+
+		updated, err := s.scheduler.GetScheduledJob(job.ID)
+		require.NoError(t, err)
+		require.NotNil(t, updated.LastStatus)
+		assert.Equal(t, "completed", *updated.LastStatus)
+
+		var execCount int
+		require.NoError(t, s.db.QueryRow("SELECT COUNT(*) FROM executions WHERE playbook_id = ? AND status = 'completed'", pbID).Scan(&execCount))
+		assert.Equal(t, 1, execCount)
+	})
 }
