@@ -1,6 +1,6 @@
 module github.com/twooding/anthesis
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/gin-contrib/sessions v1.1.7

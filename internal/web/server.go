@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -479,6 +480,15 @@ const maxSSOResponseBytes = 1 << 20
 
 var awsIPv6IMDS = net.ParseIP("fd00:ec2::254")
 
+var (
+	// ssoDiscoveryHostPattern accepts RFC 1123 host labels and dotted-decimal
+	// IPv4 literals. IPv6 literals are rejected here and still checked by
+	// isBlockedDiscoveryIP where they come from configuration or redirects.
+	ssoDiscoveryHostPattern = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	ssoDiscoveryPortPattern = regexp.MustCompile(`^[0-9]{0,5}$`)
+	ssoDiscoveryPathPattern = regexp.MustCompile(`^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%/-]|%[0-9A-Fa-f]{2})*$`)
+)
+
 func isLoopbackHost(host string) bool {
 	h := host
 	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
@@ -530,6 +540,58 @@ func isBlockedDiscoveryIP(ip net.IP) bool {
 		ip.IsUnspecified() ||
 		ip.IsMulticast() ||
 		ip.Equal(awsIPv6IMDS)
+}
+
+// buildSSODiscoveryURL validates an OIDC discovery URL and rebuilds it from
+// validated components so the outbound request never uses a raw user-supplied
+// URL. Discovery targets must be HTTPS, have a syntactically valid hostname,
+// and use an optional numeric port and path made of safe URL path characters.
+func buildSSODiscoveryURL(raw string) (string, error) {
+	u, err := validateSSOEndpointURL(raw, false)
+	if err != nil {
+		return "", err
+	}
+	if isLoopbackHost(u.Host) {
+		return "", errors.New("discovery URL must not target loopback addresses")
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil && isBlockedDiscoveryIP(ip) {
+		return "", errors.New("discovery URL targets a blocked address")
+	}
+	if len(host) > 253 {
+		return "", errors.New("discovery URL hostname is too long")
+	}
+	if !ssoDiscoveryHostPattern.MatchString(host) {
+		return "", errors.New("discovery URL must use a valid hostname")
+	}
+
+	port := u.Port()
+	if !ssoDiscoveryPortPattern.MatchString(port) {
+		return "", errors.New("discovery URL has an invalid port")
+	}
+	if port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return "", errors.New("discovery URL has an invalid port")
+		}
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("discovery URL must not include a query or fragment")
+	}
+
+	escapedPath := u.EscapedPath()
+	if escapedPath == "" {
+		escapedPath = "/"
+	}
+	if !ssoDiscoveryPathPattern.MatchString(escapedPath) {
+		return "", errors.New("discovery URL has an invalid path")
+	}
+
+	authority := host
+	if port != "" {
+		authority = net.JoinHostPort(host, port)
+	}
+	return "https://" + authority + escapedPath, nil
 }
 
 func newSSODiscoveryClient() *http.Client {
@@ -868,30 +930,22 @@ func (s *Server) SSODiscover(c *gin.Context) {
 		discovery = strings.TrimRight(src, "/") + "/.well-known/openid-configuration"
 	}
 
-	parsedURL, err := validateSSOEndpointURL(discovery, false)
+	discoveryURL, err := buildSSODiscoveryURL(discovery)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid discovery URL: " + err.Error()})
-		return
-	}
-	if isLoopbackHost(parsedURL.Host) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "discovery URL must not target loopback addresses"})
-		return
-	}
-	if ip := net.ParseIP(parsedURL.Hostname()); ip != nil && isBlockedDiscoveryIP(ip) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "discovery URL targets a blocked address"})
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
-	reqHttp, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	reqHttp, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid discovery URL"})
 		return
 	}
 	resp, err := newSSODiscoveryClient().Do(reqHttp)
 	if err != nil {
-		s.logger.Error("Failed to fetch discovery document", "error", err, "url", parsedURL.String())
+		s.logger.Error("Failed to fetch discovery document", "error", err, "url", discoveryURL)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch discovery document"})
 		return
 	}

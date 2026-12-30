@@ -236,7 +236,7 @@ func (c *Connection) ExecuteCommand(ctx context.Context, command string) (*conne
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
-	c.logger.Debug("Executing WinRM command", "host", c.host, "command", command)
+	c.logger.Debug("Executing WinRM command", "host", c.host, "command_len", len(command))
 
 	var stdOut, stdErr strings.Builder
 	var exitCode int

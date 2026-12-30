@@ -172,7 +172,7 @@ func (c *LocalConnection) ExecuteCommand(ctx context.Context, command string) (*
 }
 
 func (c *LocalConnection) executeWithStdin(ctx context.Context, command string, stdin []byte) (*CommandResult, error) {
-	c.logger.Debug("Executing local command", "command", command)
+	c.logger.Debug("Executing local command", "command_len", len(command))
 	startTime := time.Now()
 
 	var cmd *exec.Cmd
