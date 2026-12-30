@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/twooding/anthesis/internal/crypto"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/web/database"
@@ -29,10 +30,10 @@ func TestJumpHostPasswords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stored, "hunter2") || !strings.Contains(stored, credentialCipherPrefix) {
+	if strings.Contains(stored, "hunter2") || !strings.Contains(stored, crypto.CredentialCipherPrefix) {
 		t.Fatalf("hop password not encrypted: %s", stored)
 	}
-	if dec, _ := decryptCredential(testSecret, hopsOf(t, stored)[0].Password); dec != "hunter2" {
+	if dec, _ := crypto.DecryptCredential(testSecret, hopsOf(t, stored)[0].Password); dec != "hunter2" {
 		t.Fatalf("round trip: %q", dec)
 	}
 
@@ -40,7 +41,7 @@ func TestJumpHostPasswords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(view, credentialCipherPrefix) || !strings.Contains(view, `"has_password":true`) {
+	if strings.Contains(view, crypto.CredentialCipherPrefix) || !strings.Contains(view, `"has_password":true`) {
 		t.Fatalf("API view leaks password: %s", view)
 	}
 
@@ -61,7 +62,7 @@ func TestJumpHostPasswords(t *testing.T) {
 	}
 }
 
-// Legacy databases: hash columns are dropped and plaintext hop passwords sealed.
+// Legacy databases: hash columns are dropped and plaintext host/sudo/hop passwords sealed.
 func TestHostCredentialMigrations(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -75,8 +76,9 @@ func TestHostCredentialMigrations(t *testing.T) {
 		created_at DATETIME, updated_at DATETIME)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO hosts (id, address, port, ssh_password_enc, ssh_password_hash, ssh_jump)
-		VALUES ('h1', '10.0.0.1', 22, 'enc:v1:x', '$2a$10$hash', '[{"host":"b","password":"plain"}]')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO hosts (id, address, port, ssh_password_enc, ssh_password_hash, sudo_password_enc, ssh_jump)
+		VALUES ('h1', '10.0.0.1', 22, 'enc:v1:x', '$2a$10$hash', NULL, '[{"host":"b","password":"plain"}]'),
+		       ('h2', '10.0.0.2', 22, 'legacy-ssh', '$2a$10$hash2', 'legacy-sudo', '')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -84,7 +86,7 @@ func TestHostCredentialMigrations(t *testing.T) {
 		if err := database.InitDB(db, logger.New()); err != nil {
 			t.Fatalf("InitDB run %d: %v", i, err)
 		}
-		if err := sealStoredJumpHosts(db, testSecret); err != nil {
+		if err := sealStoredHostCredentials(db, testSecret); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,15 +101,58 @@ func TestHostCredentialMigrations(t *testing.T) {
 	if enc != "enc:v1:x" {
 		t.Fatalf("encrypted password lost: %q", enc)
 	}
-	if dec, _ := decryptCredential(testSecret, hopsOf(t, jump)[0].Password); dec != "plain" || strings.Contains(jump, `"plain"`) {
+	if dec, _ := crypto.DecryptCredential(testSecret, hopsOf(t, jump)[0].Password); dec != "plain" || strings.Contains(jump, `"plain"`) {
 		t.Fatalf("hop password not sealed: %s", jump)
+	}
+
+	var h2SSH, h2Sudo string
+	if err := db.QueryRow("SELECT ssh_password_enc, sudo_password_enc FROM hosts WHERE id = 'h2'").Scan(&h2SSH, &h2Sudo); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(h2SSH, crypto.CredentialCipherPrefix) || strings.Contains(h2SSH, "legacy-ssh") {
+		t.Fatalf("legacy ssh_password_enc not sealed: %q", h2SSH)
+	}
+	if dec, err := crypto.DecryptCredential(testSecret, h2SSH); err != nil || dec != "legacy-ssh" {
+		t.Fatalf("sealed ssh password decrypt mismatch: %q (%v)", dec, err)
+	}
+	if !strings.HasPrefix(h2Sudo, crypto.CredentialCipherPrefix) || strings.Contains(h2Sudo, "legacy-sudo") {
+		t.Fatalf("legacy sudo_password_enc not sealed: %q", h2Sudo)
+	}
+	if dec, err := crypto.DecryptCredential(testSecret, h2Sudo); err != nil || dec != "legacy-sudo" {
+		t.Fatalf("sealed sudo password decrypt mismatch: %q (%v)", dec, err)
+	}
+}
+
+func TestResolveCredentialWriteValues_SealsLegacyPlaintextPassword(t *testing.T) {
+	base := hostTarget{ID: "web1", Address: "10.0.0.5", Port: 22}
+	legacy := &credentialRecord{
+		Target:       base,
+		Password:     "hunter2",
+		SudoPassword: sql.NullString{String: "sudopw", Valid: true},
+	}
+
+	out, err := resolveCredentialWriteValues(nil, testSecret, "", "", legacy, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.Password, crypto.CredentialCipherPrefix) || strings.Contains(out.Password, "hunter2") {
+		t.Fatalf("legacy plaintext SSH password was not encrypted on re-save: %q", out.Password)
+	}
+	if dec, err := crypto.DecryptCredential(testSecret, out.Password); err != nil || dec != "hunter2" {
+		t.Fatalf("re-saved SSH password round trip failed: %q (%v)", dec, err)
+	}
+	if !out.SudoPassword.Valid || !strings.HasPrefix(out.SudoPassword.String, crypto.CredentialCipherPrefix) {
+		t.Fatalf("legacy plaintext sudo password was not encrypted on re-save: %+v", out.SudoPassword)
+	}
+	if dec, err := crypto.DecryptCredential(testSecret, out.SudoPassword.String); err != nil || dec != "sudopw" {
+		t.Fatalf("re-saved sudo password round trip failed: %q (%v)", dec, err)
 	}
 }
 
 // Stored credentials must not follow a host to a new destination.
 func TestCredentialsBoundToTarget(t *testing.T) {
 	const secret = "0123456789abcdef0123456789abcdef"
-	enc, err := encryptCredential(secret, "s3cret")
+	enc, err := crypto.EncryptCredential(secret, "s3cret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +198,7 @@ func TestCredentialsBoundToTarget(t *testing.T) {
 			t.Errorf("%s: credentials not cleared: %+v", tc.name, out)
 		}
 		if tc.password != "" {
-			if got, _ := decryptCredential(secret, out.Password); got != tc.password {
+			if got, _ := crypto.DecryptCredential(secret, out.Password); got != tc.password {
 				t.Errorf("%s: new password not stored, got %q", tc.name, got)
 			}
 		}

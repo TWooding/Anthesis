@@ -1,21 +1,15 @@
 package web
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/twooding/anthesis/internal/crypto"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 )
-
-const credentialCipherPrefix = "enc:v1:"
 
 // hostTarget is where a host's stored credentials get sent. Credentials are
 // bound to it: if the target changes and no new password is supplied, the
@@ -79,77 +73,6 @@ type credentialWriteValues struct {
 
 const credentialsClearedWarning = "Stored password(s) were cleared because the host's connection target (id, address, port, connector or jump hosts) changed. Re-enter them to keep using password authentication."
 
-func deriveCredentialKey(secret string) [32]byte {
-	// SHA-256 output is 32 bytes, which maps directly to AES-256 key size.
-	return sha256.Sum256([]byte(secret))
-}
-
-func encryptCredential(secret, plain string) (string, error) {
-	if plain == "" {
-		return "", nil
-	}
-
-	key := deriveCredentialKey(secret)
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher mode: %w", err)
-	}
-
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", fmt.Errorf("failed to generate credential nonce: %w", err)
-	}
-
-	ciphertext := gcm.Seal(nil, nonce, []byte(plain), nil)
-	payload := append(nonce, ciphertext...)
-	return credentialCipherPrefix + base64.StdEncoding.EncodeToString(payload), nil
-}
-
-func decryptCredential(secret, stored string) (string, error) {
-	if stored == "" {
-		return "", nil
-	}
-
-	if !strings.HasPrefix(stored, credentialCipherPrefix) {
-		return stored, nil
-	}
-
-	encoded := strings.TrimPrefix(stored, credentialCipherPrefix)
-	payload, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", fmt.Errorf("failed to decode encrypted credential: %w", err)
-	}
-
-	key := deriveCredentialKey(secret)
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("failed to initialize credential cipher mode: %w", err)
-	}
-
-	nonceSize := gcm.NonceSize()
-	if len(payload) < nonceSize {
-		return "", fmt.Errorf("encrypted credential payload too short")
-	}
-
-	nonce, ciphertext := payload[:nonceSize], payload[nonceSize:]
-	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to decrypt credential: %w", err)
-	}
-
-	return string(plain), nil
-}
-
 // sealJumpHosts prepares the ssh_jump JSON for storage: passwords supplied in
 // incoming are encrypted, and a hop sent without a password keeps the stored
 // one only if its host, port and user are unchanged (same binding rule as the
@@ -179,12 +102,12 @@ func sealJumpHosts(secret, incoming, stored string) (string, error) {
 					break
 				}
 			}
-			if h.Password == "" || strings.HasPrefix(h.Password, credentialCipherPrefix) {
+			if h.Password == "" || strings.HasPrefix(h.Password, crypto.CredentialCipherPrefix) {
 				continue // nothing stored, or already encrypted
 			}
 		}
 		// New input is always encrypted, even if it happens to look like ciphertext.
-		enc, err := encryptCredential(secret, h.Password)
+		enc, err := crypto.EncryptCredential(secret, h.Password)
 		if err != nil {
 			return "", err
 		}
@@ -216,6 +139,64 @@ func marshalJSON(v any) (string, error) {
 	return string(b), nil
 }
 
+// sealStoredHostCredentials encrypts legacy plaintext SSH, sudo, and jump-host
+// passwords stored before encryption at rest was introduced. Runs at startup;
+// a no-op once all credentials carry the enc:v1: prefix.
+func sealStoredHostCredentials(db *sql.DB, secret string) error {
+	type row struct {
+		id       string
+		sshPass  string
+		sudoPass sql.NullString
+	}
+	rows, err := db.Query(`
+		SELECT id, COALESCE(ssh_password_enc, ''), sudo_password_enc
+		FROM hosts
+		WHERE (ssh_password_enc IS NOT NULL AND ssh_password_enc != '' AND ssh_password_enc NOT LIKE ?)
+		   OR (sudo_password_enc IS NOT NULL AND sudo_password_enc != '' AND sudo_password_enc NOT LIKE ?)`,
+		crypto.CredentialCipherPrefix+"%", crypto.CredentialCipherPrefix+"%",
+	)
+	if err != nil {
+		return err
+	}
+	var toSeal []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.sshPass, &r.sudoPass); err != nil {
+			rows.Close()
+			return err
+		}
+		toSeal = append(toSeal, r)
+	}
+	rows.Close() // single-connection pool: close before writing
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, r := range toSeal {
+		sshPass := r.sshPass
+		if sshPass != "" && !strings.HasPrefix(sshPass, crypto.CredentialCipherPrefix) {
+			enc, err := crypto.EncryptCredential(secret, sshPass)
+			if err != nil {
+				return err
+			}
+			sshPass = enc
+		}
+		sudoPass := r.sudoPass
+		if sudoPass.Valid && sudoPass.String != "" && !strings.HasPrefix(sudoPass.String, crypto.CredentialCipherPrefix) {
+			enc, err := crypto.EncryptCredential(secret, sudoPass.String)
+			if err != nil {
+				return err
+			}
+			sudoPass = sql.NullString{String: enc, Valid: true}
+		}
+		if _, err := db.Exec("UPDATE hosts SET ssh_password_enc = ?, sudo_password_enc = ? WHERE id = ?", sshPass, sudoPass, r.id); err != nil {
+			return err
+		}
+	}
+
+	return sealStoredJumpHosts(db, secret)
+}
+
 // sealStoredJumpHosts encrypts plaintext jump-host passwords written before
 // they were encrypted on save. Runs at startup; a no-op once all are sealed.
 func sealStoredJumpHosts(db *sql.DB, secret string) error {
@@ -244,8 +225,8 @@ func sealStoredJumpHosts(db *sql.DB, secret string) error {
 		}
 		changed := false
 		for i := range hops {
-			if p := hops[i].Password; p != "" && !strings.HasPrefix(p, credentialCipherPrefix) {
-				if hops[i].Password, err = encryptCredential(secret, p); err != nil {
+			if p := hops[i].Password; p != "" && !strings.HasPrefix(p, crypto.CredentialCipherPrefix) {
+				if hops[i].Password, err = crypto.EncryptCredential(secret, p); err != nil {
 					return err
 				}
 				changed = true
@@ -284,7 +265,7 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 		out.SudoPassword = existing.SudoPassword
 
 		if existing.Password != "" {
-			decrypted, err := decryptCredential(secret, existing.Password)
+			decrypted, err := crypto.DecryptCredential(secret, existing.Password)
 			if err != nil {
 				// If decryption fails, we continue with currentPassword as empty string.
 				// This allows incoming passwords to overwrite the corrupted/unreadable ones.
@@ -297,7 +278,7 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 		}
 
 		if existing.SudoPassword.Valid && existing.SudoPassword.String != "" {
-			decrypted, err := decryptCredential(secret, existing.SudoPassword.String)
+			decrypted, err := crypto.DecryptCredential(secret, existing.SudoPassword.String)
 			if err != nil {
 				// If decryption fails, we continue with currentSudo as empty string.
 				if l != nil {
@@ -311,7 +292,7 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 
 	passwordChanged := false
 	if incomingPassword != "" {
-		encPassword, err := encryptCredential(secret, incomingPassword)
+		encPassword, err := crypto.EncryptCredential(secret, incomingPassword)
 		if err != nil {
 			return credentialWriteValues{}, err
 		}
@@ -319,6 +300,13 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 		out.Password = encPassword
 		currentPassword = incomingPassword
 		passwordChanged = true
+	} else if out.Password != "" && !strings.HasPrefix(out.Password, crypto.CredentialCipherPrefix) {
+		// Seal legacy plaintext SSH password instead of copying it back unencrypted.
+		encPassword, err := crypto.EncryptCredential(secret, out.Password)
+		if err != nil {
+			return credentialWriteValues{}, err
+		}
+		out.Password = encPassword
 	}
 
 	sudoToStore := ""
@@ -340,7 +328,7 @@ func resolveCredentialWriteValues(l logger.Logger, secret, incomingPassword, inc
 	}
 
 	if sudoShouldStore {
-		encSudo, err := encryptCredential(secret, sudoToStore)
+		encSudo, err := crypto.EncryptCredential(secret, sudoToStore)
 		if err != nil {
 			return credentialWriteValues{}, err
 		}

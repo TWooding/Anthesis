@@ -11,7 +11,8 @@ import (
 	"github.com/twooding/anthesis/internal/diagnostic"
 )
 
-const credentialCipherPrefix = "enc:v1:"
+// CredentialCipherPrefix identifies credentials encrypted by EncryptCredential.
+const CredentialCipherPrefix = "enc:v1:"
 
 func deriveCredentialKey(secret string) [32]byte {
 	return sha256.Sum256([]byte(secret))
@@ -53,7 +54,7 @@ func EncryptCredential(secret, plain string) (string, error) {
 
 	ciphertext := gcm.Seal(nil, nonce, []byte(plain), nil)
 	payload := append(nonce, ciphertext...)
-	return credentialCipherPrefix + base64.StdEncoding.EncodeToString(payload), nil
+	return CredentialCipherPrefix + base64.StdEncoding.EncodeToString(payload), nil
 }
 
 // DecryptCredential decrypts a credential produced by EncryptCredential.
@@ -65,11 +66,11 @@ func DecryptCredential(secret, stored string) (string, error) {
 		return "", nil
 	}
 
-	if !strings.HasPrefix(stored, credentialCipherPrefix) {
+	if !strings.HasPrefix(stored, CredentialCipherPrefix) {
 		return stored, nil
 	}
 
-	encoded := strings.TrimPrefix(stored, credentialCipherPrefix)
+	encoded := strings.TrimPrefix(stored, CredentialCipherPrefix)
 	payload, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return "", diagnostic.NewError("E603", "failed to decode encrypted credential").

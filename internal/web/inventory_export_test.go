@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/twooding/anthesis/internal/crypto"
 	"github.com/twooding/anthesis/internal/inventory"
 	"github.com/twooding/anthesis/internal/logger"
 	"github.com/twooding/anthesis/internal/web/middleware"
@@ -43,9 +44,9 @@ func TestExportInventory_ExcludesPasswordsAndRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 
 	// Seed a password-auth host with encrypted SSH and sudo passwords.
-	encHostPw, err := encryptCredential(s.config.Get().CredentialSecret, "super-secret-host-pw")
+	encHostPw, err := crypto.EncryptCredential(s.config.Get().CredentialSecret, "super-secret-host-pw")
 	require.NoError(t, err)
-	encSudoPw, err := encryptCredential(s.config.Get().CredentialSecret, "super-secret-sudo-pw")
+	encSudoPw, err := crypto.EncryptCredential(s.config.Get().CredentialSecret, "super-secret-sudo-pw")
 	require.NoError(t, err)
 
 	_, err = s.db.Exec(`INSERT INTO hosts

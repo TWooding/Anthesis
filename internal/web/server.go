@@ -182,8 +182,8 @@ func NewServer(logger logger.Logger, port string, dbPath string, inventoryManage
 		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
 
-	if err := sealStoredJumpHosts(db, cfg.Get().CredentialSecret); err != nil {
-		logger.Error("Failed to encrypt stored jump host passwords", "error", err)
+	if err := sealStoredHostCredentials(db, cfg.Get().CredentialSecret); err != nil {
+		logger.Error("Failed to encrypt stored host credentials", "error", err)
 	}
 
 	// Clean up stale executions from previous server shutdowns
