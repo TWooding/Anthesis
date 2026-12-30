@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -645,4 +649,56 @@ func TestListSSHKeys_OnlyRegularPrivateKeysWithPortablePaths(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.ElementsMatch(t, []string{"~/.ssh/id_ed25519", "~/.ssh/id_rsa"}, resp.Keys)
 	assert.NotContains(t, w.Body.String(), home, "home directory path must not leak")
+}
+
+func TestProcessSetup_AtomicUnderConcurrency(t *testing.T) {
+	s := makeTestServer(t)
+	defer s.Stop()
+
+	runSetup := func(username string) *httptest.ResponseRecorder {
+		form := url.Values{
+			"username":         {username},
+			"password":         {"StrongPass1!"},
+			"confirm_password": {"StrongPass1!"},
+		}
+		w := httptest.NewRecorder()
+		_, engine := gin.CreateTestContext(w)
+		engine.Use(sessions.Sessions("anthesis-session", cookie.NewStore([]byte("0123456789abcdef0123456789abcdef"))))
+		engine.POST("/setup", s.ProcessSetup)
+		req := httptest.NewRequest(http.MethodPost, "/setup", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		engine.ServeHTTP(w, req)
+		return w
+	}
+
+	const workers = 6
+	var wg sync.WaitGroup
+	results := make([]*httptest.ResponseRecorder, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = runSetup(fmt.Sprintf("admin-%d", idx))
+		}(i)
+	}
+	wg.Wait()
+
+	var adminCount int
+	require.NoError(t, s.db.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&adminCount))
+	assert.Equal(t, 1, adminCount, "concurrent setup requests must create exactly one admin")
+
+	var won, redirectedToLogin int
+	for _, w := range results {
+		require.Equal(t, http.StatusFound, w.Code)
+		switch w.Header().Get("Location") {
+		case "/":
+			won++
+		case "/login":
+			redirectedToLogin++
+		default:
+			t.Fatalf("unexpected redirect location: %q", w.Header().Get("Location"))
+		}
+	}
+	assert.Equal(t, 1, won)
+	assert.Equal(t, workers-1, redirectedToLogin)
 }

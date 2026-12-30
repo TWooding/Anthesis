@@ -78,6 +78,13 @@ func (s *Server) ProcessSetup(c *gin.Context) {
 		})
 		return
 	}
+	if len(username) < 2 || len(username) > 64 {
+		c.HTML(http.StatusBadRequest, "setup.html", gin.H{
+			"Error":     "Username must be between 2 and 64 characters",
+			"CSRFToken": c.GetString("csrf"),
+		})
+		return
+	}
 
 	if password != confirmPassword {
 		c.HTML(http.StatusBadRequest, "setup.html", gin.H{
@@ -106,14 +113,33 @@ func (s *Server) ProcessSetup(c *gin.Context) {
 		return
 	}
 
-	_, err = s.db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-		username, string(hashedPassword), "admin")
+	// Atomically insert only if no admin exists yet so concurrent POST /setup
+	// requests cannot create duplicate initial admin accounts.
+	res, err := s.db.Exec(
+		`INSERT INTO users (username, password_hash, role)
+		 SELECT ?, ?, 'admin'
+		 WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`,
+		username, string(hashedPassword),
+	)
 	if err != nil {
 		s.logger.Error("Failed to create initial admin user", "error", err)
 		c.HTML(http.StatusInternalServerError, "setup.html", gin.H{
 			"Error":     "Internal server error creating user",
 			"CSRFToken": c.GetString("csrf"),
 		})
+		return
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		s.logger.Error("Failed to verify initial admin creation", "error", err)
+		c.HTML(http.StatusInternalServerError, "setup.html", gin.H{
+			"Error":     "Internal server error creating user",
+			"CSRFToken": c.GetString("csrf"),
+		})
+		return
+	}
+	if affected == 0 {
+		c.Redirect(http.StatusFound, "/login")
 		return
 	}
 
