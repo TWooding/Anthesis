@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -1638,21 +1637,13 @@ func (s *Server) ImportInventory(c *gin.Context) {
 		return
 	}
 
-	// Parse YAML documents to extract inventory configs
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var configs []inventory.InventoryConfig
-	for {
-		var config inventory.InventoryConfig
-		if err := decoder.Decode(&config); err != nil {
-			if err == io.EOF {
-				break
-			}
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse YAML: " + err.Error()})
-			return
-		}
-		if config.Kind != "Inventory" {
-			continue
-		}
+	configs, err := inventory.ParseInventoryConfigs(data, "web-upload")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse YAML: " + err.Error()})
+		return
+	}
+
+	for _, config := range configs {
 		if config.Metadata.Name == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Inventory metadata.name is required"})
 			return
@@ -1669,7 +1660,6 @@ func (s *Server) ImportInventory(c *gin.Context) {
 				return
 			}
 		}
-		configs = append(configs, config)
 	}
 
 	if len(configs) == 0 {

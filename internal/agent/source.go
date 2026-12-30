@@ -392,6 +392,17 @@ func readFileBundle(absPath string) ([]byte, string, error) {
 	return primary, hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// decodeAgentYAML decodes a single YAML document, converting decoder panics
+// (goccy/go-yaml panics on some malformed node shapes) into errors.
+func decodeAgentYAML(decoder *yaml.Decoder, out any) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("invalid YAML structure: %v", r)
+		}
+	}()
+	return decoder.Decode(out)
+}
+
 // importedMacroPaths extracts import_macros from every YAML document in data.
 // Invalid YAML yields no imports; playbook parsing reports the real error.
 func importedMacroPaths(data []byte) []string {
@@ -401,7 +412,7 @@ func importedMacroPaths(data []byte) []string {
 		var doc struct {
 			ImportMacros []string `yaml:"import_macros"`
 		}
-		if err := decoder.Decode(&doc); err != nil {
+		if err := decodeAgentYAML(decoder, &doc); err != nil {
 			break
 		}
 		paths = append(paths, doc.ImportMacros...)

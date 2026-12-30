@@ -1025,6 +1025,19 @@ func (m *MultiInventoryManager) LoadInventoriesFromFile(filename string) error {
 	return m.LoadInventoriesFromBytes(data, filename)
 }
 
+// decodeInventoryConfig decodes a single YAML document into an
+// InventoryConfig. goccy/go-yaml's decoder panics on some malformed node
+// shapes (for example a tagged scalar targeting a slice field), so decoder
+// panics are converted into errors at this boundary.
+func decodeInventoryConfig(decoder *yaml.Decoder, out *InventoryConfig) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("invalid YAML structure: %v", r)
+		}
+	}()
+	return decoder.Decode(out)
+}
+
 // ParseInventoryConfigs extracts the Inventory documents from a
 // multi-document YAML stream without modifying any manager.
 func ParseInventoryConfigs(data []byte, source string) ([]*InventoryConfig, error) {
@@ -1035,7 +1048,7 @@ func ParseInventoryConfigs(data []byte, source string) ([]*InventoryConfig, erro
 	invalidKind := ""
 	for {
 		var config InventoryConfig
-		if err := decoder.Decode(&config); err != nil {
+		if err := decodeInventoryConfig(decoder, &config); err != nil {
 			if err == io.EOF {
 				break
 			}

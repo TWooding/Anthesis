@@ -2,6 +2,7 @@ package playbook
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 
@@ -120,7 +121,19 @@ func (idx *astLocationIndex) firstMacroUsePos() (int, int) {
 
 // decodeYAMLNode converts an AST node into a typed value, returning diagnostics
 // with exact source positions for type/syntax errors.
-func decodeYAMLNode(node ast.Node, out any, sourceName, source string) []*diagnostic.Diagnostic {
+func decodeYAMLNode(node ast.Node, out any, sourceName, source string) (diags []*diagnostic.Diagnostic) {
+	// goccy/go-yaml's NodeToValue panics on some malformed node shapes, such as
+	// a tagged scalar targeting a sequence field (TagNode.ArrayRange returns a
+	// nil iterator). Treat decoder panics as parse errors so hostile YAML cannot
+	// crash callers.
+	defer func() {
+		if r := recover(); r != nil {
+			line, col := nodePos(node)
+			diags = []*diagnostic.Diagnostic{
+				diagnostic.PlaybookParseError(sourceName, line, col, fmt.Errorf("invalid YAML structure: %v", r), source),
+			}
+		}
+	}()
 	if err := yaml.NodeToValue(node, out); err != nil {
 		line, col := extractYamlErrorInfo(err)
 		return []*diagnostic.Diagnostic{

@@ -248,6 +248,17 @@ func TestParseBytes_EmptyYAML(t *testing.T) {
 	assert.Equal(t, diagnostic.ErrCodePlaybookParse, res.Diagnostics[0].Code)
 }
 
+func TestParseBytes_TaggedScalarForSequenceReportsParseError(t *testing.T) {
+	// Regression: goccy/go-yaml panicked when a tagged scalar was decoded into
+	// a sequence field (TagNode.ArrayRange returned nil). ParseBytes must
+	// surface a diagnostic instead.
+	src := "metadata:\nimport_macros:\n ! 000000000000000000\nsteps:\n000008000000"
+	res := ParseBytes([]byte(src), ParseOptions{SourceName: "tagged.yaml"})
+	assert.False(t, res.Valid())
+	require.NotEmpty(t, res.Diagnostics)
+	assert.Equal(t, diagnostic.ErrCodePlaybookParse, res.Diagnostics[0].Code)
+}
+
 func TestParseBytes_ModuleValidateErrorWrappedWithLocation(t *testing.T) {
 	reg := module.NewRegistry()
 	require.NoError(t, reg.Register("custom", &stubModule{
