@@ -233,6 +233,23 @@ steps:
 	assert.NoError(t, result.Error)
 }
 
+func TestTargetResolver_Resolve_InvalidTargetUsesPlaybookFilename(t *testing.T) {
+	invMgr := inventory.NewMultiInventoryManager(logger.New())
+	resolver := NewTargetResolver(invMgr, logger.New(), false)
+
+	pb := &playbook.Playbook{
+		Filename: "/tmp/play.yml",
+		Targets:  []string{"does-not-exist"},
+	}
+	_, err := resolver.Resolve(pb)
+	require.Error(t, err)
+	var diag *diagnostic.Diagnostic
+	require.ErrorAs(t, err, &diag)
+	assert.Equal(t, diagnostic.ErrCodePlaybookInvalidTargets, diag.Code)
+	require.NotNil(t, diag.Location)
+	assert.Equal(t, "/tmp/play.yml", diag.Location.File)
+}
+
 func TestTargetResolver_Resolve_SynthesizedLocalhostUsesLocalConnector(t *testing.T) {
 	invMgr := inventory.NewMultiInventoryManager(logger.New())
 	resolver := NewTargetResolver(invMgr, logger.New(), false)

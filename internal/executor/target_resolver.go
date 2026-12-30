@@ -65,6 +65,9 @@ func (tr *TargetResolver) Resolve(pb *playbook.Playbook) ([]*inventory.Host, err
 	// If there are invalid targets, return a detailed diagnostic error
 	if len(invalidTargets) > 0 {
 		filename := "playbook.yaml"
+		if pb != nil && pb.Filename != "" {
+			filename = pb.Filename
+		}
 
 		// Collect available targets for suggestions
 		availableInventories := tr.invMgr.ListInventories()
