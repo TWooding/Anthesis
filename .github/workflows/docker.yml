@@ -35,7 +35,7 @@ jobs:
       # QEMU only emulates the runtime stage's `apk`/`mkdir`; the Go builder
       # cross-compiles natively via TARGETARCH (see Dockerfile).
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
