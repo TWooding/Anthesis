@@ -8,10 +8,8 @@ on:
     paths: [docs/**, mkdocs.yml, .github/workflows/docs-pages.yml]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+# Least privilege: deny by default; grant only what each job needs.
+permissions: {}
 
 # One Pages deployment at a time; supersede older runs instead of queueing.
 concurrency:
@@ -23,6 +21,9 @@ jobs:
     name: Build site
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read # configure-pages reads the Pages site configuration.
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -51,6 +52,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
