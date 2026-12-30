@@ -135,6 +135,24 @@ func TestFunctionName(t *testing.T) {
 }
 ```
 
+### Fuzzing
+
+Go native fuzz targets live alongside the package tests and their seed corpora
+run on every `go test ./...` invocation. To fuzz a target longer:
+
+```bash
+go test -fuzz=FuzzParseBytes -fuzztime=30s ./internal/playbook
+go test -fuzz=FuzzParseInventoryConfigs -fuzztime=30s ./internal/inventory
+go test -fuzz=FuzzParseSelector -fuzztime=30s ./internal/inventory
+go test -fuzz=FuzzEvaluateCondition -fuzztime=30s ./internal/condition
+go test -fuzz=FuzzSubstituteVariables -fuzztime=30s ./internal/executor
+go test -fuzz=FuzzImportedMacroPaths -fuzztime=30s ./internal/agent
+```
+
+Crash inputs discovered by the fuzzer are written to `testdata/fuzz/<FuzzName>/`
+and should be committed with the fix. Fuzz targets must not read local files or
+touch the network; use `fstest.MapFS` or similar in-memory fixtures instead.
+
 ### Dependencies
 
 - Direct Go dependencies are tracked in `go.mod` and `go.sum`; keep them minimal and prefer the standard library or existing dependencies
